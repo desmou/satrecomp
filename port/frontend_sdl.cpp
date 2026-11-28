@@ -681,9 +681,13 @@ int RunWindowed(Port &port) {
                 }
             }
             // (and the touch screen's, player 1's; its Menu button opens and closes the menu)
+            touch.SetMode(satrecomp::FeatureValue("touch_controls"));
             pads[0] |= touch.Read(port.menu.IsOpen());
             if (touch.TakeMenuPress()) {
                 toggleMenu();
+            }
+            if (touch.TakeEscPress() && !port.menu.IsOpen()) {
+                toggleMenu(); // (shut: Esc opens it; open: it is the menu's back, touch.Menu)
             }
             uint16_t pressed = pads[0] & ~previousPad;
             previousPad = pads[0];

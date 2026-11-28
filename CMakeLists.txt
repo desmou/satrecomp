@@ -59,7 +59,7 @@ target_sources(${GAME} PRIVATE
     ${GAME_SOURCES}
     ${PLATFORM_SOURCES}
     port/main.cpp port/touch.cpp
-    port/disc_files.cpp port/disc_image.cpp port/soundtrack.cpp port/decoders.cpp
+    port/disc_files.cpp port/disc_image.cpp port/soundtrack.cpp port/decoders.cpp port/content.cpp
     port/frontend_sdl.cpp port/shading.cpp port/menu.cpp port/pictures.cpp port/hud.cpp recomp-common/menu.cpp recomp-common/settings.cpp
     video/renderer.cpp video/regs.cpp video/layers.cpp video/vdp1.cpp video/raster.cpp video/gpu.cpp
     sound/chip.cpp sound/m68k.cpp sound/state.cpp
@@ -125,7 +125,7 @@ add_subdirectory("${YMIR_DIR}/libs/ymir-core" ymir-core EXCLUDE_FROM_ALL)
     add_executable(${GAME}-ref
         ${GAME_SOURCES}
         port/main.cpp port/touch.cpp
-        port/disc_files.cpp port/disc_image.cpp port/soundtrack.cpp port/decoders.cpp
+        port/disc_files.cpp port/disc_image.cpp port/soundtrack.cpp port/decoders.cpp port/content.cpp
         port/video_stats.cpp
         port/frontend_sdl.cpp port/shading.cpp port/menu.cpp port/pictures.cpp port/hud.cpp recomp-common/menu.cpp recomp-common/settings.cpp
         video/renderer.cpp video/regs.cpp video/ymir_adapter.cpp video/layers.cpp video/vdp1.cpp video/raster.cpp video/gpu.cpp

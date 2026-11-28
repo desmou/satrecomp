@@ -5,6 +5,9 @@
 // menu at the top; player 1's, beside a gamepad's and the keys. The buttons are the Saturn's six (X Y Z over A B
 // C) and L and R, or the game's own (game.cfg's `touch_buttons`, as `combos` names buttons: "a Guard | b Punch |
 // bc P+K", passed to the build as SATRECOMP_TOUCH), a button pressing all the Saturn buttons it names.
+// The Touch controls feature (Controls page: Automatic, On, Off) says when they are there: Automatic as above, On
+// always (a gamepad or a key does not hide them), Off never. A gamepad's button or stick, or a key, hides them in
+// Automatic; Esc is a button of its own (the menu when it is shut, back a level when it is open), beside Menu.
 // They go where the window has room beside the picture (a phone's screen is wider than it), over its edges where
 // it has not. They are shown on Android until a gamepad or a key is used, and anywhere once the screen is touched.
 // With no finger on the screen for five seconds they are no longer drawn (the picture whole again); a touch brings
@@ -29,6 +32,8 @@ public:
     void Layout(int width, int height, const SDL_FRect &picture);
     // An event of the window's: a finger's is the controls' (true); a gamepad's or a key's hides them
     bool Event(const SDL_Event &event);
+    // The Touch controls feature's value: 0 Automatic, 1 On, 2 Off (given every frame)
+    void SetMode(int mode);
     bool Shown() const {
         return m_shown;
     }
@@ -39,6 +44,8 @@ public:
     unsigned Menu() const;
     // The menu button was pressed since this was last asked
     bool TakeMenuPress();
+    // The Esc button was pressed since this was last asked, and is held
+    bool TakeEscPress();
     // Their picture, when it changed since this was last asked (and for nothing shown, an empty one): half the
     // window's size, its alpha premultiplied, to be stretched over the whole window
     bool TakePicture(std::vector<uint32_t> &pixels, int &width, int &height);
@@ -50,6 +57,7 @@ private:
         std::string label;
         int colour = -1;    // (the face buttons': which of the three colours)
         bool menu = false;
+        bool esc = false;
     };
     struct Button {
         uint16_t bits;
@@ -61,7 +69,8 @@ private:
     }
     void Draw();
 
-    bool m_shown = false, m_changed = true, m_menuPressed = false;
+    bool m_shown = false, m_changed = true, m_menuPressed = false, m_escPressed = false;
+    int m_mode = 0;      // (0 Automatic, 1 On, 2 Off)
     bool m_idle = false;    // (shown, but no finger for a while: not drawn)
     uint64_t m_touched = 0; // (when a finger was last on the screen, SDL_GetTicks)
     int m_width = 0, m_height = 0;

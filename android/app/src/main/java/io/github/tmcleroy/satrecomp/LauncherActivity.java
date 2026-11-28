@@ -35,12 +35,14 @@ public class LauncherActivity extends SDLActivity {
     private static final int REQUEST_GAME = 1;
     private static final int REQUEST_IMPORT = 2;
     private static final int REQUEST_INSTALLS = 3;
+    private static final int REQUEST_FOLDER = 4;
 
     private int nextSlot = 0;
     private volatile int result = 0;
     private volatile String imported = "";
     private String importFolder;
     private volatile String pendingInstall;
+    private volatile String pickedFolder;
 
     @Override
     protected String[] getLibraries() {
@@ -170,6 +172,27 @@ public class LauncherActivity extends SDLActivity {
         runOnUiThread(() -> startActivityForResult(intent, REQUEST_IMPORT));
     }
 
+    // The system's picker for a folder (a custom soundtrack's): its tree URI is kept readable for the app (the games
+    // read it through their own activity: GameActivity.treeList and treeOpen)
+    public void pickFolder() {
+        pickedFolder = null;
+        final Intent intent = new Intent(Intent.ACTION_OPEN_DOCUMENT_TREE);
+        intent.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION | Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION | Intent.FLAG_GRANT_PREFIX_URI_PERMISSION);
+        runOnUiThread(() -> {
+            try {
+                startActivityForResult(intent, REQUEST_FOLDER);
+            } catch (Exception e) {
+                Log.w("satrecomp", "no folder picker: " + e);
+                pickedFolder = "";
+            }
+        });
+    }
+
+    // The folder's tree URI, "" if none was chosen, or null while the player chooses
+    public String pickFolderResult() {
+        return pickedFolder;
+    }
+
     // The copies' paths, one a line ("" for none), or null while the player chooses and they are copied
     public String importResult() {
         return imported;
@@ -185,6 +208,19 @@ public class LauncherActivity extends SDLActivity {
             if (path != null && getPackageManager().canRequestPackageInstalls()) {
                 openInstaller(new File(path));
             }
+        } else if (requestCode == REQUEST_FOLDER) {
+            String tree = "";
+            if (resultCode == RESULT_OK && data != null && data.getData() != null) {
+                Uri uri = data.getData();
+                try {
+                    // (kept across restarts, and for the game's own process: the right is the app's)
+                    getContentResolver().takePersistableUriPermission(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION);
+                    tree = uri.toString();
+                } catch (Exception e) {
+                    Log.w("satrecomp", "cannot keep the right to read " + uri + ": " + e);
+                }
+            }
+            pickedFolder = tree;
         } else if (requestCode == REQUEST_GAME) {
             result = resultCode >= RESULT_FIRST_USER ? resultCode - RESULT_FIRST_USER : -1;
         } else if (requestCode == REQUEST_IMPORT) {

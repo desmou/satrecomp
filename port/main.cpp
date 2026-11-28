@@ -144,6 +144,12 @@ static void RegisterPortFeatures() {
                                  "disc named in its soundtrack.ini. The game's volume and fades apply to it.",
                                  satrecomp::kFeatureEnhanced});
     }
+    // (touch_controls: touch.h; the on-screen pad of a phone or a touch screen)
+    game.features.push_back({"touch_controls", "Controls", "Touch controls",
+                             "The on-screen buttons for a touch screen. Automatic: shown on a phone until a gamepad or a key "
+                             "is used, and back when the screen is touched. On: always shown. Off: never; the screen's "
+                             "touches are the mouse's, and a phone's Back key opens the menu.",
+                             0, {"Automatic", "On", "Off"}});
     game.features.push_back({"window_size", "Display", "Window size",
                              "How large the window opens, in times 240 lines (it can be made any size by dragging its "
                              "edges; full screen is on the launcher's first page and F11).",
