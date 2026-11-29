@@ -350,6 +350,7 @@ inline constexpr Entry kSpanish[] = {
     {"Press a key...", "Pulsa una tecla..."},
     {"IN-GAME MENU", "MENÚ DEL JUEGO"},
     {"Menu button", "Botón del menú"},
+    {"The gamepad buttons that open the in-game menu. Start and Select together always do; so do the Menu button on the touch controls and the phone's Back key.", "Los botones del mando que abren el menú del juego. Start y Select a la vez siempre lo abren; el botón Menú de los controles táctiles y la tecla Atrás del teléfono también."},
     {"The gamepad buttons that open the in-game menu. Start and Select together always do; Esc and F1 on the keyboard too.", "Los botones del mando que abren el menú del juego. Start y Select a la vez siempre lo abren; Esc y F1 en el teclado también."},
     {"Guide, left-stick click or Start+Select", "Guía, clic del stick izquierdo o Start+Select"},
     {"Guide or Start+Select", "Guía o Start+Select"},
