@@ -98,11 +98,11 @@ TouchControls::TouchControls() {
     m_shown = !SDL_HasGamepad(); // (a phone's own controls, unless a gamepad is there from the start)
     m_touched = SDL_GetTicks();
 #endif
-    // The game's buttons, if it names them (game.cfg's touch_buttons), at most six
+    // The game's buttons, if it names them (game.cfg's touch_buttons), at most nine
     for (const ComboAction &button : ParseCombos(SATRECOMP_TOUCH)) {
         std::string label = button.title;
         std::transform(label.begin(), label.end(), label.begin(), [](unsigned char c) { return static_cast<char>(std::toupper(c)); });
-        if (m_buttons.size() < 6) {
+        if (m_buttons.size() < 9) {
             m_buttons.push_back({button.bits, label.substr(0, 6)});
         }
     }
@@ -134,7 +134,7 @@ void TouchControls::Layout(int width, int height, const SDL_FRect &picture) {
         float x, y;
         int colour = i % 3;
         if (count > 3) {
-            // (two rows of three; the game's own: its first three below, the rest above them)
+            // (rows of three; the game's own: its first three below, the rest above them)
             const int row = m_buttons.empty() ? i / 3 : 1 - i / 3, column = i % 3;
             x = across + (column - 1) * gap;
             y = h * 0.56f + row * gap - (column == 0 ? button * 0.35f : column == 2 ? -button * 0.35f : 0);
@@ -151,6 +151,9 @@ void TouchControls::Layout(int width, int height, const SDL_FRect &picture) {
     Control menu{side * 0.25f, top, small, 0, "MENU"};
     menu.menu = true;
     m_controls.push_back(menu);
+    Control esc{side * 0.25f + small * 2.6f, top, small, 0, "ESC"};
+    esc.esc = true;
+    m_controls.push_back(esc);
     if (m_buttons.empty()) {
         // (the shoulder buttons, at the top of their sides)
         m_controls.push_back({side * 0.75f, top, small, kPadL, "L"});
@@ -175,7 +178,29 @@ int TouchControls::Hit(float x, float y) const {
     return found;
 }
 
+void TouchControls::SetMode(int mode) {
+    if (mode == m_mode) {
+        return;
+    }
+    m_mode = mode;
+    m_fingers.clear();
+    m_lingering.clear();
+    m_stick = 0;
+    m_idle = false;
+    m_touched = SDL_GetTicks();
+    // (On: there at once; Off: gone; Automatic: as a phone has them, unless a gamepad is there)
+    bool phone = false;
+#ifdef __ANDROID__
+    phone = !SDL_HasGamepad();
+#endif
+    m_shown = mode == 1 || (mode == 0 && phone);
+    Changed();
+}
+
 bool TouchControls::Event(const SDL_Event &event) {
+    if (m_mode == 2) {
+        return false; // (off: a finger is the mouse's, as it is with no controls)
+    }
     switch (event.type) {
     case SDL_EVENT_FINGER_DOWN:
     case SDL_EVENT_FINGER_MOTION:
@@ -186,10 +211,16 @@ bool TouchControls::Event(const SDL_Event &event) {
             return false;
         }
         break;
+    case SDL_EVENT_GAMEPAD_AXIS_MOTION:
+        // (a stick well away from its middle: a gamepad is being played with; a resting stick drifts a little)
+        if (std::abs(event.gaxis.value) < 16000) {
+            return false;
+        }
+        [[fallthrough]];
     case SDL_EVENT_GAMEPAD_BUTTON_DOWN:
     case SDL_EVENT_KEY_DOWN:
-        // (a gamepad or the keys are being played with; not the system's Back, which a phone has too)
-        if (m_shown && !(event.type == SDL_EVENT_KEY_DOWN && event.key.scancode == SDL_SCANCODE_AC_BACK)) {
+        // (a gamepad or the keys are being played with; not the system's Back, which a phone has too; On keeps them)
+        if (m_mode == 0 && m_shown && !(event.type == SDL_EVENT_KEY_DOWN && event.key.scancode == SDL_SCANCODE_AC_BACK)) {
             m_shown = false;
             m_fingers.clear();
             m_lingering.clear();
@@ -235,6 +266,9 @@ bool TouchControls::Event(const SDL_Event &event) {
         if (hit >= 0 && m_controls[static_cast<size_t>(hit)].menu) {
             m_menuPressed = true;
         }
+        if (hit >= 0 && m_controls[static_cast<size_t>(hit)].esc) {
+            m_escPressed = true;
+        }
         it = m_fingers.emplace(finger, Finger{stick ? -1 : hit, 0}).first;
     } else if (it == m_fingers.end()) {
         return true;
@@ -259,7 +293,7 @@ bool TouchControls::Event(const SDL_Event &event) {
         // (a finger slid from one button onto another presses that one instead, as on a pad)
         const int hit = Hit(x, y);
         // (not onto or off the menu's: that is pressed once, where the finger goes down)
-        const auto own = [&](int control) { return m_controls[static_cast<size_t>(control)].menu; };
+        const auto own = [&](int control) { return m_controls[static_cast<size_t>(control)].menu || m_controls[static_cast<size_t>(control)].esc; };
         if (hit >= 0 && hit != it->second.control && !own(hit) && !own(it->second.control)) {
             it->second = {hit, 0};
         }
@@ -298,7 +332,19 @@ unsigned TouchControls::Menu() const {
     unsigned menu = 0;
     menu |=(m_read & choose) == choose && choose ? recomp::kMenuConfirm : 0;
     menu |= back && (m_read & back) == back && (m_read & choose) != choose ? recomp::kMenuBack : 0;
+    // (Esc, held: back a level; the frontend opens the menu with it when it is shut)
+    for (const auto &[finger, held] : m_fingers) {
+        if (held.control >= 0 && m_controls[static_cast<size_t>(held.control)].esc) {
+            menu |= recomp::kMenuBack;
+        }
+    }
     return menu;
+}
+
+bool TouchControls::TakeEscPress() {
+    const bool pressed = m_escPressed;
+    m_escPressed = false;
+    return pressed;
 }
 
 bool TouchControls::TakeMenuPress() {

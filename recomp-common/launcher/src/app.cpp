@@ -1382,6 +1382,67 @@ std::vector<std::string> import_files(const std::filesystem::path& folder, bool 
     return paths;
 }
 
+// A folder (a custom soundtrack's, say) is not copied: the system's folder picker gives a tree's content:// URI, which
+// the app keeps the right to read (takePersistableUriPermission) and the game reads the files of through the activity
+// (descriptors, not paths), in the port's Java:
+//   void pickFolder()   the picker (ACTION_OPEN_DOCUMENT_TREE)
+//   String pickFolderResult()   the tree's URI, "" if none was chosen, or null while it is choosing
+// The URI, once chosen (on a thread of the caller's: it waits for the player); "" for none
+std::string pick_folder() {
+    std::string uri;
+    JNIEnv* env = static_cast<JNIEnv*>(SDL_GetAndroidJNIEnv());
+    jobject activity = static_cast<jobject>(SDL_GetAndroidActivity());
+    if (!env || !activity) {
+        return uri;
+    }
+    jclass activity_class = env->GetObjectClass(activity);
+    jmethodID pick = env->GetMethodID(activity_class, "pickFolder", "()V");
+    jmethodID result = env->GetMethodID(activity_class, "pickFolderResult", "()Ljava/lang/String;");
+    if (pick && result) {
+        env->CallVoidMethod(activity, pick);
+        for (;;) {
+            SDL_Delay(100);
+            jstring text = static_cast<jstring>(env->CallObjectMethod(activity, result));
+            if (env->ExceptionCheck()) {
+                env->ExceptionClear();
+                break;
+            }
+            if (!text) {
+                continue;
+            }
+            const char* chars = env->GetStringUTFChars(text, nullptr);
+            uri = chars ? chars : "";
+            env->ReleaseStringUTFChars(text, chars);
+            env->DeleteLocalRef(text);
+            break;
+        }
+    }
+    if (env->ExceptionCheck()) {
+        env->ExceptionClear();
+    }
+    env->DeleteLocalRef(activity_class);
+    env->DeleteLocalRef(activity);
+    return uri;
+}
+
+// A tree's URI as the player reads it: its path ("primary:Music/Soundtrack"), the part after /tree/ decoded
+std::string tree_name(const std::string& uri) {
+    const size_t at = uri.find("/tree/");
+    if (uri.rfind("content://", 0) != 0 || at == std::string::npos) {
+        return uri;
+    }
+    std::string name;
+    for (size_t i = at + 6; i < uri.size(); i++) {
+        if (uri[i] == '%' && i + 2 < uri.size() && std::isxdigit(static_cast<unsigned char>(uri[i + 1])) && std::isxdigit(static_cast<unsigned char>(uri[i + 2]))) {
+            name += static_cast<char>(std::stoi(uri.substr(i + 1, 2), nullptr, 16));
+            i += 2;
+        } else {
+            name += uri[i];
+        }
+    }
+    return name;
+}
+
 // Where those copies go: a folder beside the launcher's own (one game's file is still found among the others there)
 std::filesystem::path imported_folder() {
     return player_folder(LAUNCHER_GAME_NAME, LAUNCHER_HOME_ENV) / "roms";
@@ -1487,6 +1548,23 @@ void App::choose_folder_for(size_t which, int choice) {
         std::lock_guard<std::mutex> lock(mutex_);
         picked_choice_ = choice;
     }
+#ifdef __ANDROID__
+    // (the system's folder picker, which keeps the right to read the tree it gives)
+    std::thread([this] {
+        const std::string uri = pick_folder();
+        {
+            std::lock_guard<std::mutex> lock(mutex_);
+            if (!uri.empty()) {
+                picked_ = uri;
+                picked_folder_ = true;
+            } else {
+                picked_choice_ = -1;
+            }
+        }
+        wake();
+    }).detach();
+    return;
+#endif
     SDL_ShowOpenFolderDialog(
         [](void* self, const char* const* files, int) {
             App* app = static_cast<App*>(self);
@@ -2654,7 +2732,12 @@ void App::display_cards(size_t which, float width) {
             }
             first = false;
             std::string chosen = prefs_.get(one.file_section, folder.key);
-            std::string detail = chosen.empty() ? std::string(folder.detail) : ui::fit_start(chosen, Font::Regular, ui::size::kDetail, width - px(300));
+#ifdef __ANDROID__
+            const std::string shown = tree_name(chosen);
+#else
+            const std::string& shown = chosen;
+#endif
+            std::string detail = chosen.empty() ? std::string(folder.detail) : ui::fit_start(shown, Font::Regular, ui::size::kDetail, width - px(300));
             ImGui::PushID(static_cast<int>(n));
             row(width, folder.title, detail.c_str(), chosen.empty() ? 130.0f : 230.0f, 36.0f, [&] {
                 if (!chosen.empty()) {
@@ -2665,7 +2748,12 @@ void App::display_cards(size_t which, float width) {
                 }
                 if (ui::button("Choose…", Kind::Secondary, 130.0f)) {
                     // (the system's folder dialog wants a mouse or a keyboard)
+                    // (Android's picker takes a gamepad too, and the app's own browser cannot see a tree)
+#ifdef __ANDROID__
+                    if (false) {
+#else
                     if (ui::gamepad_in_use()) {
+#endif
                         open_browser(which, true);
                         browse_choice_ = static_cast<int>(n);
                         if (!chosen.empty()) {
@@ -5507,11 +5595,20 @@ void App::choose_pad_player(const std::string& identity, int player) {
 void App::controllers_page(float width) {
     const ui::Palette& p = ui::palette();
     const int players = shared_table().count > 0 ? shared_table().players : 0;
+#ifdef __ANDROID__
+    // (no keyboard to speak of)
+    layout::heading("Controllers",
+                    players > 0 ? "Gamepads show up here when connected; press buttons and move the sticks to check they work, and choose which "
+                                  "player each one is."
+                                : "Gamepads show up here when connected; press buttons and move the sticks to check they work.",
+                    width);
+#else
     layout::heading("Controllers",
                     players > 0 ? "The keyboard always works. Gamepads show up here when connected; press buttons and move the sticks to check they "
                                   "work, and choose which player each one is."
                                 : "The keyboard always works. Gamepads show up here when connected; press buttons and move the sticks to check they work.",
                     width);
+#endif
 
     int count = 0;
     SDL_JoystickID* pads = SDL_GetGamepads(&count);
@@ -5741,32 +5838,43 @@ void App::controllers_page(float width) {
             }
             ui::gap(10);
             constexpr float kChip = 170.0f, kChipGap = 10.0f;
+#ifdef __ANDROID__
+            constexpr bool kKeys = false;  // (a phone has no keyboard to give keys: only the gamepad's buttons are chosen here)
+#else
+            constexpr bool kKeys = true;
+#endif
+            constexpr float kChips = kKeys ? kChip * 2 + kChipGap : kChip;
             Card buttons(width);
             const std::string whose = "Player " + std::to_string(bind_player_ + 1);
-            const std::string what = TrFormat("The keyboard and player {}'s gamepad (Connected, above). Click a button here, then press the key or "
+            const std::string what = !kKeys ? TrFormat("Player {}'s gamepad (Connected, above). Click a button here, then press the button for it.",
+                                                       {std::to_string(bind_player_ + 1)})
+                                     : TrFormat("The keyboard and player {}'s gamepad (Connected, above). Click a button here, then press the key or "
                                               "the gamepad button for it.",
                                               {std::to_string(bind_player_ + 1)});
             row(width, table.players < 2 ? "Buttons" : whose.c_str(),
-                table.players < 2 ? "The keyboard and the gamepad. Click a button here, then press the key or the gamepad button for it."
+                table.players < 2 ? (kKeys ? "The keyboard and the gamepad. Click a button here, then press the key or the gamepad button for it."
+                                          : "Your gamepad. Click a button here, then press the button for it.")
                                   : what.c_str(),
-                kChip * 2 + kChipGap, 18.0f, [&] {
+                kChips, 18.0f, [&] {
                     ImVec2 at = ImGui::GetCursorScreenPos();
-                    ui::text("Keyboard", Font::Semibold, ui::size::kDetail, p.secondary);
-                    ImGui::SetCursorScreenPos(at + ImVec2(px(kChip + kChipGap), 0));
+                    if (kKeys) {
+                        ui::text("Keyboard", Font::Semibold, ui::size::kDetail, p.secondary);
+                    }
+                    ImGui::SetCursorScreenPos(at + ImVec2(kKeys ? px(kChip + kChipGap) : 0.0f, 0));
                     ui::text("Gamepad", Font::Semibold, ui::size::kDetail, p.secondary);
                 });
             for (int action = 0; action < table.count; action++) {
                 inset_separator(width);
                 ImGui::PushID(action);
-                row(width, table.actions[action].title, "", kChip * 2 + kChipGap, 34.0f, [&] {
+                row(width, table.actions[action].title, "", kChips, 34.0f, [&] {
                     ImVec2 at = ImGui::GetCursorScreenPos();
-                    for (int gamepad = 0; gamepad < 2; gamepad++) {
+                    for (int gamepad = kKeys ? 0 : 1; gamepad < 2; gamepad++) {
                         bool waiting = capture_action_ == action && capture_gamepad_ == (gamepad != 0);
                         std::string label = waiting ? (gamepad ? "Press a button..." : "Press a key...")
                                             : gamepad ? pad_label(layout_shown.pad[bind_player_][action])
                                                       : key_label(layout_shown.key[bind_player_][action]);
                         ImRect rect;
-                        ImGui::SetCursorScreenPos(at + ImVec2(gamepad ? px(kChip + kChipGap) : 0.0f, 0));
+                        ImGui::SetCursorScreenPos(at + ImVec2(gamepad && kKeys ? px(kChip + kChipGap) : 0.0f, 0));
                         if (ui::key_chip(gamepad ? "##pad" : "##key", label.c_str(), waiting, kChip, rect)) {
                             capture_action_ = action;
                             capture_gamepad_ = gamepad != 0;
@@ -5777,8 +5885,10 @@ void App::controllers_page(float width) {
             }
             buttons.end();
             ui::gap(8);
-            ui::text("While a button waits: Esc leaves it as it was, Backspace leaves it with nothing. Giving a key or a button that is in use "
-                     "swaps the two. A gamepad's left stick always works as the directions.",
+            ui::text(kKeys ? "While a button waits: Esc leaves it as it was, Backspace leaves it with nothing. Giving a key or a button that is in use "
+                             "swaps the two. A gamepad's left stick always works as the directions."
+                           : "While a button waits: Back on the phone leaves it as it was. Giving a button that is in use swaps the two. A gamepad's "
+                             "left stick always works as the directions.",
                      Font::Regular, ui::size::kDetail, p.secondary, width);
             ui::gap(24);
             if (capture_action_ >= 0) {
