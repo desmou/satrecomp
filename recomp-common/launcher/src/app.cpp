@@ -5722,7 +5722,11 @@ void App::controllers_page(float width) {
             names.push_back(choice.name);
         }
         row(width, "Menu button",
+#ifdef __ANDROID__
+            "The gamepad buttons that open the in-game menu. Start and Select together always do; so do the Menu button on the touch controls and the phone's Back key.",
+#else
             "The gamepad buttons that open the in-game menu. Start and Select together always do; Esc and F1 on the keyboard too.",
+#endif
             300.0f, 36.0f, [&] {
                 if (ui::dropdown("##menu-button", names, index, 300.0f)) {
                     prefs_.set("launcher", "menu_button", recomp::kMenuButtonsChoices[static_cast<size_t>(index)].key);

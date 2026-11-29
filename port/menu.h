@@ -20,7 +20,7 @@ namespace port {
 
 class Menu {
 public:
-    enum class Action { None, Save, Load, SetResetPoint, GoToResetPoint, ResetGame, ResetOptions, ExportPictures, ShowPictures, Quit };
+    enum class Action { None, Save, Load, SetResetPoint, GoToResetPoint, ResetGame, ResetOptions, ExportPictures, ShowPictures, EditTouch, Quit };
 
     // withStates: show the save state rows and the reset point's
     void Open(bool withStates);
@@ -45,6 +45,8 @@ public:
     recomp::Menu &Shared() {
         return m_menu;
     }
+    // The Controls page's Edit touch layout (touch.h): offered while this is set (before Open)
+    bool touchEditable = false;
     // The "Mute" row: the frontend plays nothing while this is set (--mute starts with it set)
     bool muted = false;
     int Slot() const {
@@ -83,6 +85,7 @@ private:
 
     recomp::Menu m_menu;
     bool m_configured = false;
+    std::vector<Action> m_commands; // (what each of the config's commands does, by place)
 };
 
 } // namespace port

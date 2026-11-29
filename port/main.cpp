@@ -916,6 +916,11 @@ void Port::MenuAct(Menu::Action action) {
         menu.Close();
         return;
     }
+    if (action == Menu::Action::EditTouch) {
+        editTouch = true; // (the frontend starts it: touch.h)
+        menu.Close();
+        return;
+    }
     if (action == Menu::Action::ResetOptions) {
         // (every feature as the launcher's Enhanced preset has it; the menu has put the speed back to full)
         satrecomp::ResetFeatures();

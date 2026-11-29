@@ -61,11 +61,21 @@ void Menu::Configure(bool withStates) {
     config.confirmName = "Enter or A";
     config.closeName = "Esc";
     layout::Standard(config, rows);
+    m_commands.clear();
+    if (touchEditable) {
+        // The touch pad's layout editor, on the Controls page beside the Touch controls setting
+        config.commands.push_back({"Controls", "Edit touch layout",
+                                   "Move and resize the touch buttons and set how strong they show: drag a button, pinch it or use "
+                                   "Size - and +, then Done. Reset puts them back. Saved on this device."});
+        m_commands.push_back(Action::EditTouch);
+    }
     if (satrecomp::TheGame().exportPictures) {
         // A Pictures page under Game (after Cheats and Sound), with its two commands (Press: the first exports, the
         // second shows the folder)
         const std::string folder = PicturesFolder();
         config.pages.push_back({"Pictures", layout::kGame, "Export the game's pictures as PNG files, and show the folder they go to.", false});
+        m_commands.push_back(Action::ExportPictures);
+        m_commands.push_back(Action::ShowPictures);
         config.commands.push_back({"Pictures", "Export pictures",
                                    "Writes the game's pictures (its gallery and the like) as PNG files to " + folder +
                                        " (the pictures folder in your files: the launcher's Game page, YOUR FILES, Show). "
@@ -125,7 +135,7 @@ Menu::Action Menu::ActionOf(const recomp::Menu::Chosen &chosen) {
     case recomp::Menu::Chosen::Quit: return Action::Quit;
     case recomp::Menu::Chosen::Reset: return Action::ResetGame;
     case recomp::Menu::Chosen::ResetOptions: return Action::ResetOptions;
-    case recomp::Menu::Chosen::Command: return chosen.id == 0 ? Action::ExportPictures : Action::ShowPictures;
+    case recomp::Menu::Chosen::Command: return chosen.id >= 0 && chosen.id < static_cast<int>(m_commands.size()) ? m_commands[static_cast<size_t>(chosen.id)] : Action::None;
     case recomp::Menu::Chosen::Action: return chosen.id == kSetResetPoint ? Action::SetResetPoint : Action::GoToResetPoint;
     default: return Action::None;
     }

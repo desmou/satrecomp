@@ -2,6 +2,13 @@
 
 ## Unreleased
 
+- Touch controls layout editor (`port/touch.h`): Edit touch layout on the Controls page of the menu (shown on a phone,
+  or when the pad is) stops the game and lets a finger drag the stick and each button, two fingers or Size - and +
+  resize one, Opacity - and + fade the whole pad, Reset puts it back, Done (or Esc, a phone's Back) keeps it. Saved
+  per device in `touch_layout.ini` beside `settings.ini` (positions as fractions of the window, per way the phone is
+  held); no file, or a bad one, is the layout as before. `SATRECOMP_TOUCH_MOUSE=1` makes the mouse a finger to try
+  it on a computer (docs/FEATURES.md test aids: DOWN, DRAG, UP, TOUCHSHOT, EDITTOUCH).
+- The Controllers page's Menu button names what applies on a phone (recomp-common android-controls-text-aac).
 - Which controller is which player: the launcher's Controllers page gives each connected gamepad Automatic,
   Player 1, Player 2 or Not used (recomp-common aac17cc, settings.ini's `[controllers]`), and the game hands its
   gamepads to the players with `recomp::AssignPads`, again whenever one is connected or let go. A Steam Deck's own
