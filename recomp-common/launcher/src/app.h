@@ -19,6 +19,7 @@
 #include <condition_variable>
 #include <mutex>
 #include <map>
+#include <set>
 #include <string>
 #include <thread>
 #include <vector>
@@ -384,7 +385,22 @@ private:
     void files_card(float width);
     void game_files_card(const Slot& one, float width);
     void folder_card(const char* title, const std::filesystem::path& where, bool portable, bool game, float width);
+    void log_card(const Slot& one, float width);  // (a log to send for help: report.h)
+    std::string log_about(const Slot& one) const;
+    std::string log_said_, log_said_for_;  // (what Copy or Save did, and for which game)
     void tools_card(float width);
+    // A Tool with each_game, while it runs (tool_run_): the games still to start, those running, and the count
+    struct ToolRun {
+        const launcher::Tool* tool = nullptr;
+        std::vector<Slot*> waiting;
+        std::vector<std::pair<Slot*, std::unique_ptr<GameProcess>>> running;
+        int total = 0, done = 0, failed = 0, none = 0;
+        std::string finished;  // what the last run did, shown on its row until the next ("" while it runs)
+        const launcher::Tool* finished_tool = nullptr;
+    };
+    ToolRun tool_run_;
+    void tool_start(const launcher::Tool& tool);
+    void tool_step();
     void language_card(float width);
 
     // The Multi game page (a collection's MultiModes): a mode's choices and games, and the run of one
@@ -531,6 +547,7 @@ private:
     bool room_in_ = false;
     bool room_lists_ = true; // (the check-in brings the Online page's lobby list too: until a service answers without it)
     std::vector<std::string> room_answered_;
+    std::set<std::string> games_shown_; // (the players whose whole games list is open on the Online page)
     std::vector<std::string> room_chimed_;  // (the invitations that have been chimed for)
 #ifdef LAUNCHER_UPDATE_REPO
     std::unique_ptr<launcher::Updater> updater_;

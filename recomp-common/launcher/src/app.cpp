@@ -18,6 +18,7 @@
 
 #ifdef __APPLE__
 #include <mach-o/dyld.h>
+#include <sys/sysctl.h>
 #endif
 #ifdef __ANDROID__
 #include <dlfcn.h>
@@ -33,6 +34,8 @@
 #include "layout.h"
 #include "menu_buttons.h"
 #include "online.h"
+#include "report.h"
+#include "run_program.h"
 #include "countries.h"
 #include "flags.h"
 #include "steam.h"
@@ -623,6 +626,7 @@ int play_directly(const std::string& id, const std::vector<std::string>& extra) 
         std::filesystem::create_directories(target->folder / "saves", error);
     }
     std::filesystem::create_directories(target->folder / "logs", error);
+    launcher::rotate_logs(target->folder / "logs");  // (the runs before kept: report.h)
     std::vector<std::string> arguments = arguments_for(prefs, *target);
     arguments.insert(arguments.end(), extra.begin(), extra.end());
     if (!game.start(program_path(target->exe), arguments, target->folder, message, target->folder / "logs" / "game.log")) {
@@ -1849,6 +1853,7 @@ void App::play(size_t which, const std::vector<std::string>& extra) {
         std::filesystem::create_directories(one.folder / "saves", error);
     }
     std::filesystem::create_directories(one.folder / "logs", error);
+    launcher::rotate_logs(one.folder / "logs");
     one.settings.save();
     one.values_before = recomp::FeatureValues(one.settings, one.features);
     one.own_shader_before = recomp::shaders::Chosen(one.settings);
@@ -2163,6 +2168,7 @@ bool App::consume(const SDL_Event& event) {
 }
 
 void App::frame() {
+    tool_step();  // (a Tool's job for every game, whichever page shows: tools_card)
     forget_filters();  // (a game set up or left, or launcher.ini changed, since the last frame)
     std::string picked;
     bool picked_folder = false;
@@ -4296,12 +4302,32 @@ void App::room_card(float width, const std::vector<size_t>& playable) {
                 return;
             }
             const ui::Palette& p = ui::palette();
+            // (folded by default to the games they share with this player, which are what an invitation is for: one
+            // player with a long list would otherwise push everyone under them down the page; a short list is shown whole)
+            const bool folds = both < theirs.size() && theirs.size() > 4;
+            const bool open = !folds || games_shown_.count(player.id) > 0;
+            const std::string total = std::to_string(theirs.size());
             ui::gap(6);
-            const std::string count = both == 0 ? TrFormat("Their games ({}): none you have too", {std::to_string(theirs.size())})
-                                                : TrFormat("Their games ({}), the {} you both have first:", {std::to_string(theirs.size()), std::to_string(both)});
+            const std::string count = both == 0              ? TrFormat("Their games ({}): none you have too", {total})
+                                      : !open                ? TrFormat("Their games ({}), the {} you both have:", {total, std::to_string(both)})
+                                      : both < theirs.size() ? TrFormat("Their games ({}), the {} you both have first:", {total, std::to_string(both)})
+                                                             : TrFormat("Their games ({}), all of which you have:", {total});
             ui::text(count.c_str(), ui::Font::Regular, ui::size::kDetail, p.secondary, text_width);
-            ui::gap(2);
-            ui::pieces(theirs, ", ", ui::size::kDetail, p.secondary, p.accent, text_width);
+            if (open || both > 0) {
+                ui::gap(2);
+                const std::vector<ui::Piece> shown(theirs.begin(), open ? theirs.end() : theirs.begin() + static_cast<std::ptrdiff_t>(both));
+                ui::pieces(shown, ", ", ui::size::kDetail, p.secondary, p.accent, text_width);
+            }
+            if (folds) {
+                const std::string label = open ? Tr("Show fewer") : TrFormat("Show all {}", {total});
+                if (ui::link("##their_games", label.c_str())) {
+                    if (open) {
+                        games_shown_.erase(player.id);
+                    } else {
+                        games_shown_.insert(player.id);
+                    }
+                }
+            }
         };
         ImGui::PushID(static_cast<int>(n));
         layout::row_more(width, player.name.c_str(), detail.c_str(), 284.0f, 36.0f, [&] {
@@ -4686,7 +4712,6 @@ void App::library_page(float width) {
     files_card(width);
 }
 
-// A collection's Tools (Collection::tools): each a file shipped beside the games, opened by the system
 // Whether any of the collection's tools is beside the programs (tools_card shows them)
 bool App::has_tools() const {
 #ifdef __ANDROID__
@@ -4694,7 +4719,7 @@ bool App::has_tools() const {
 #else
     for (const launcher::Tool& tool : collection_->tools) {
         std::error_code error;
-        if (std::filesystem::is_regular_file(program_folder_ / tool.file, error) ||
+        if (!tool.each_game.empty() || std::filesystem::is_regular_file(program_folder_ / tool.file, error) ||
             std::filesystem::is_regular_file(program_folder_ / ".." / "Resources" / tool.file, error)) {
             return true;
         }
@@ -4703,10 +4728,79 @@ bool App::has_tools() const {
 #endif
 }
 
+// A Tool's job for every game (Tool::each_game): the games whose file is set up and whose program is there, queued
+void App::tool_start(const launcher::Tool& tool) {
+    tool_run_ = ToolRun{};
+    tool_run_.tool = &tool;
+    for (size_t i : order_) {
+        Slot& one = *slots_[i];
+        if (!one.has_program() || !one.about->check(prefs_.get(one.file_section, one.about->file_key)).usable()) {
+            continue;
+        }
+        tool_run_.waiting.push_back(&one);
+    }
+    std::reverse(tool_run_.waiting.begin(), tool_run_.waiting.end());  // (taken from the back: the sidebar's order)
+    tool_run_.total = static_cast<int>(tool_run_.waiting.size());
+}
+
+// Each frame while it runs: the games that ended counted, and more started, `at_once` at a time
+void App::tool_step() {
+    ToolRun& run = tool_run_;
+    if (!run.tool) {
+        return;
+    }
+    for (auto it = run.running.begin(); it != run.running.end();) {
+        if (it->second->running()) {
+            ++it;
+            continue;
+        }
+        const int code = it->second->exit_code();
+        (code == 0 ? run.done : code == run.tool->none_code ? run.none : run.failed)++;
+        it = run.running.erase(it);
+    }
+    while (!run.waiting.empty() && static_cast<int>(run.running.size()) < std::max(1, run.tool->at_once)) {
+        Slot& one = *run.waiting.back();
+        run.waiting.pop_back();
+        Target target;
+        target.about = one.about;
+        target.file_section = one.file_section;
+        target.video_section = one.video_section;
+        target.folder = one.folder;
+        std::error_code error;
+        if (one.about->saves_folder) {
+            std::filesystem::create_directories(one.folder / "saves", error);
+        }
+        std::filesystem::create_directories(one.folder / "logs", error);
+        std::vector<std::string> arguments = arguments_for(prefs_, target);
+        arguments.insert(arguments.end(), run.tool->each_game.begin(), run.tool->each_game.end());
+        auto game = std::make_unique<GameProcess>();
+        std::string message;
+        if (game->start(one.program(), arguments, one.folder, message, one.folder / "logs" / "tool.log")) {
+            run.running.emplace_back(&one, std::move(game));
+        } else {
+            run.failed++;
+        }
+    }
+    if (run.waiting.empty() && run.running.empty()) {
+        run.finished = TrFormat("Done: {} of {} games", {std::to_string(run.done), std::to_string(run.total - run.none)});
+        if (run.failed) {
+            run.finished += " " + TrFormat("({} could not be done: each one's logs/tool.log says why)", {std::to_string(run.failed)});
+        }
+        run.finished_tool = run.tool;
+        run.tool = nullptr;
+    }
+}
+
+// A collection's Tools (Collection::tools): each a file shipped beside the games, opened by the system, or a job done
+// for every game (each_game)
 void App::tools_card(float width) {
 #ifndef __ANDROID__
     std::vector<std::pair<const launcher::Tool*, std::filesystem::path>> found;
     for (const launcher::Tool& tool : collection_->tools) {
+        if (!tool.each_game.empty()) {
+            found.push_back({&tool, {}});
+            continue;
+        }
         std::error_code error;
         const std::filesystem::path places[] = {program_folder_ / tool.file, program_folder_ / ".." / "Resources" / tool.file};
         for (const std::filesystem::path& place : places) {
@@ -4729,12 +4823,44 @@ void App::tools_card(float width) {
             inset_separator(width);
         }
         first = false;
-        ImGui::PushID(tool->file);
-        row(width, tool->title, tool->detail, 150.0f, 36.0f, [&] {
-            if (ui::button(tool->button, Kind::Secondary, 150.0f)) {
-                SDL_OpenURL(file_url(path).c_str());
+        ImGui::PushID(tool->title);
+        if (!tool->each_game.empty()) {
+            const bool mine = tool_run_.tool == tool;
+            const int ended = tool_run_.done + tool_run_.failed + tool_run_.none;
+            std::string detail = tool->detail;
+            if (mine) {
+                detail = TrFormat("{} of {} games", {std::to_string(ended), std::to_string(tool_run_.total)});
+                for (const auto& [one, game] : tool_run_.running) {
+                    detail += " · " + one->name;
+                }
+            } else if (tool_run_.finished_tool == tool && !tool_run_.finished.empty()) {
+                detail = std::string(Tr(tool->detail)) + "\n" + tool_run_.finished;
             }
-        });
+            layout::row_more(
+                width, tool->title, detail.c_str(), 150.0f, 36.0f,
+                [&] {
+                    if (mine) {
+                        if (ui::button(tool_run_.waiting.empty() ? "Finishing..." : "Stop", Kind::Secondary, 150.0f)) {
+                            tool_run_.waiting.clear();  // (no more started; those running finish)
+                        }
+                    } else if (ui::button(tool->button, Kind::Secondary, 150.0f) && !tool_run_.tool) {
+                        tool_start(*tool);
+                    }
+                },
+                [&](float text_width) {
+                    if (mine) {  // (the bar under the count)
+                        ui::gap(8);
+                        ui::progress_bar(ImHashStr("tool-progress"), tool_run_.total ? static_cast<float>(ended) / tool_run_.total : 0.0f,
+                                         text_width / ui::scale(), 6.0f);
+                    }
+                });
+        } else {
+            row(width, tool->title, tool->detail, 150.0f, 36.0f, [&] {
+                if (ui::button(tool->button, Kind::Secondary, 150.0f)) {
+                    SDL_OpenURL(file_url(path).c_str());
+                }
+            });
+        }
         ImGui::PopID();
     }
     card.end();
@@ -4750,12 +4876,16 @@ void App::files_card(float width) {
     // (a collection's games each have a folder beside its own: on each game's page)
     const std::filesystem::path where = !portable.empty() && !home ? portable : folder_;
     folder_card("YOUR FILES", where, !portable.empty() && !home, false, width);
+    if (!collection_) {  // (a collection's games each have theirs on their page)
+        log_card(*slots_[0], width);
+    }
 }
 
 // One game of a collection's folder, on its page: its settings, saves, save states and logs
 void App::game_files_card(const Slot& one, float width) {
     const bool portable = !recomp::PortableFolder(program_folder_).empty();
     folder_card("THIS GAME'S FILES", one.folder, portable, true, width);
+    log_card(one, width);
 }
 
 // A folder of the player's, with a button that shows it, and what is kept there (`game`: one game's)
@@ -4805,6 +4935,131 @@ void App::folder_card(const char* title, const std::filesystem::path& where, boo
     }
     ui::text(about.c_str(), Font::Regular, ui::size::kDetail, p.secondary, width);
 #endif
+}
+
+// The system, for a report: its name and version, the processor, its cores and memory
+static std::string system_text() {
+    std::string os = SDL_GetPlatform();
+#if defined(__APPLE__)
+    char version[64] = {};
+    size_t size = sizeof version;
+    if (sysctlbyname("kern.osproductversion", version, &size, nullptr, 0) == 0) {
+        os += std::string(" ") + version;
+    }
+#elif defined(__ANDROID__)
+    os += " (API " + std::to_string(SDL_GetAndroidSDKVersion()) + ")";
+#elif defined(__linux__)
+    // (SteamOS, a distribution: its own name)
+    std::ifstream release("/etc/os-release");
+    for (std::string line; std::getline(release, line);) {
+        if (line.rfind("PRETTY_NAME=", 0) == 0) {
+            std::string name = line.substr(12);
+            name.erase(std::remove(name.begin(), name.end(), '"'), name.end());
+            os += " (" + name + ")";
+        }
+    }
+#endif
+#if defined(__aarch64__) || defined(_M_ARM64)
+    os += ", arm64";
+#elif defined(__x86_64__) || defined(_M_X64)
+    os += ", x86_64";
+#endif
+    os += ", " + std::to_string(SDL_GetNumLogicalCPUCores()) + " cores, " +
+          std::to_string((SDL_GetSystemRAM() + 512) / 1024) + " GB";
+    return os;
+}
+
+// What a report starts with: the port and its version, the game, the system, the language
+std::string App::log_about(const Slot& one) const {
+    std::string text = LAUNCHER_GAME_NAME;
+    if (*own_version()) {
+        text += std::string(" ") + own_version();
+    }
+    if (collection_) {
+        text += " - " + one.name;
+    }
+    text += "\n" + system_text() + "\n";
+    text += std::string("Language: ") + recomp::i18n::Current() + "\n";
+    return text;
+}
+
+// A log to send for help (report.h): copied, for Discord or an issue, or saved as a file to attach
+void App::log_card(const Slot& one, float width) {
+    const ui::Palette& p = ui::palette();
+    ui::gap(36);
+    ui::text("SEND A LOG", Font::Semibold, ui::size::kDetail, p.secondary);
+    ui::gap(10);
+    ImGui::PushID("log-card");
+    Card card(width);
+    row(width, "Copy the log", "The version, your system, and the last lines of the last three runs, to paste in Discord or a GitHub issue.",
+        110.0f, 36.0f, [&] {
+            if (ui::button("Copy", Kind::Secondary, 110.0f) && interactive_) {
+                const std::string text = launcher::support_report(log_about(one), one.folder, false);
+                log_said_for_ = one.id;
+                log_said_ = SDL_SetClipboardText(text.c_str()) ? Tr("Copied. Paste it in your message.")
+                                                               : Tr("It couldn't be copied. Save it as a file instead.");
+            }
+        });
+#ifndef __ANDROID__
+    // (Android: no folder of downloads the launcher can write to; Copy instead)
+    inset_separator(width);
+    row(width, "Save the log as a file", "All of it, in your Downloads folder, to attach to a message.", 110.0f, 36.0f, [&] {
+        if (ui::button("Save", Kind::Secondary, 110.0f) && interactive_) {
+            namespace fs = std::filesystem;
+            fs::path where;
+            for (SDL_Folder kind : {SDL_FOLDER_DOWNLOADS, SDL_FOLDER_DESKTOP}) {
+                std::error_code error;
+                if (const char* folder = SDL_GetUserFolder(kind); folder && fs::is_directory(fs::u8path(folder), error)) {
+                    where = fs::u8path(folder);
+                    break;
+                }
+            }
+            if (where.empty()) {
+                where = one.folder / "logs";
+            }
+            // (its name: the game's, without what a file name can't have, and when)
+            std::string name = collection_ ? one.name : std::string(LAUNCHER_GAME_NAME);
+            for (char& c : name) {
+                if (std::strchr("/\\:*?\"<>|", c)) {
+                    c = '-';
+                }
+            }
+            std::time_t now = std::time(nullptr);
+            std::tm parts{};
+#ifdef _WIN32
+            localtime_s(&parts, &now);
+#else
+            localtime_r(&now, &parts);
+#endif
+            char when[32];
+            std::strftime(when, sizeof when, "%Y-%m-%d %H%M", &parts);
+            const fs::path file = where / fs::u8path(name + " log " + when + ".txt");
+            log_said_for_ = one.id;
+            std::ofstream out(file, std::ios::binary);
+            out << launcher::support_report(log_about(one), one.folder, true);
+            out.close();
+            if (!out) {
+                log_said_ = TrFormat("It couldn't be saved in {}.", {where.u8string()});
+            } else {
+                log_said_ = TrFormat("Saved as {}.", {launcher::without_home(file.u8string(), launcher::home_folder())});
+                // (the file shown, chosen, where the system can; its folder where not)
+#if defined(__APPLE__)
+                launcher::run_program("/usr/bin/open", {"-R", file.u8string()}, nullptr);
+#elif defined(_WIN32)
+                launcher::run_program("C:\\Windows\\explorer.exe", {"/select," + file.u8string()}, nullptr);
+#else
+                SDL_OpenURL(file_url(where).c_str());
+#endif
+            }
+        }
+    });
+#endif
+    card.end();
+    ui::gap(10);
+    const bool said = !log_said_.empty() && log_said_for_ == one.id;
+    ui::text(!said ? Tr("When asking for help, send this: it says what happened, and what the game was set to.") : log_said_.c_str(),
+             Font::Regular, ui::size::kDetail, p.secondary, width);
+    ImGui::PopID();
 }
 
 #ifdef LAUNCHER_UPDATE_REPO
@@ -6481,13 +6736,25 @@ void App::controllers_page(float width) {
                 capture_action_ = -1;
                 save_bindings();
             }
-            ui::gap(10);
-            constexpr float kChip = 170.0f, kChipGap = 10.0f;
 #ifdef __ANDROID__
             constexpr bool kKeys = false;  // (a phone has no keyboard to give keys: only the gamepad's buttons are chosen here)
 #else
             constexpr bool kKeys = true;
 #endif
+            // Every key of this player's taken off (Not set), the gamepad's left as it is: a player who plays on a
+            // gamepad, and types in the chat or the lobby, throws no punches doing it
+            if (kKeys) {
+                ImGui::SameLine(0.0f, px(8));
+                if (ui::button("Clear keyboard", Kind::Ghost, 150.0f)) {
+                    for (int action = 0; action < table.count; action++) {
+                        layout_shown.key[bind_player_][action] = SDL_SCANCODE_UNKNOWN;
+                    }
+                    capture_action_ = -1;
+                    save_bindings();
+                }
+            }
+            ui::gap(10);
+            constexpr float kChip = 170.0f, kChipGap = 10.0f;
             constexpr float kChips = kKeys ? kChip * 2 + kChipGap : kChip;
             Card buttons(width);
             const std::string whose = "Player " + std::to_string(bind_player_ + 1);
@@ -6531,7 +6798,8 @@ void App::controllers_page(float width) {
             buttons.end();
             ui::gap(8);
             ui::text(kKeys ? "While a button waits: Esc leaves it as it was, Backspace leaves it with nothing. Giving a key or a button that is in use "
-                             "swaps the two. A gamepad's left stick always works as the directions."
+                             "swaps the two. Clear keyboard leaves every key of this player's Not set. A gamepad's left stick always works as the "
+                             "directions."
                            : "While a button waits: Back on the phone leaves it as it was. Giving a button that is in use swaps the two. A gamepad's "
                              "left stick always works as the directions.",
                      Font::Regular, ui::size::kDetail, p.secondary, width);
