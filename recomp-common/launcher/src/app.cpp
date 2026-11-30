@@ -2163,6 +2163,7 @@ bool App::consume(const SDL_Event& event) {
 }
 
 void App::frame() {
+    tool_step();  // (a Tool's job for every game, whichever page shows: tools_card)
     forget_filters();  // (a game set up or left, or launcher.ini changed, since the last frame)
     std::string picked;
     bool picked_folder = false;
@@ -4296,12 +4297,32 @@ void App::room_card(float width, const std::vector<size_t>& playable) {
                 return;
             }
             const ui::Palette& p = ui::palette();
+            // (folded by default to the games they share with this player, which are what an invitation is for: one
+            // player with a long list would otherwise push everyone under them down the page; a short list is shown whole)
+            const bool folds = both < theirs.size() && theirs.size() > 4;
+            const bool open = !folds || games_shown_.count(player.id) > 0;
+            const std::string total = std::to_string(theirs.size());
             ui::gap(6);
-            const std::string count = both == 0 ? TrFormat("Their games ({}): none you have too", {std::to_string(theirs.size())})
-                                                : TrFormat("Their games ({}), the {} you both have first:", {std::to_string(theirs.size()), std::to_string(both)});
+            const std::string count = both == 0              ? TrFormat("Their games ({}): none you have too", {total})
+                                      : !open                ? TrFormat("Their games ({}), the {} you both have:", {total, std::to_string(both)})
+                                      : both < theirs.size() ? TrFormat("Their games ({}), the {} you both have first:", {total, std::to_string(both)})
+                                                             : TrFormat("Their games ({}), all of which you have:", {total});
             ui::text(count.c_str(), ui::Font::Regular, ui::size::kDetail, p.secondary, text_width);
-            ui::gap(2);
-            ui::pieces(theirs, ", ", ui::size::kDetail, p.secondary, p.accent, text_width);
+            if (open || both > 0) {
+                ui::gap(2);
+                const std::vector<ui::Piece> shown(theirs.begin(), open ? theirs.end() : theirs.begin() + static_cast<std::ptrdiff_t>(both));
+                ui::pieces(shown, ", ", ui::size::kDetail, p.secondary, p.accent, text_width);
+            }
+            if (folds) {
+                const std::string label = open ? Tr("Show fewer") : TrFormat("Show all {}", {total});
+                if (ui::link("##their_games", label.c_str())) {
+                    if (open) {
+                        games_shown_.erase(player.id);
+                    } else {
+                        games_shown_.insert(player.id);
+                    }
+                }
+            }
         };
         ImGui::PushID(static_cast<int>(n));
         layout::row_more(width, player.name.c_str(), detail.c_str(), 284.0f, 36.0f, [&] {
@@ -4686,7 +4707,6 @@ void App::library_page(float width) {
     files_card(width);
 }
 
-// A collection's Tools (Collection::tools): each a file shipped beside the games, opened by the system
 // Whether any of the collection's tools is beside the programs (tools_card shows them)
 bool App::has_tools() const {
 #ifdef __ANDROID__
@@ -4694,7 +4714,7 @@ bool App::has_tools() const {
 #else
     for (const launcher::Tool& tool : collection_->tools) {
         std::error_code error;
-        if (std::filesystem::is_regular_file(program_folder_ / tool.file, error) ||
+        if (!tool.each_game.empty() || std::filesystem::is_regular_file(program_folder_ / tool.file, error) ||
             std::filesystem::is_regular_file(program_folder_ / ".." / "Resources" / tool.file, error)) {
             return true;
         }
@@ -4703,10 +4723,79 @@ bool App::has_tools() const {
 #endif
 }
 
+// A Tool's job for every game (Tool::each_game): the games whose file is set up and whose program is there, queued
+void App::tool_start(const launcher::Tool& tool) {
+    tool_run_ = ToolRun{};
+    tool_run_.tool = &tool;
+    for (size_t i : order_) {
+        Slot& one = *slots_[i];
+        if (!one.has_program() || !one.about->check(prefs_.get(one.file_section, one.about->file_key)).usable()) {
+            continue;
+        }
+        tool_run_.waiting.push_back(&one);
+    }
+    std::reverse(tool_run_.waiting.begin(), tool_run_.waiting.end());  // (taken from the back: the sidebar's order)
+    tool_run_.total = static_cast<int>(tool_run_.waiting.size());
+}
+
+// Each frame while it runs: the games that ended counted, and more started, `at_once` at a time
+void App::tool_step() {
+    ToolRun& run = tool_run_;
+    if (!run.tool) {
+        return;
+    }
+    for (auto it = run.running.begin(); it != run.running.end();) {
+        if (it->second->running()) {
+            ++it;
+            continue;
+        }
+        const int code = it->second->exit_code();
+        (code == 0 ? run.done : code == run.tool->none_code ? run.none : run.failed)++;
+        it = run.running.erase(it);
+    }
+    while (!run.waiting.empty() && static_cast<int>(run.running.size()) < std::max(1, run.tool->at_once)) {
+        Slot& one = *run.waiting.back();
+        run.waiting.pop_back();
+        Target target;
+        target.about = one.about;
+        target.file_section = one.file_section;
+        target.video_section = one.video_section;
+        target.folder = one.folder;
+        std::error_code error;
+        if (one.about->saves_folder) {
+            std::filesystem::create_directories(one.folder / "saves", error);
+        }
+        std::filesystem::create_directories(one.folder / "logs", error);
+        std::vector<std::string> arguments = arguments_for(prefs_, target);
+        arguments.insert(arguments.end(), run.tool->each_game.begin(), run.tool->each_game.end());
+        auto game = std::make_unique<GameProcess>();
+        std::string message;
+        if (game->start(one.program(), arguments, one.folder, message, one.folder / "logs" / "tool.log")) {
+            run.running.emplace_back(&one, std::move(game));
+        } else {
+            run.failed++;
+        }
+    }
+    if (run.waiting.empty() && run.running.empty()) {
+        run.finished = TrFormat("Done: {} of {} games", {std::to_string(run.done), std::to_string(run.total - run.none)});
+        if (run.failed) {
+            run.finished += " " + TrFormat("({} could not be done: each one's logs/tool.log says why)", {std::to_string(run.failed)});
+        }
+        run.finished_tool = run.tool;
+        run.tool = nullptr;
+    }
+}
+
+// A collection's Tools (Collection::tools): each a file shipped beside the games, opened by the system, or a job done
+// for every game (each_game)
 void App::tools_card(float width) {
 #ifndef __ANDROID__
     std::vector<std::pair<const launcher::Tool*, std::filesystem::path>> found;
     for (const launcher::Tool& tool : collection_->tools) {
+        if (!tool.each_game.empty()) {
+            found.push_back({&tool, {}});
+            continue;
+        }
         std::error_code error;
         const std::filesystem::path places[] = {program_folder_ / tool.file, program_folder_ / ".." / "Resources" / tool.file};
         for (const std::filesystem::path& place : places) {
@@ -4729,12 +4818,44 @@ void App::tools_card(float width) {
             inset_separator(width);
         }
         first = false;
-        ImGui::PushID(tool->file);
-        row(width, tool->title, tool->detail, 150.0f, 36.0f, [&] {
-            if (ui::button(tool->button, Kind::Secondary, 150.0f)) {
-                SDL_OpenURL(file_url(path).c_str());
+        ImGui::PushID(tool->title);
+        if (!tool->each_game.empty()) {
+            const bool mine = tool_run_.tool == tool;
+            const int ended = tool_run_.done + tool_run_.failed + tool_run_.none;
+            std::string detail = tool->detail;
+            if (mine) {
+                detail = TrFormat("{} of {} games", {std::to_string(ended), std::to_string(tool_run_.total)});
+                for (const auto& [one, game] : tool_run_.running) {
+                    detail += " · " + one->name;
+                }
+            } else if (tool_run_.finished_tool == tool && !tool_run_.finished.empty()) {
+                detail = std::string(Tr(tool->detail)) + "\n" + tool_run_.finished;
             }
-        });
+            layout::row_more(
+                width, tool->title, detail.c_str(), 150.0f, 36.0f,
+                [&] {
+                    if (mine) {
+                        if (ui::button(tool_run_.waiting.empty() ? "Finishing..." : "Stop", Kind::Secondary, 150.0f)) {
+                            tool_run_.waiting.clear();  // (no more started; those running finish)
+                        }
+                    } else if (ui::button(tool->button, Kind::Secondary, 150.0f) && !tool_run_.tool) {
+                        tool_start(*tool);
+                    }
+                },
+                [&](float text_width) {
+                    if (mine) {  // (the bar under the count)
+                        ui::gap(8);
+                        ui::progress_bar(ImHashStr("tool-progress"), tool_run_.total ? static_cast<float>(ended) / tool_run_.total : 0.0f,
+                                         text_width / ui::scale(), 6.0f);
+                    }
+                });
+        } else {
+            row(width, tool->title, tool->detail, 150.0f, 36.0f, [&] {
+                if (ui::button(tool->button, Kind::Secondary, 150.0f)) {
+                    SDL_OpenURL(file_url(path).c_str());
+                }
+            });
+        }
         ImGui::PopID();
     }
     card.end();
