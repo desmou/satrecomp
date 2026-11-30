@@ -42,6 +42,14 @@ struct Toggle {
     bool on_by_default = false;
     // Another switch this one needs: switching this on switches that on, switching that off switches this off
     const char *needs = nullptr;
+    // (a collection's launcher) one setting for every game, kept in launcher.ini under [video] and shown once, on the
+    // Games page, instead of on each game's page and kept for each. A game that has no use for it (its `arguments`
+    // never asks for it, or its program ignores it) is unaffected. Off: the switch is the game's own ([video.<id>]).
+    // A port's launcher of one game has one page of settings already: no difference there.
+    // A game's program that changes the switch itself (in its menu) finds launcher.ini in $RECOMP_LAUNCHER_INI, the
+    // keys that are global, comma separated, in $RECOMP_LAUNCHER_GLOBAL, and the section of the others, which are the
+    // game's own, in $RECOMP_LAUNCHER_VIDEO.
+    bool global = false;
 };
 
 // What Play starts the game with
@@ -166,6 +174,11 @@ struct Description {
     // Under the game's name in the sidebar
     const char *subtitle = "native port";
 
+    // The port's icon, a PNG in the program (tools/make_icons.sh's icon_png.h: kIconPng, kIconPngSize): the window's,
+    // and beside the name in the top bar or the sidebar. A collection: its first game's. docs/ICONS.md.
+    const unsigned char *icon_png = nullptr;
+    size_t icon_png_size = 0;
+
     // The port's own pages (none: the launcher's three)
     std::vector<CustomPage> pages;
     // true: the launcher opens on the Game page (not on the first of the port's own, which stay above it in the
@@ -194,6 +207,20 @@ struct Description {
     const char *features_name = "Features";
     const char *features_intro = nullptr;
     bool presets = true;
+    // Only the features marked kFeatureLauncher (settings.h) on the Features page, a game's page and the Online page:
+    // what has to be set before a game starts. The rest are changed in the game's own menu, where they can be tried
+    // on the picture (and still saved, and set by the presets).
+    bool launcher_features_only = false;
+    // How the launcher is laid out: Sidebar (the pages and a collection's games down the left), or Tabs (the in-game
+    // menu's look: the pages as tabs along the top, a collection's games as a grid of pictures with the chosen one's
+    // Play, switches and details beside it; LB/RB change tab). A collection takes its first game's.
+    enum class Layout { Sidebar, Tabs };
+    Layout layout = Layout::Sidebar;
+    // With it: a small card of this category's features on each game's page, set for that game alone (the board's
+    // own settings: "Board"); nullptr: none
+    const char *board_category = nullptr;
+    // ... and these features, by name, on the Controllers page ("keyboard_only")
+    std::vector<const char *> controller_features;
 
     // Where the original ran, as the Features page says it: "in the arcade", "on the console"
     const char *original = "";
@@ -300,6 +327,10 @@ struct CollectionGame {
     // the sidebar is under that game's, which opens and closes like a series' row, so that a game's mods don't fill
     // the list; it moves with that game, and is listed after it on the Games page and its series' page.
     const char *mod_of = nullptr;
+    // What kind of game it is, as the player reads it ("Fighting", "Shmup", "Beat 'em up"), or nullptr. The Library tab
+    // (Layout::Tabs) has a pill for each distinct genre, to list only those games. (Last, so that a port's list of
+    // values in order keeps its meaning: set it as `c.games.back().genre = "Fighting"`.)
+    const char *genre = nullptr;
 };
 
 // A choice of a multi-game mode's: a row of its card on the Multi game page, kept in launcher.ini under
@@ -394,6 +425,11 @@ struct Collection {
     const char *community_title = "";
     const char *community_detail = "";
     const char *community_button = "Open";
+    // A link to where the code is (a GitHub repository): the Library tab (Layout::Tabs) shows it as a text link beside
+    // the community's, above the filters, and the Games page (Layout::Sidebar) under its heading. `repo_title` is its
+    // words ("Source code"). nullptr: none.
+    const char *repo_url = nullptr;
+    const char *repo_title = nullptr;
 };
 
 // A collection's own file defines this (and not describe()).

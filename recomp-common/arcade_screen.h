@@ -13,11 +13,16 @@
 //     board's clock, as in a window. Online always the board's pace.
 //   The frame delay (synced, Windows, where the system says when the screen refreshes): each frame's controls read and
 //     its picture made as late before the refresh it goes up at as its recent work and a margin allow.
+//   The frame delay on the board's clock (VSync on, full screen, any screen faster than the board; Windows, where the
+//     system says when the screen refreshes): the frames still the board's, each going up at the refresh it would
+//     without it, only its start later, as late before that refresh as its work allows (frame_delay.h).
+//     RECOMP_FRAME_DELAY=0 in the environment turns it off (the refreshes still followed, for the input lag readout).
 //
 // The port keeps the choices as features (arcade_sdl.h has their names and descriptions), and has one ArcadeScreen:
 //   SetFullscreen when the window is made and when the choices change (Follow each frame does that), OnArcade for the
 //   picture's place and the compact menu, Pace each frame (Paced says whether to pace by the screen; WorkDone just
-//   before the picture is shown; Shown just after it, which waits as the frame delay says), Menu while the in-game menu
+//   before the picture is shown; Shown just after it, which waits as the frame delay says; on the board's clock instead,
+//   BoardStart for when the next frame starts, and Handed just after the picture is shown), Menu while the in-game menu
 //   is up, and Close at the end (the desktop's mode as it was).
 //
 // The port compiles arcade_screen.cpp, and on Windows links Switchres: include(recomp-common/switchres.cmake) and
@@ -25,6 +30,7 @@
 #pragma once
 
 #include "arcade_sdl.h"
+#include "frame_delay.h"
 
 #include <SDL3/SDL.h>
 
@@ -49,6 +55,26 @@ bool SwitchresBuilt();
 // `width` x `height` at `rate` hertz, made by Switchres for the monitor `monitor` (one of kMonitorPresets); false and
 // `error` if it could not be
 bool SwitchresMake(int screen, const char *monitor, int width, int height, double rate, MadeMode &made, std::string &error);
+// The picture's size and place on a CRT, in steps either way of kCrtGeometrySteps: Switchres's geometry, the mode's own
+// timings (the picture is never scaled): `width` 2% a step (h_size), `across` 2 of the board's columns a step to the
+// right (h_shift), `down` a line a step (v_shift). A monitor's, so the machine's: one for every port and game
+struct CrtGeometry {
+    int width = 0, across = 0, down = 0;
+    bool operator==(const CrtGeometry &other) const { return width == other.width && across == other.across && down == other.down; }
+    bool operator!=(const CrtGeometry &other) const { return !(*this == other); }
+};
+constexpr int kCrtGeometrySteps = 10;
+// The machine's (crt.ini in recomp's own folder: SDL_GetPrefPath("recomp", "CRT")); none: all 0
+CrtGeometry LoadCrtGeometry();
+void SaveCrtGeometry(const CrtGeometry &geometry);
+// Switchres's values for it: h_size, and h_shift in the mode's columns (`columns` across for the board's `boardWidth`)
+double CrtHSize(const CrtGeometry &geometry);
+int CrtHShift(const CrtGeometry &geometry, int columns, int boardWidth);
+// The geometry the next mode Switchres makes has
+void SwitchresGeometry(const CrtGeometry &geometry, int columns, int boardWidth);
+// The mode Switchres made, made again with the geometry given (SwitchresGeometry) while it is up: false and `error`
+// if it could not be (it is then as it was, or the desktop's)
+bool SwitchresAdjust(MadeMode &made, std::string &error);
 // Whether the desktop is in a mode Switchres made
 bool SwitchresActive();
 // The desktop as it was, and Switchres's modes taken back
@@ -102,7 +128,17 @@ public:
     // Whether this frame is paced by the screen (full screen at an arcade mode, Keep the board's pace off, not online):
     // the port then turns VSync on and calls Shown instead of keeping its own frame timer. Starts and stops the refresh
     // clock as it changes
-    bool Paced(SDL_Window *window, const ArcadeChoices &choices, bool online);
+    // Otherwise, with `vsync` (the port's own VSync on, its pictures shown at the screen's refreshes) and the window
+    // full screen, the frames on the board's clock get a frame delay of their own: BoardStart and Handed
+    bool Paced(SDL_Window *window, const ArcadeChoices &choices, bool online, bool vsync = false);
+    // Not synced, on the board's clock, the next frame due at `due` and the time `now`: when it starts. `due` itself;
+    // but with Paced's `vsync`, full screen and the screen's refreshes known, as late as the frame delay allows before
+    // the refresh it goes up at (never before `due`, never so late that it goes up at a later refresh)
+    uint64_t BoardStart(uint64_t due, uint64_t now);
+    // Not synced, just after the picture is handed to the screen: where BoardStart's frame delay can be (Paced's
+    // `vsync`, full screen), the time of the refresh it goes up at (0 if the refreshes aren't known). For the port's
+    // input lag readout
+    uint64_t Handed();
     // This frame's work done (the game run; its picture about to be drawn and shown). The frame delay measures up to here
     void WorkDone();
     // Synced, just after the picture is shown: waits as the frame delay says (or, where the refreshes aren't known, no
@@ -114,9 +150,15 @@ public:
     void Menu();
     // The end: the refresh clock stopped, the desktop's mode as it was
     void Close();
+    // The CRT picture's size and place (the machine's, LoadCrtGeometry, at the start): kept for the modes made from
+    // now, and the mode Switchres made now made again with it. Returns whether it took effect on the screen
+    bool SetGeometry(const CrtGeometry &geometry);
+    const CrtGeometry &Geometry() const { return m_geometry; }
 
 private:
     ArcadeBoard m_board;
+    CrtGeometry m_geometry = LoadCrtGeometry();
+    int m_columns = 0; // (the columns of the mode Switchres made)
     // (Follow's last choices)
     bool m_started = false;
     ArcadeChoices m_followed;
@@ -124,6 +166,13 @@ private:
     RefreshClock m_clock;
     bool m_clockOn = false;
     int m_clockWidth = 0, m_clockHeight = 0;
+    SDL_DisplayID m_clockDisplay = 0;
+    // (the frame delay on the board's clock: Paced's `vsync`, full screen)
+    bool m_boardClock = false;
+    recomp::FrameDelay m_boardDelay;
+    uint64_t m_boardSince = 0; // (its log's: the measuring's start, the frames and the delays since)
+    int m_boardFrames = 0;
+    double m_boardDelaySum = 0;
     // (the frame delay, in nanoseconds)
     uint64_t m_syncLast = 0, m_syncSince = 0; // (the last frame's time, the measuring's start)
     int m_syncFrames = 0;
