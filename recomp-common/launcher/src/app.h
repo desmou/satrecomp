@@ -16,6 +16,7 @@
 #include <filesystem>
 #include <future>
 #include <memory>
+#include <condition_variable>
 #include <mutex>
 #include <map>
 #include <string>
@@ -26,6 +27,7 @@
 #include "launcher.h"
 #include "online.h"
 #include "own_shaders.h"
+#include "pad_setup.h"
 #include "settings.h"
 #ifdef LAUNCHER_UPDATE_REPO
 #include "update.h"
@@ -90,6 +92,7 @@ private:
         const launcher::Description* about = nullptr;
         std::string id;                  // a collection's game's (a port's: "")
         std::string name;                // its name; its player folder is named by it
+        std::string genre;               // a collection's game's genre (launcher::CollectionGame::genre), or ""
         std::string series;              // a collection's game's series (launcher::CollectionGame::series), or ""
         std::string released, hardware;  // (launcher::CollectionGame's: for sorting and the hardware choice)
         std::string mod_of;              // the id of the game it is a mod of (launcher::CollectionGame::mod_of), or ""
@@ -152,6 +155,9 @@ private:
     void library_pane(size_t which, float width, float height);
     void open_details(size_t which);
     SDL_Texture* tile_picture(size_t which, int& w, int& h);
+    SDL_Texture* icon_texture();  // (Description::icon_png, made once; nullptr: none)
+    SDL_Texture* icon_ = nullptr;
+    bool icon_tried_ = false;
     bool in_launcher(const recomp::FeatureInfo& info) const;
     void board_card(size_t which, float width);
     void controller_features_card(float width);
@@ -213,6 +219,8 @@ private:
     // own in the list: npos); the mods of a game that have a page, in the player's order; with_mods, a list of
     // games with each one's mods after it. launcher.ini, [games] mods_open: the games whose mods' rows are open (ids)
     size_t mod_parent(size_t which) const;
+    size_t mod_base(size_t which) const;  // (the Library tab's: set up or not)
+    std::vector<size_t> mods_in_library(size_t which) const;  // (those shown)
     std::vector<size_t> mods_of(size_t which) const;
     std::vector<size_t> with_mods(const std::vector<size_t>& list) const;
     bool mods_open(const std::string& id) const;
@@ -226,7 +234,8 @@ private:
 
     // Game file.
     void choose_game_file(size_t which);
-    void use_game_file(size_t which, const std::string& path);
+    // (`starting`: the launcher's start: checked behind the window, whatever check_on_thread says)
+    void use_game_file(size_t which, const std::string& path, bool starting = false);
     void clear_game_file(size_t which);
     // A file the folder the download was unpacked to had for a game, its check already done: its file, unless the
     // player chose one meanwhile, or the game's is usable (Description::find_beside)
@@ -245,9 +254,19 @@ private:
     // Display switches (launcher.ini, [video]).
     bool toggle_on(const Slot& slot, const launcher::Toggle& toggle) const;
     void set_toggle(Slot& slot, const launcher::Toggle& toggle, bool on);
+    // (a collection's: Toggle::global)
+    std::vector<std::pair<size_t, const launcher::Toggle*>> global_toggles() const;  // (each by the first game that has it)
+    void global_display_card(float width);
+    void migrate_global_display();
 
     // Features (settings.h: the rules the game follows too).
     void load_features(Slot& slot);
+    std::vector<std::string> feature_lists_;  // (each game's --list-features output, made at once at the start)
+    // (the start's checks: this many at once; Loading games… until all are done)
+    std::mutex start_gate_;
+    std::condition_variable start_free_;
+    int start_checks_ = 4;
+    bool loading_games_ = true;
     void find_shared();
     void give_shared();  // (a game new to the collection: what the others have of a shared feature)
     void set_preset(const std::string& preset);
@@ -312,7 +331,7 @@ private:
     std::vector<std::string> host_arguments(const launcher::Online& online) const;
     // Join's: the match (a code or an address), and the player's name, which the game shows the other player
     std::vector<std::string> join_arguments(const launcher::Online& online, const std::string& match, bool watching = false) const;
-    void arcade_row(float width, const launcher::Online& online);
+    void arcade_row(float width, const launcher::Online& online, bool first = false);
     // The input delay the player chose for the matches they host (`delay_argument`), added to Host's and Invite's
     void delay_arguments(std::vector<std::string>& args, const launcher::Online& online) const;
     // The player's Allow spectators and Input delay: as chosen, or the game's defaults (Online::spectators_default,
@@ -395,7 +414,7 @@ private:
 #ifdef LAUNCHER_UPDATE_REPO
     // Updates (update.h): the card on the first page, where it is drawn when there is a new version (`top`) or
     // at the page's end when there is not (`always`: at the top either way)
-    void update_card(float width, bool top, bool always = false);
+    void update_card(float width, bool top, bool always = false, bool titled = true);  // (titled: its heading above it)
 #endif
     // A newer version is out (or being installed): the Games row's dot, and the Online page's prompt
     bool update_news() const;
@@ -406,6 +425,21 @@ private:
     // (the Tabs layout: the game chosen in the grid, and each game's picture: its last screen, picture.png, or its
     // newest screenshot; looked for again now and then)
     size_t picked_game_ = static_cast<size_t>(-1);
+    // The Library tab's filters (kept while the launcher is open): the text searched for and the series chosen
+    char library_search_[96] = {};
+    // The Library's drawers: closed when the launcher opens; Update opens by itself once, when a new version is found
+    bool update_open_ = false, update_opened_ = false, filter_open_ = false, tools_open_ = false;
+    bool has_tools() const;
+    float library_links_width() const;
+    void library_sort(std::vector<size_t>& games);
+    std::string library_sort_by() const;  // ("" the collection's order, "name", "played")
+    bool library_sort_down() const;       // (the other way: Z to A, latest played first)  // (the Filter & Sort drawer's order)
+    std::map<std::string, long long> played_;      // (a game's id: its log's time, for Last played; 0: never played)
+    double played_checked_ = 0;
+    std::string library_series_;  // (a series' name, kOtherSeries, or empty: every game)
+    std::vector<std::string> listed_series_;  // (the series the Library has pills for, as last drawn)
+    static constexpr const char* kOtherSeries = "\x01other";  // (the Other pill: the games in none of those)
+    void library_links(float width);  // (the community's and the code's links, as text)
     struct Picture {
         std::filesystem::path path;
         std::filesystem::file_time_type time{};
@@ -494,6 +528,7 @@ private:
     bool room_in_ = false;
     bool room_lists_ = true; // (the check-in brings the Online page's lobby list too: until a service answers without it)
     std::vector<std::string> room_answered_;
+    std::vector<std::string> room_chimed_;  // (the invitations that have been chimed for)
 #ifdef LAUNCHER_UPDATE_REPO
     std::unique_ptr<launcher::Updater> updater_;
     bool relaunched_ = false;  // (the new version has been started: this one quits)
@@ -503,6 +538,19 @@ private:
     Uint64 test_back_since_ = 0;      // when the tested gamepad's B went down (held a second: the test stops)
     bool test_shown_ = false;         // the Controllers page drew the test in the last frame
     void pad_test_frame();
+    // "Set up buttons": a controller's directions and buttons pressed one by one (pad_setup.h), kept for every game
+    recomp::PadCapture pad_setup_;
+    bool pad_setup_on_ = false;
+    bool pad_setup_shown_ = false;    // the Controllers page drew the setup in the last frame
+    Uint64 pad_setup_since_ = 0;      // when the step began (ten seconds with nothing pressed skips it)
+    std::string pad_setup_note_;      // what the last setup did, shown by its row
+    SDL_JoystickID pad_setup_note_pad_ = 0;
+    std::map<std::string, std::string> pad_defaults_;  // a controller's mapping as it was before a setup (by GUID), to go back to
+    void begin_pad_setup(SDL_JoystickID id);
+    void end_pad_setup(bool save);
+    void reset_pad_setup(SDL_JoystickID id);
+    bool pad_setup_event(const SDL_Event& event);
+    bool has_saved_pad_mapping(SDL_JoystickID id) const;
     recomp::PadChoices pad_choices_;  // which gamepad is which player's ([controllers]: every game's settings.ini)
     void choose_pad_player(const std::string& identity, int player);
     recomp::Bindings bindings_{};  // (a collection's are every game's)

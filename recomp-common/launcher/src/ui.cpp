@@ -330,6 +330,32 @@ void gap(float value) {
     ImGui::Dummy(ImVec2(0, px(value)));
 }
 
+bool link(const char* id, const char* label, float value_size) {
+    const Palette& p = palette();
+    const ImVec2 size = text_size(label, Font::Regular, value_size);
+    const ImVec2 at = ImGui::GetCursorScreenPos();
+    const ImVec2 box = size + ImVec2(px(4), px(6));
+    ImGui::PushID(id);
+    const bool pressed = ImGui::InvisibleButton("##link", box, ImGuiButtonFlags_EnableNav);
+    ImGui::PopID();
+    const bool hovered = ImGui::IsItemHovered();
+    const bool focused = ImGui::IsItemFocused() && focus_shown();
+    ImDrawList* list = ImGui::GetWindowDrawList();
+    if (focused) {
+        list->AddRect(at - ImVec2(px(2), px(1)), at + box + ImVec2(px(2), px(1)), p.accent, px(5), px(2));
+    }
+    if (hovered) {
+        ImGui::SetMouseCursor(ImGuiMouseCursor_Hand);
+    }
+    const ImU32 color = hovered ? p.text : p.accent;
+    ImGui::SetCursorScreenPos(at + ImVec2(px(2), px(3)));
+    text(label, Font::Regular, value_size, color);
+    const float y = std::round(at.y + px(3) + size.y - px(1));
+    list->AddLine(ImVec2(at.x + px(2), y), ImVec2(at.x + px(2) + size.x, y), color, std::max(1.0f, px(1)));
+    ImGui::SetCursorScreenPos(ImVec2(at.x + box.x, at.y));
+    return pressed;
+}
+
 bool button(const char* label, Kind kind, float width, bool enabled, float height) {
     ImGuiWindow* window = ImGui::GetCurrentWindow();
     ImGuiID id = window->GetID(label);

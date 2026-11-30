@@ -4,6 +4,8 @@
 // chip's CD audio input as the disc's would be (runtime/music.h, Replacement), so the game's own volume, fades and
 // effects apply to it. The game sees its disc's track play as before; only what is heard changes.
 //
+// (On Android the launcher's Choose… is the system's folder picker, and DIR a content:// tree read through the app's
+// activity, content.h: its sound files and soundtrack.ini, not disc images; songs.txt then goes in the game's own folder.)
 // The music is in a folder of the player's (--soundtrack DIR; the launcher's game page chooses it; none: the
 // "soundtrack" folder beside settings.ini), one file a song, named by the song's name (vf2_akira.flac: the game's
 // sources name them, runtime/game.h Game::songs, and the folder's songs.txt lists them) or its track's number
@@ -83,6 +85,7 @@ private:
     std::map<std::string, std::unique_ptr<DiscImage>> m_discs;
     std::vector<std::string> m_discsFound;              // (for songs.txt)
     std::map<std::string, std::string> m_discNames;     // a known disc's name, by its path
+    std::map<std::string, std::string> m_names;         // a file's name, by its document URI (a folder chosen on Android)
     Samples *Load(int song);
     DiscImage *Disc(const std::string &path);
     bool Playing(int track) const {

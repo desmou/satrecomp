@@ -135,6 +135,7 @@ struct Port {
     // draw the menu over.
     Menu menu;
     void MenuAct(Menu::Action action);
+    bool editTouch = false; // the player chose the menu's Edit touch layout (the frontend starts it)
     bool quit = false; // the player chose the menu's "Quit game": the run stops
     bool MenuPicture(std::vector<uint32_t> &pixels, uint32_t &width, uint32_t &height);
     std::string menuTest; // tests: "FRAME:KEYS[:shot.png]": open the menu at that frame and press (u d l r a s)

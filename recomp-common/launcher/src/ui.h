@@ -86,6 +86,9 @@ void show_focus();
 bool focus_shown();
 bool gamepad_in_use();
 
+// Text as a link: the accent colour, underlined, a hand over it, and on the ring's way (arrow keys, a gamepad). True when pressed.
+bool link(const char* id, const char* label, float size = size::kDetail);
+
 bool button(const char* label, Kind kind, float width = 0.0f, bool enabled = true, float height = 36.0f);
 bool toggle(const char* id, bool value);
 bool dropdown(const char* id, const std::vector<std::string>& labels, int& index, float width);

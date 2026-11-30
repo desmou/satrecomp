@@ -383,7 +383,9 @@ how the port always drew it):
   Without a shader nothing is read back and nothing changes.
 
 `SATRECOMP_WINDOW_KEYS` takes `FEATURE=name=value` too (as the menu would set it), and `SHOT=` of a shaded window
-is what the preset drew.
+is what the preset drew. With `SATRECOMP_TOUCH_MOUSE=1` the left mouse button is a finger (the touch controls are
+on), and `DOWN=XxY`, `DRAG=XxY` and `UP=XxY` move it (the window's points), `EDITTOUCH` starts the layout editor
+(as the menu's Edit touch layout) and `TOUCHSHOT=path` writes the touch controls' picture alone over grey.
 
 ## Combined buttons
 

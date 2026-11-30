@@ -94,6 +94,35 @@ inline std::string BoardPaceDescription(const ArcadeBoard &board) {
            "GroovyMAME does with a mode made at the exact rate. Online, always the board's pace.";
 }
 
+// The Arcade monitor page as every port has it now: two choices, the rest following from them (arcade_screen.h). CRT
+// output: off, a TV or an arcade monitor; with it on, full screen on the CRT at a super resolution (else the board's own)
+// made at the board's rate by Switchres where it's built, else one the system lists, the frames synced to the screen,
+// the menu compact. CRT screen: Auto (the CRT found by its desktop), or the main one and the others in order
+constexpr const char *kCrtOutputNames[] = {"Off", "TV", "Arcade monitor"};
+constexpr const char *kCrtScreenNames[] = {"Auto", "Main", "Second", "Third", "Fourth"};
+inline std::string CrtOutputDescription(const ArcadeBoard &board) {
+    char rate[16];
+    snprintf(rate, sizeof rate, "%.3f", board.rate);
+    return "For a CRT of 15 kHz (CRT Emudriver on Windows, or a desktop at 15 kHz). The game goes full screen on the CRT at the "
+           "board's own " + std::to_string(board.lines) + " lines and " + rate + " Hz: on Windows the mode is made as the game "
+           "starts, as GroovyMAME does, with nothing to install beforehand; elsewhere a mode the system lists, or the desktop's "
+           "own. TV: the ranges of a consumer TV. Arcade monitor: of a standard-resolution arcade monitor. Set on the launcher.";
+}
+constexpr const char *kCrtScreenDescription = "Which screen is the CRT. Auto: the one whose desktop has 576 lines or fewer, else the "
+                                              "main one. Or the main one, or another in the order the system lists them. Set on "
+                                              "the launcher.";
+// The CRT screen chosen (an index of kCrtScreenNames) as a screen for ChosenDisplay: Auto with the CRT output off is the
+// main screen, as ever
+inline int CrtScreen(int chosen, int output);
+// The CRT output (an index of kCrtOutputNames) as the mode wanted, and as the monitor preset (arcade_screen.h's
+// kMonitorPresets: arcade_15 for an arcade monitor, generic_15 for a TV)
+inline ArcadeMode CrtMode(int output) {
+    return output > 0 ? ArcadeMode::Super : ArcadeMode::Off;
+}
+inline int CrtMonitorPreset(int output) {
+    return output == 2 ? 0 : 1;
+}
+
 constexpr int kSuperTallLines = 240;
 constexpr int kSuperColumns = 2560; // (the super resolution Switchres makes) // (a super resolution of 240p, where the card has none of the board's lines)
 constexpr int kSuperLeastColumns = 1920;
@@ -130,9 +159,52 @@ inline int ArcadeModeIndex(const SDL_DisplayMode *const *modes, int count, Arcad
     return best;
 }
 
-// The screen chosen (0: the main display; 1-3: the others in the order SDL lists them); the main one where the one
-// chosen is not connected
+// The screen chosen: 0 the main display, 1-3 the others in the order SDL lists them (the main one where the one chosen
+// is not connected), or kAutoScreen: the arcade monitor's, found by its desktop (AutoDisplay)
+constexpr int kAutoScreen = -1;
+constexpr int kLowLines = 576; // (a desktop of this many lines or fewer: a 15 kHz one, 480i or 576i at the most)
+// The screen whose desktop has the fewest lines, of kLowLines or fewer (a TV or arcade monitor's, which CRT Emudriver
+// or a custom resolution gives it); none: the main one. Pure on the sizes given, for the tests
+inline int LowestScreenIndex(const int *lines, int count) {
+    int best = -1;
+    for (int i = 0; i < count; i++) {
+        if (lines[i] > 0 && lines[i] <= kLowLines && (best < 0 || lines[i] < lines[best])) {
+            best = i;
+        }
+    }
+    return best;
+}
+inline SDL_DisplayID AutoDisplay() {
+    const SDL_DisplayID primary = SDL_GetPrimaryDisplay();
+    SDL_DisplayID chosen = primary;
+    int count = 0;
+    SDL_DisplayID *all = SDL_GetDisplays(&count);
+    if (all && count > 0) {
+        int lines[16] = {};
+        const int n = count < 16 ? count : 16;
+        for (int i = 0; i < n; i++) {
+            const SDL_DisplayMode *desktop = SDL_GetDesktopDisplayMode(all[i]);
+            if (desktop) {
+                const float density = desktop->pixel_density > 0 ? desktop->pixel_density : 1.0f;
+                lines[i] = static_cast<int>(std::lround(desktop->h * density));
+            }
+        }
+        const int at = LowestScreenIndex(lines, n);
+        if (at >= 0) {
+            chosen = all[at];
+        }
+    }
+    SDL_free(all);
+    return chosen;
+}
+inline int CrtScreen(int chosen, int output) {
+    chosen = chosen < 0 ? 0 : chosen > 4 ? 4 : chosen;
+    return chosen == 0 ? (output > 0 ? kAutoScreen : 0) : chosen - 1;
+}
 inline SDL_DisplayID ChosenDisplay(int screen) {
+    if (screen == kAutoScreen) {
+        return AutoDisplay();
+    }
     const SDL_DisplayID primary = SDL_GetPrimaryDisplay();
     SDL_DisplayID chosen = primary;
     int count = 0, other = 0;
@@ -162,7 +234,13 @@ inline bool ArcadeModeOf(SDL_DisplayID display, ArcadeMode want, const ArcadeBoa
 // Kept by the window for F11 and Alt+Enter too
 inline void SetFullscreenMode(SDL_Window *window, ArcadeMode want, int screen, const ArcadeBoard &board) {
     SDL_DisplayMode mode{};
-    if (want != ArcadeMode::Off && ArcadeModeOf(ChosenDisplay(screen), want, board, mode)) {
+    const SDL_DisplayID display = ChosenDisplay(screen);
+    // (a super resolution where the screen lists one; else the board's own, where it lists that)
+    bool found = want != ArcadeMode::Off && ArcadeModeOf(display, want, board, mode);
+    if (!found && want == ArcadeMode::Super) {
+        found = ArcadeModeOf(display, ArcadeMode::Board, board, mode);
+    }
+    if (found) {
         if (!SDL_SetWindowFullscreenMode(window, &mode)) {
             fprintf(stderr, "full screen %dx%d at %.2f Hz: %s\n", mode.w, mode.h, mode.refresh_rate, SDL_GetError());
         } else {
@@ -175,8 +253,8 @@ inline void SetFullscreenMode(SDL_Window *window, ArcadeMode want, int screen, c
     }
     if (want != ArcadeMode::Off) {
         if (want == ArcadeMode::Super) {
-            fprintf(stderr, "full screen: the screen has no super resolution (%d columns or more) of %d lines%s near %.2f Hz; full screen stays at its own resolution\n",
-                    kSuperLeastColumns, board.lines, board.lines < kSuperTallLines ? " or of 240" : "", board.rate);
+            fprintf(stderr, "full screen: the screen has no super resolution (%d columns or more) of %d lines%s, nor %dx%d, near %.2f Hz; full screen stays at its own resolution\n",
+                    kSuperLeastColumns, board.lines, board.lines < kSuperTallLines ? " or of 240" : "", board.width, board.lines, board.rate);
         } else {
             fprintf(stderr, "full screen: the screen has no %dx%d mode near %.2f Hz; full screen stays at its own resolution\n",
                     board.width, board.lines, board.rate);

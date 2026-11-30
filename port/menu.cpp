@@ -10,11 +10,45 @@
 #include "../recomp-common/menu_sdl.h"
 #include "../recomp-common/settings.h"
 
+#include <algorithm>
+#include <iterator>
 #include <string>
 
 namespace port {
 
 namespace {
+    // Hotkeys for the in-game menu's options (recomp-common hotkey.h): off for now, as in cps2recomp; the code is kept
+    constexpr bool kHotkeys = false;
+    // What the in-game menu leaves out, to keep it to what a player changes while playing: the settings that are set
+    // once go to the launcher (port/main.cpp's LauncherFeatureList lists those it shows)
+    bool InGameMenu(const satrecomp::Feature &feature) {
+        const std::string name = feature.name;
+        for (const char *one : {"window_size", "display_vsync", "display_picture", "skip_intro", "export_svg", "video_size"}) {
+            if (name == one) {
+                return false;
+            }
+        }
+        return true;
+    }
+    // A best score (Survival's): shown, never set in the menu; only beating it changes it
+    bool ReadOnly(const std::string &name) {
+        return name.size() > 5 && name.compare(name.size() - 5, 5, "_best") == 0;
+    }
+    // The order a tab's rows come in: those most often changed first (the rest after them, as the game lists them)
+    int MenuRank(const std::string &name) {
+        static const char *const kOrder[] = {
+            "run_ahead", "rewind", "music_carries_on", "quick_rounds",                                         // Game
+            "display_shader", "display_shape", "display_scaling", "widescreen", "free_camera",                // Display
+            "custom_soundtrack",                                                                              // Sound
+            "touch_controls",
+        };
+        for (size_t i = 0; i < std::size(kOrder); i++) {
+            if (name == kOrder[i]) {
+                return static_cast<int>(i);
+            }
+        }
+        return static_cast<int>(std::size(kOrder));
+    }
     // The first page's own rows
     enum { kSetResetPoint = 1, kGoToResetPoint };
 } // namespace
@@ -51,14 +85,34 @@ void Menu::Configure(bool withStates) {
                                 "Goes back to the reset point (F3, or the right stick's click)."});
     }
     rows.resetDescription = "Starts the game again, as when it was switched on. Your saves are kept.";
+    // (the menu's rows are the game's features the in-game menu keeps, InGameMenu, most often changed first, MenuRank;
+    // m_of maps a row back to the game's feature)
     m_ids.clear();
-    for (const satrecomp::Feature &feature : satrecomp::TheGame().features) {
+    m_of.clear();
+    const std::vector<satrecomp::Feature> &all = satrecomp::TheGame().features;
+    for (size_t i = 0; i < all.size(); i++) {
+        if (InGameMenu(all[i])) {
+            m_of.push_back(i);
+        }
+    }
+    std::stable_sort(m_of.begin(), m_of.end(), [&all](size_t a, size_t b) { return MenuRank(all[a].name) < MenuRank(all[b].name); });
+    for (const size_t i : m_of) {
+        const satrecomp::Feature &feature = all[i];
         m_ids.push_back(feature.name);
         config.features.push_back({feature.category, feature.title, feature.description, {feature.choices.begin(), feature.choices.end()}});
     }
     // (what the player chose: a training aid shows as chosen outside a training session too, where it does nothing)
-    config.value = [](size_t feature) { return satrecomp::FeatureSetting(satrecomp::TheGame().features[feature].name); };
-    config.setValue = [](size_t feature, int value) { satrecomp::SetFeatureValue(satrecomp::TheGame().features[feature].name, value); };
+    config.value = [this](size_t row) { return row < m_of.size() ? satrecomp::FeatureSetting(satrecomp::TheGame().features[m_of[row]].name) : 0; };
+    config.setValue = [this](size_t row, int value) {
+        if (row < m_of.size() && !ReadOnly(satrecomp::TheGame().features[m_of[row]].name)) {
+            satrecomp::SetFeatureValue(satrecomp::TheGame().features[m_of[row]].name, value);
+        }
+    };
+    // (a best: only the one it is, Left and Right pass it by)
+    config.offered = [this](size_t row, int choice) {
+        (void)choice;
+        return !(row < m_of.size() && ReadOnly(satrecomp::TheGame().features[m_of[row]].name));
+    };
     layout::Speeds(config, true);
     config.speedDescription = "Left/Right: slow motion, or faster than the Saturn. While playing, P (or F4) stops the game and starts it "
                               "again; O (or F8) goes on by one frame; - and = change the speed.";
@@ -71,7 +125,9 @@ void Menu::Configure(bool withStates) {
         recomp::Ini preset("");
         recomp::SetPreset(preset, list, "enhanced");
         std::vector<int> defaults = recomp::FeatureValues(preset, list);
-        config.defaultValue = [defaults = std::move(defaults)](size_t feature) { return feature < defaults.size() ? defaults[feature] : 0; };
+        config.defaultValue = [this, defaults = std::move(defaults)](size_t row) {
+            return row < m_of.size() && m_of[row] < defaults.size() ? defaults[m_of[row]] : 0;
+        };
     }
     config.confirmName = recomp::sdl::kConfirmName;
     config.closeName = recomp::sdl::kCloseName;
@@ -79,16 +135,28 @@ void Menu::Configure(bool withStates) {
     config.backName = recomp::sdl::kBackName;
     // (each option's hotkey, shown on its row: H or Y there gives it one)
     LoadHotkeys();
-    config.hotkey = [this](size_t feature) { return feature < m_ids.size() ? m_hotkeys.Of(m_ids[feature]).Name() : std::string(); };
-    config.hotkeyName = recomp::sdl::kHotkeyName;
+    if (kHotkeys) {
+        config.hotkey = [this](size_t feature) { return feature < m_ids.size() ? m_hotkeys.Of(m_ids[feature]).Name() : std::string(); };
+        config.hotkeyName = recomp::sdl::kHotkeyName;
+    }
     // (as tabs: the command row, then Game, Display, Sound, Online, Training, Modes, Stage, Cheats and Capture;
     // layout::Tabbed lays the pages out as Standard does as well)
     layout::Tabbed(config, rows);
+    m_commands.clear();
+    if (touchEditable) {
+        // The touch pad's layout editor, on the Controls page beside the Touch controls setting
+        config.commands.push_back({"Controls", "Edit touch layout",
+                                   "Move and resize the touch buttons and set how strong they show: drag a button, pinch it or use "
+                                   "Size - and +, then Done. Reset puts them back. Saved on this device."});
+        m_commands.push_back(Action::EditTouch);
+    }
     if (satrecomp::TheGame().exportPictures) {
         // A Pictures page under Game (after Cheats and Sound), with its two commands (Press: the first exports, the
         // second shows the folder)
         const std::string folder = PicturesFolder();
         config.pages.push_back({"Pictures", layout::kGame, "Export the game's pictures as PNG files, and show the folder they go to.", false});
+        m_commands.push_back(Action::ExportPictures);
+        m_commands.push_back(Action::ShowPictures);
         config.commands.push_back({"Pictures", "Export pictures",
                                    "Writes the game's pictures (its gallery and the like) as PNG files to " + folder +
                                        " (the pictures folder in your files: the launcher's Game page, YOUR FILES, Show). "
@@ -110,6 +178,9 @@ void Menu::LoadHotkeys() {
 }
 
 bool Menu::HotkeyListen(const SDL_Event &event, const std::function<std::string(recomp::Hotkey)> &taken) {
+    if (!kHotkeys) {
+        return false;
+    }
     if (!m_menu.IsOpen()) {
         return false;
     }
@@ -125,6 +196,9 @@ bool Menu::HotkeyListen(const SDL_Event &event, const std::function<std::string(
 }
 
 std::string Menu::HotkeyPress(const SDL_Event &event) {
+    if (!kHotkeys) {
+        return "";
+    }
     if (!m_hotkeysLoaded) {
         LoadHotkeys(); // (before the menu is first opened: those kept from before)
     }
@@ -186,7 +260,7 @@ Menu::Action Menu::ActionOf(const recomp::Menu::Chosen &chosen) {
     case recomp::Menu::Chosen::Quit: return Action::Quit;
     case recomp::Menu::Chosen::Reset: return Action::ResetGame;
     case recomp::Menu::Chosen::ResetOptions: return Action::ResetOptions;
-    case recomp::Menu::Chosen::Command: return chosen.id == 0 ? Action::ExportPictures : Action::ShowPictures;
+    case recomp::Menu::Chosen::Command: return chosen.id >= 0 && chosen.id < static_cast<int>(m_commands.size()) ? m_commands[static_cast<size_t>(chosen.id)] : Action::None;
     case recomp::Menu::Chosen::Action: return chosen.id == kSetResetPoint ? Action::SetResetPoint : Action::GoToResetPoint;
     default: return Action::None;
     }

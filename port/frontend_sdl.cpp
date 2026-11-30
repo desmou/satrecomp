@@ -94,7 +94,9 @@ int RunWindowed(Port &port) {
     //                                      (F1 to F12, ESC, MINUS, EQUALS, P, O); or SHOT=path, the picture as it was
     //                                      last shown (the menu's, while it is open); or FEATURE=name=value, as the menu would set it; or
     //                                      MOUSE=XxY, CLICK=XxY, RIGHT=XxY: the mouse moved there (the window's points),
-    //                                      and its left or right button pressed; or QUIT
+    //                                      and its left or right button pressed; or QUIT. With SATRECOMP_TOUCH_MOUSE set
+    //                                      the mouse is a finger: DOWN=XxY, DRAG=XxY, UP=XxY; and TOUCHSHOT=path is the
+    //                                      touch controls' picture alone
     //   SATRECOMP_WINDOW_LOG=1             a line whenever the game stops or goes on, or the speed or the note
     //                                      changes, and every 60 frames, with the time
     const bool testHidden = getenv("SATRECOMP_WINDOW_HIDDEN") != nullptr, testLog = getenv("SATRECOMP_WINDOW_LOG") != nullptr;
@@ -275,6 +277,7 @@ int RunWindowed(Port &port) {
 
     // (a touch screen's controls: touch.h; their picture over the whole window, as it was last given)
     TouchControls touch;
+    touch.SetFolder(port.opt.settingsPath);
     std::vector<uint32_t> touchPicture;
     int touchWidth = 0, touchHeight = 0;
     SDL_Texture *touchTexture = nullptr; // (the software picture's: the controls over it)
@@ -325,6 +328,7 @@ int RunWindowed(Port &port) {
         if (port.menu.IsOpen()) {
             port.menu.Close();
         } else if (port.MenuPicture(menuBase, menuWidth, menuHeight)) {
+            port.menu.touchEditable = touch.CanEdit();
             port.menu.Open(true);
             menuDirty = true;
         }
@@ -535,6 +539,41 @@ int RunWindowed(Port &port) {
                     mouse.button.y = y;
                     SDL_PushEvent(&mouse);
                 }
+            } else if (step.what.rfind("DOWN=", 0) == 0 || step.what.rfind("DRAG=", 0) == 0 || step.what.rfind("UP=", 0) == 0) {
+                // (with SATRECOMP_TOUCH_MOUSE: a finger down, moved or up at X Y in the window's points)
+                const size_t at = step.what.find('=') + 1;
+                float x = 0, y = 0;
+                sscanf(step.what.c_str() + at, "%fx%f", &x, &y);
+                SDL_Event mouse{};
+                if (step.what[0] == 'D' && step.what[1] == 'R') {
+                    mouse.type = SDL_EVENT_MOUSE_MOTION;
+                    mouse.motion.state = SDL_BUTTON_LMASK;
+                    mouse.motion.x = x;
+                    mouse.motion.y = y;
+                } else {
+                    mouse.type = step.what[0] == 'D' ? SDL_EVENT_MOUSE_BUTTON_DOWN : SDL_EVENT_MOUSE_BUTTON_UP;
+                    mouse.button.button = SDL_BUTTON_LEFT;
+                    mouse.button.down = step.what[0] == 'D';
+                    mouse.button.x = x;
+                    mouse.button.y = y;
+                }
+                SDL_PushEvent(&mouse);
+            } else if (step.what == "EDITTOUCH") {
+                port.editTouch = true; // (as the menu's Edit touch layout)
+            } else if (step.what.rfind("TOUCHSHOT=", 0) == 0) {
+                // (the touch controls' picture alone, over grey, as it was last given)
+                if (!touchPicture.empty()) {
+                    std::vector<uint32_t> over(touchPicture.size());
+                    for (size_t i = 0; i < over.size(); i++) {
+                        const uint32_t t = touchPicture[i], keep = 255 - (t >> 24);
+                        uint32_t out = 0xFF000000u;
+                        for (int shift = 0; shift < 24; shift += 8) {
+                            out |= std::min<uint32_t>(((t >> shift) & 0xFF) + 90 * keep / 255, 255) << shift;
+                        }
+                        over[i] = out;
+                    }
+                    WritePng(step.what.substr(10).c_str(), over.data(), static_cast<uint32_t>(touchWidth), static_cast<uint32_t>(touchHeight));
+                }
             } else if (step.what.rfind("FEATURE=", 0) == 0) {
                 const size_t equals = step.what.find('=', 8);
                 if (equals != std::string::npos) {
@@ -573,7 +612,7 @@ int RunWindowed(Port &port) {
             }
         }
         while (SDL_PollEvent(&ev)) {
-            if (touch.Event(ev)) {
+            if (touch.Event(ev) || ((!port.menu.IsOpen() || touch.Editing()) && touch.MouseEvent(ev, window))) {
                 continue; // (a finger's: the touch controls')
             }
             // Hotkeys (recomp-common/hotkey.h): while the menu asks for one (H or Y on an option's row), the key or button
@@ -623,7 +662,11 @@ int RunWindowed(Port &port) {
             case SDL_EVENT_KEY_DOWN:
                 // (Esc, F1, Tab, a phone's Back: recomp::sdl::MenuKey)
                 if (recomp::sdl::MenuKey(ev.key.scancode, !KeyBound(SDL_SCANCODE_TAB)) && !ev.key.repeat) {
-                    toggleMenu();
+                    if (touch.Editing()) {
+                        touch.EditDone(); // (Esc or a phone's Back: Done, as it keeps the layout)
+                    } else {
+                        toggleMenu();
+                    }
                 } else if (ev.key.scancode == SDL_SCANCODE_F5 || ev.key.scancode == SDL_SCANCODE_F9) {
                     // F5 keeps the game in the slot, F9 goes back to it; F6 / F7: the slot before, the next
                     if (!port.menu.IsOpen()) {
@@ -708,9 +751,13 @@ int RunWindowed(Port &port) {
                 }
             }
             // (and the touch screen's, player 1's; its Menu button opens and closes the menu)
+            touch.SetMode(satrecomp::FeatureValue("touch_controls"));
             pads[0] |= touch.Read(port.menu.IsOpen());
             if (touch.TakeMenuPress()) {
                 toggleMenu();
+            }
+            if (touch.TakeEscPress() && !port.menu.IsOpen()) {
+                toggleMenu(); // (shut: Esc opens it; open: it is the menu's back, touch.Menu)
             }
             uint16_t pressed = pads[0] & ~previousPad;
             previousPad = pads[0];
@@ -783,6 +830,10 @@ int RunWindowed(Port &port) {
             silent = port.menu.muted;
             SDL_SetAudioStreamGain(audio.stream, silent ? 0.0f : 1.0f);
         }
+        if (port.editTouch) {
+            port.editTouch = false;
+            touch.EditStart(); // (the game stands still while the layout is edited)
+        }
         if (port.menu.IsOpen()) {
             // The game's picture as it was, with the menu over it
             if (menuDirty) {
@@ -822,7 +873,10 @@ int RunWindowed(Port &port) {
         // (how many of the game's frames this tick of the screen's: one, stopped none or the one stepped, slowed
         // one every so many ticks, faster several)
         int runs = 0;
-        if (paused) {
+        if (touch.Editing()) {
+            runs = 0;
+            speedCredit = 0;
+        } else if (paused) {
             runs = stepFrame ? 1 : 0;
             speedCredit = 0;
         } else {

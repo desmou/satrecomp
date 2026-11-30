@@ -111,6 +111,16 @@ public class GameActivity extends SDLActivity {
         return Curl.run(arguments);
     }
 
+    // A folder the player chose (a custom soundtrack's), read for the game: its files, and a descriptor for one
+    // (TreeFiles.java; port/content.h)
+    public String[] treeList(String tree, int depth) {
+        return TreeFiles.list(this, tree, depth);
+    }
+
+    public int treeOpen(String document) {
+        return TreeFiles.open(this, document);
+    }
+
     @Override
     protected void main() {
         String library = getMainSharedObject();

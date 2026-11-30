@@ -144,6 +144,12 @@ static void RegisterPortFeatures() {
                                  "disc named in its soundtrack.ini. The game's volume and fades apply to it.",
                                  satrecomp::kFeatureEnhanced});
     }
+    // (touch_controls: touch.h; the on-screen pad of a phone or a touch screen)
+    game.features.push_back({"touch_controls", "Controls", "Touch controls",
+                             "The on-screen buttons for a touch screen. Automatic: shown on a phone until a gamepad or a key "
+                             "is used, and back when the screen is touched. On: always shown. Off: never; the screen's "
+                             "touches are the mouse's, and a phone's Back key opens the menu.",
+                             0, {"Automatic", "On", "Off"}});
     game.features.push_back({"window_size", "Display", "Window size",
                              "How large the window opens, in times 240 lines (it can be made any size by dragging its "
                              "edges; full screen is on the launcher's first page and F11).",
@@ -929,6 +935,11 @@ void Port::MenuAct(Menu::Action action) {
         menu.Close();
         return;
     }
+    if (action == Menu::Action::EditTouch) {
+        editTouch = true; // (the frontend starts it: touch.h)
+        menu.Close();
+        return;
+    }
     if (action == Menu::Action::ResetOptions) {
         // (every feature as the launcher's Enhanced preset has it; the menu has put the speed back to full)
         satrecomp::ResetFeatures();
@@ -1471,7 +1482,7 @@ static std::string LauncherFeatureList() {
     // (what the launcher shows, all else being the in-game menu's alone: what has to be set before the game starts,
     // recomp-common settings.h's kFeatureLauncher: launcher/src/description.cpp)
     for (recomp::FeatureInfo &f : list) {
-        if (f.name == "window_size") {
+        if (f.name == "window_size" || f.name == "skip_intro") {
             f.flags |= recomp::kFeatureLauncher;
         }
     }
