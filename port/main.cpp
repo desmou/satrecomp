@@ -17,6 +17,7 @@
 #include "music.h"
 #include "../video/gpu.h"
 #include "../video/renderer.h"
+#include "../recomp-common/arcade_screen.h"
 #include "game.h"
 #include "lift.h"
 #include "state.h"
@@ -154,6 +155,24 @@ static void RegisterPortFeatures() {
                              "How large the window opens, in times 240 lines (it can be made any size by dragging its "
                              "edges; full screen is on the launcher's first page and F11).",
                              0, {"3x", "2x", "4x", "5x", "6x"}});
+#ifndef __ANDROID__
+    // (crt_output, crt_display: a TV or an arcade monitor of 15 kHz, as cps2recomp has them (frontend_sdl.cpp,
+    // recomp-common's arcade_screen.h), set on the launcher only (LauncherFeatureList; the in-game menu leaves the
+    // category out: menu.cpp), so a mode the monitor may not take is never chosen while playing. All else follows:
+    // full screen on that screen in a mode of 240 lines at the Saturn's own rate, made by Switchres on Windows (else
+    // one the system lists, else the desktop's own), the frames synced to the screen, the menu compact)
+    game.features.push_back({"crt_output", "Arcade monitor", "CRT output",
+                             "For a CRT of 15 kHz, a TV or an arcade monitor (CRT Emudriver on Windows, or a desktop at 15 kHz). "
+                             "The game goes full screen on the CRT in a mode of 240 lines at the Saturn's own rate (59.83 Hz, "
+                             "or 59.76 Hz for a game in the 320-dot modes), as a Saturn's signal is: a picture of 224 lines in "
+                             "its middle, a high-resolution or interlaced one on the same lines. On Windows the mode is made as "
+                             "the game starts, as GroovyMAME does, with nothing to install beforehand; elsewhere a mode the "
+                             "system lists, or the desktop's own. TV: the ranges of a consumer TV. Arcade monitor: of a "
+                             "standard-resolution arcade monitor. Set on the launcher.",
+                             0, {std::begin(recomp::sdl::kCrtOutputNames), std::end(recomp::sdl::kCrtOutputNames)}});
+    game.features.push_back({"crt_display", "Arcade monitor", "CRT screen", recomp::sdl::kCrtScreenDescription, 0,
+                             {std::begin(recomp::sdl::kCrtScreenNames), std::end(recomp::sdl::kCrtScreenNames)}});
+#endif
 }
 
 // The Display page's Shader's presets, in the order of its choices after Off (the folders and files of RetroArch's
@@ -940,6 +959,15 @@ void Port::MenuAct(Menu::Action action) {
         menu.Close();
         return;
     }
+    if (action == Menu::Action::CrtPicture) {
+        // (the frontend shows the test grid: recomp-common's crt_picture.h; only on the mode Switchres made)
+        if (recomp::sdl::SwitchresActive()) {
+            crtPictureAsked = true;
+        } else {
+            menu.Note("Only with the CRT output on, in full screen on the CRT, on Windows.");
+        }
+        return;
+    }
     if (action == Menu::Action::ResetOptions) {
         // (every feature as the launcher's Enhanced preset has it; the menu has put the speed back to full)
         satrecomp::ResetFeatures();
@@ -975,6 +1003,18 @@ void Port::MenuAct(Menu::Action action) {
     } else {
         menu.Note(error);
     }
+}
+
+void Port::ScreenMode(int &columns, double &rate, bool progressive) const {
+    const uint32_t width = videoRenderer ? videoRenderer->PictureWidth() : 320;
+    columns = static_cast<int>(width > 352 ? width / 2 : width);
+#ifdef SATRECOMP_OWN_MACHINE
+    rate = saturn->LineRate() / (progressive ? 263.0 : saturn->FrameLines());
+#else
+    // (the reference build: the line rate of the dot clock the picture's columns go with; frames of 263 lines)
+    (void)progressive;
+    rate = columns == 352 ? 28636364.0 / 1820 / 263 : 26846591.0 / 1708 / 263;
+#endif
 }
 
 bool Port::MenuPicture(std::vector<uint32_t> &pixels, uint32_t &width, uint32_t &height) {
@@ -1482,7 +1522,7 @@ static std::string LauncherFeatureList() {
     // (what the launcher shows, all else being the in-game menu's alone: what has to be set before the game starts,
     // recomp-common settings.h's kFeatureLauncher: launcher/src/description.cpp)
     for (recomp::FeatureInfo &f : list) {
-        if (f.name == "window_size") {
+        if (f.name == "window_size" || f.name == "crt_output" || f.name == "crt_display") {
             f.flags |= recomp::kFeatureLauncher;
         }
     }

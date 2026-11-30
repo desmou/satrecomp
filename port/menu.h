@@ -23,7 +23,7 @@ namespace port {
 
 class Menu {
 public:
-    enum class Action { None, Save, Load, SetResetPoint, GoToResetPoint, ResetGame, ResetOptions, ExportPictures, ShowPictures, EditTouch, Quit };
+    enum class Action { None, Save, Load, SetResetPoint, GoToResetPoint, ResetGame, ResetOptions, ExportPictures, ShowPictures, EditTouch, CrtPicture, Quit };
 
     // withStates: show the save state rows and the reset point's
     void Open(bool withStates);
@@ -81,6 +81,14 @@ public:
     // A line to tell the player (why not, say), until the next press
     void Note(const std::string &text) {
         m_menu.Note(text);
+    }
+    // The rows in small letters and close together, for a screen of few lines (an arcade monitor: the frontend sets it
+    // on the CRT's mode)
+    void SetCompact(bool compact) {
+        m_menu.SetCompact(compact);
+    }
+    bool Compact() const {
+        return m_menu.Compact();
     }
     // Over a picture of 32-bit pixels (red in the low byte)
     void Draw(uint32_t *pixels, int width, int height) const {

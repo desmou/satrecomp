@@ -23,6 +23,9 @@ namespace {
     // once go to the launcher (port/main.cpp's LauncherFeatureList lists those it shows)
     bool InGameMenu(const satrecomp::Feature &feature) {
         const std::string name = feature.name;
+        if (std::string(feature.category) == "Arcade monitor") {
+            return false; // (the CRT's: set on the launcher, where a mode the monitor may not take is never chosen while playing)
+        }
         for (const char *one : {"window_size", "display_vsync", "display_picture", "skip_intro", "export_svg", "video_size"}) {
             if (name == one) {
                 return false;
@@ -166,6 +169,17 @@ void Menu::Configure(bool withStates) {
                                    "Size - and +, then Done. Reset puts them back. Saved on this device."});
         m_commands.push_back(Action::EditTouch);
     }
+#ifndef __ANDROID__
+    // The Arcade monitor page under Display (its settings are the launcher's) with the CRT picture: the picture's size
+    // and place on the CRT, set on a test grid (the frontend's: recomp-common's crt_picture.h)
+    config.pages.push_back({"Arcade monitor", layout::kDisplay, "A CRT in a mode of 240 lines at the Saturn's own rate: set on the launcher.", false});
+    config.commands.push_back({"Arcade monitor", "CRT picture",
+                               "The picture's size and place on the CRT, set on the CRT itself: a test grid in place of the game, "
+                               "the d-pad or the arrows moving it, the shoulders or Q and E making it narrower or wider (the "
+                               "mode's own timings, never scaled). Kept for every game on this computer. Only with the CRT "
+                               "output on, on Windows."});
+    m_commands.push_back(Action::CrtPicture);
+#endif
     if (satrecomp::TheGame().exportPictures) {
         // A Pictures page under Game (after Cheats and Sound), with its two commands (Press: the first exports, the
         // second shows the folder)
