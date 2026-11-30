@@ -13,6 +13,10 @@
   the picture's size and place on the CRT on a test grid (Windows). Switchres is linked into the Windows build
   (`recomp-common/switchres.cmake`). In a window the frames are now paced at the Saturn's rate as its picture is
   (`Port::ScreenMode`: 59.94 a second interlaced, not 59.83).
+- **A game's own icon** (recomp-common's docs/ICONS.md): a game whose repository has `assets/icon` (`icon_png.h`,
+  `icon.ico`, `icon.icns`, made by recomp-common's `tools/make_icons.sh`) gets it on its window and the launcher's,
+  beside the name in the launcher's top bar, at the left of the in-game menu's command row, on the Windows programs
+  (`ICON_DIR`, a resource) and in `make app`'s bundle. Without one, nothing changes.
 - **The in-game menu in tabs and the launcher with Tabs** (recomp-common d9df005, as cps2recomp has them). Back, Save
   state, Load state, Slot, Reset game, Quit game and Resume stay in a row at the top; every option is under one of
   nine tabs, the same in every game: Game, Display, Sound, Online, Training, Modes, Stage, Cheats and Capture (the

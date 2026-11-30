@@ -12,6 +12,10 @@
 #include "../recomp-common/arcade_screen.h"
 #include "../recomp-common/crt_picture.h"
 #include "../recomp-common/menu_sdl.h"
+#ifdef SATRECOMP_ICON
+#include "../recomp-common/icon.h"
+#include "icon_png.h" // (the game's icon: its repository's assets/icon)
+#endif
 #include "../video/gpu.h"
 #include "../video/renderer.h"
 
@@ -271,6 +275,9 @@ int RunWindowed(Port &port) {
             SDL_SetWindowFullscreen(window, true);
             SDL_SyncWindow(window);
         }
+#ifdef SATRECOMP_ICON
+        recomp::sdl::SetWindowIcon(window, kIconPng, kIconPngSize); // (the task bar's, the dock's, a Linux desktop's)
+#endif
         shaded = false;
         if (shade) {
             if (shading.Open(window, error) && shading.Load(preset, error)) {

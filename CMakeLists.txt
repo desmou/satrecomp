@@ -81,6 +81,20 @@ if (ANDROID)
     target_link_options(${GAME} PRIVATE -Wl,-Bsymbolic)
 endif ()
 target_compile_options(${GAME} PRIVATE -Wno-unused-parameter)
+# The game's icon (its repository's assets/icon, drawn as recomp-common's docs/ICONS.md says: icon_png.h, the window's
+# and the in-game menu's; icon.ico, the Windows program's). A game without one has none.
+set(ICON_DIR "${CMAKE_SOURCE_DIR}/../assets/icon" CACHE PATH "The game's icon (icon_png.h, icon.ico)")
+if (EXISTS "${ICON_DIR}/icon_png.h")
+    target_compile_definitions(${GAME} PRIVATE SATRECOMP_ICON=1)
+    target_include_directories(${GAME} PRIVATE "${ICON_DIR}")
+    if (WIN32 AND EXISTS "${ICON_DIR}/icon.ico")
+        enable_language(RC)
+        # (a target of its own: windres would be handed the program's definitions, whose | it runs as commands)
+        file(WRITE "${CMAKE_BINARY_DIR}/${GAME}_icon.rc" "1 ICON \"${ICON_DIR}/icon.ico\"\n")
+        add_library(${GAME}_icon OBJECT "${CMAKE_BINARY_DIR}/${GAME}_icon.rc")
+        target_sources(${GAME} PRIVATE $<TARGET_OBJECTS:${GAME}_icon>)
+    endif ()
+endif ()
 
 # The reference build (-DSATRECOMP_REFERENCE=ON, 'make ref'): the same game code on the Ymir hardware model,
 # a development tool to compare with. It has Ymir's interpreters and renderers, which the checks of the

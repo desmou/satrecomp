@@ -8,6 +8,10 @@
 #include "port.h"
 
 #include "../recomp-common/menu_sdl.h"
+#ifdef SATRECOMP_ICON
+#include "../recomp-common/icon.h"
+#include "icon_png.h" // (the game's icon: its repository's assets/icon)
+#endif
 #include "../recomp-common/settings.h"
 
 #include <algorithm>
@@ -147,6 +151,11 @@ void Menu::Configure(bool withStates) {
     config.closeName = recomp::sdl::kCloseName;
     config.tabsName = recomp::sdl::kTabsName;
     config.backName = recomp::sdl::kBackName;
+#ifdef SATRECOMP_ICON
+    // (the icon at the command row's left)
+    static const recomp::MenuIcon icon = recomp::sdl::MenuIconOf(kIconPng, kIconPngSize);
+    config.icon = icon;
+#endif
     // (each option's hotkey, shown on its row: H or Y there gives it one)
     LoadHotkeys();
     if (kHotkeys) {
