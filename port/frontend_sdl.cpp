@@ -114,7 +114,8 @@ namespace {
     // An interlaced or high-resolution picture goes on the same lines, so the CRT's mode is only made again when the
     // game changes its dot clock (recomp-common's ArcadeScreen::SetBoard)
     constexpr int kCrtLines = 240;
-    constexpr int kCrtSettle = 30; // (passes of the loop a new rate is kept before the mode is made again for it)
+    constexpr int kCrtSettle = 30;   // (passes of the loop a new rate is kept before the mode is made again for it)
+    constexpr uint64_t kCrtBoot = 300; // (and not in the game's first frames, while it sets up its video: five seconds)
     recomp::sdl::ArcadeBoard CrtBoard(const Port &port) {
         int columns = 320;
         double rate = 0;
@@ -209,7 +210,10 @@ int RunWindowed(Port &port) {
     SDL_Renderer *renderer = nullptr;
     Shading shading;
     // The CRT (the Arcade monitor page): its mode for the Saturn's picture as it is now, and whether the window is in it
-    recomp::sdl::ArcadeScreen arcade(CrtBoard(port));
+    // (before its first frames the game has the dot clock a reset gives, 320 dots a line, and the games so far take 352
+    // in their first two seconds: the CRT's first mode at that rate, followed only after kCrtBoot, so as not to be made
+    // again as the game starts; a game that keeps 320 has it made again then)
+    recomp::sdl::ArcadeScreen arcade(port.frame == 0 ? recomp::sdl::ArcadeBoard{352, kCrtLines, 28636364.0 / 1820 / 263} : CrtBoard(port));
     bool onCrt = false;
     if (CrtOutput()) {
         const recomp::sdl::ArcadeBoard board = arcade.Board();
@@ -726,8 +730,12 @@ int RunWindowed(Port &port) {
             } else if (pendingFrames < kCrtSettle) {
                 pendingFrames++;
             }
-            if (pendingFrames >= kCrtSettle || now.rate == arcade.Board().rate) {
-                arcade.SetBoard(window, now);
+            if (now.rate == arcade.Board().rate) {
+                arcade.SetBoard(window, now); // (the columns)
+            } else if (pendingFrames >= kCrtSettle && port.frame >= kCrtBoot) {
+                const bool made = arcade.SetBoard(window, now);
+                fprintf(stderr, "crt: the CRT's mode for %.3f Hz from frame %llu%s\n", now.rate, static_cast<unsigned long long>(port.frame),
+                        made ? ": made again" : " (not on the CRT's mode: none made)");
             }
         }
         onCrt = arcade.OnArcade(window) || testCrtLook;

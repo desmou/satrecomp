@@ -412,7 +412,10 @@ columns all the picture's, its lines one for one). A high-resolution or interlac
 480 lines) goes on the same lines, a field's worth: the CRT's mode never changes with the picture's, which on a real CRT
 would be a second of a dark screen each time. Its rate is a frame of 263 lines at the dot clock's line rate
 (`Machine::LineRate`: 59.826 Hz with 352 dots a line, 59.763 with 320); a game that changes its dot clock has the mode
-made again (`ArcadeScreen::SetBoard`). On the CRT's mode the frames are synced to the screen (VSync on; one frame a
+made again (`ArcadeScreen::SetBoard`; the new rate kept half a second first, as the display's registers can take a
+frame to follow the clock, and never in the game's first five seconds, which begin at the reset's 320 dots: the first
+mode is made at the 352 dots' rate, which both games take at once). Fighters Megamix's opening movie is in 320 dots, so
+its mode is made again as the movie starts and as it ends. On the CRT's mode the frames are synced to the screen (VSync on; one frame a
 refresh, with the frame delay where the system says when it refreshes: the log's "sync to the screen" line), so an
 interlaced picture, whose fields come at 59.94 Hz, runs 0.2% slower there. The menu is compact and drawn on the
 Saturn's own pixels (320 or 352 across), which the mode stretches as it does the game's. Turn Widescreen off with it.
