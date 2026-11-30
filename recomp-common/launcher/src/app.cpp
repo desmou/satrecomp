@@ -6736,13 +6736,25 @@ void App::controllers_page(float width) {
                 capture_action_ = -1;
                 save_bindings();
             }
-            ui::gap(10);
-            constexpr float kChip = 170.0f, kChipGap = 10.0f;
 #ifdef __ANDROID__
             constexpr bool kKeys = false;  // (a phone has no keyboard to give keys: only the gamepad's buttons are chosen here)
 #else
             constexpr bool kKeys = true;
 #endif
+            // Every key of this player's taken off (Not set), the gamepad's left as it is: a player who plays on a
+            // gamepad, and types in the chat or the lobby, throws no punches doing it
+            if (kKeys) {
+                ImGui::SameLine(0.0f, px(8));
+                if (ui::button("Clear keyboard", Kind::Ghost, 150.0f)) {
+                    for (int action = 0; action < table.count; action++) {
+                        layout_shown.key[bind_player_][action] = SDL_SCANCODE_UNKNOWN;
+                    }
+                    capture_action_ = -1;
+                    save_bindings();
+                }
+            }
+            ui::gap(10);
+            constexpr float kChip = 170.0f, kChipGap = 10.0f;
             constexpr float kChips = kKeys ? kChip * 2 + kChipGap : kChip;
             Card buttons(width);
             const std::string whose = "Player " + std::to_string(bind_player_ + 1);
@@ -6786,7 +6798,8 @@ void App::controllers_page(float width) {
             buttons.end();
             ui::gap(8);
             ui::text(kKeys ? "While a button waits: Esc leaves it as it was, Backspace leaves it with nothing. Giving a key or a button that is in use "
-                             "swaps the two. A gamepad's left stick always works as the directions."
+                             "swaps the two. Clear keyboard leaves every key of this player's Not set. A gamepad's left stick always works as the "
+                             "directions."
                            : "While a button waits: Back on the phone leaves it as it was. Giving a button that is in use swaps the two. A gamepad's "
                              "left stick always works as the directions.",
                      Font::Regular, ui::size::kDetail, p.secondary, width);
