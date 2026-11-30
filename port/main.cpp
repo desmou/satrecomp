@@ -1482,7 +1482,7 @@ static std::string LauncherFeatureList() {
     // (what the launcher shows, all else being the in-game menu's alone: what has to be set before the game starts,
     // recomp-common settings.h's kFeatureLauncher: launcher/src/description.cpp)
     for (recomp::FeatureInfo &f : list) {
-        if (f.name == "window_size" || f.name == "skip_intro") {
+        if (f.name == "window_size") {
             f.flags |= recomp::kFeatureLauncher;
         }
     }
