@@ -78,6 +78,17 @@ void Menu::Configure(bool withStates) {
             rows.modes.push_back(page.name);
         }
     }
+    bool modesPage = false;
+    // (a game's mode options, features of the category Modes: a page of their own, on the Modes tab)
+    {
+        const auto &pages = satrecomp::TheGame().pages;
+        const auto &feats = satrecomp::TheGame().features;
+        const bool page = std::any_of(pages.begin(), pages.end(), [](const satrecomp::Page &p) { return std::string(p.name) == "Modes"; });
+        if (!page && std::any_of(feats.begin(), feats.end(), [](const satrecomp::Feature &f) { return std::string(f.category) == "Modes"; })) {
+            config.pages.push_back({"Modes", "", "Options for the game's modes.", false});
+            modesPage = true;
+        }
+    }
     if (withStates) {
         rows.actions.push_back({recomp::MenuRow::Action, kSetResetPoint, "Set reset point",
                                 "Keeps the game as it is now as the point to practise from (F2)."});
@@ -142,6 +153,11 @@ void Menu::Configure(bool withStates) {
     // (as tabs: the command row, then Game, Display, Sound, Online, Training, Modes, Stage, Cheats and Capture;
     // layout::Tabbed lays the pages out as Standard does as well)
     layout::Tabbed(config, rows);
+    for (recomp::MenuTab &tab : config.tabs) {
+        if (modesPage && tab.name == layout::kTabModes) {
+            tab.pages.push_back("Modes"); // (its rows, not a row that leads to them)
+        }
+    }
     m_commands.clear();
     if (touchEditable) {
         // The touch pad's layout editor, on the Controls page beside the Touch controls setting
