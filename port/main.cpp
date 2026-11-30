@@ -162,13 +162,11 @@ static void RegisterPortFeatures() {
     // full screen on that screen in a mode of 240 lines at the Saturn's own rate, made by Switchres on Windows (else
     // one the system lists, else the desktop's own), the frames synced to the screen, the menu compact)
     game.features.push_back({"crt_output", "Arcade monitor", "CRT output",
-                             "For a CRT of 15 kHz, a TV or an arcade monitor (CRT Emudriver on Windows, or a desktop at 15 kHz). "
-                             "The game goes full screen on the CRT in a mode of 240 lines at the Saturn's own rate (59.83 Hz, "
-                             "or 59.76 Hz for a game in the 320-dot modes), as a Saturn's signal is: a picture of 224 lines in "
-                             "its middle, a high-resolution or interlaced one on the same lines. On Windows the mode is made as "
-                             "the game starts, as GroovyMAME does, with nothing to install beforehand; elsewhere a mode the "
-                             "system lists, or the desktop's own. TV: the ranges of a consumer TV. Arcade monitor: of a "
-                             "standard-resolution arcade monitor. Set on the launcher.",
+                             "For a CRT of 15 kHz (CRT Emudriver on Windows, or a desktop at 15 kHz). The game goes full screen "
+                             "on the CRT in 240 lines at the Saturn's own rate (59.83 Hz; 59.76 in its 320-dot modes), a picture "
+                             "of 224 lines in the middle. On Windows the mode is made as the game starts, as GroovyMAME does; "
+                             "elsewhere a mode the system lists, or the desktop's own. TV: a consumer TV's ranges. Arcade "
+                             "monitor: a standard-resolution arcade monitor's. Set on the launcher.",
                              0, {std::begin(recomp::sdl::kCrtOutputNames), std::end(recomp::sdl::kCrtOutputNames)}});
     game.features.push_back({"crt_display", "Arcade monitor", "CRT screen", recomp::sdl::kCrtScreenDescription, 0,
                              {std::begin(recomp::sdl::kCrtScreenNames), std::end(recomp::sdl::kCrtScreenNames)}});
