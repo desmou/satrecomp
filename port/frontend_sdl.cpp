@@ -10,6 +10,10 @@
 #include "touch.h"
 
 #include "../recomp-common/menu_sdl.h"
+#ifdef SATRECOMP_ICON
+#include "../recomp-common/icon.h"
+#include "icon_png.h" // (the game's icon: its repository's assets/icon)
+#endif
 #include "../video/gpu.h"
 
 #include <SDL3/SDL.h>
@@ -155,6 +159,9 @@ int RunWindowed(Port &port) {
             fprintf(stderr, "SDL window: %s\n", SDL_GetError());
             return false;
         }
+#ifdef SATRECOMP_ICON
+        recomp::sdl::SetWindowIcon(window, kIconPng, kIconPngSize); // (the task bar's, the dock's, a Linux desktop's)
+#endif
         shaded = false;
         if (shade) {
             if (shading.Open(window, error) && shading.Load(preset, error)) {
