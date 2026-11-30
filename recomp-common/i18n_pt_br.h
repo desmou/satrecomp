@@ -218,6 +218,10 @@ inline constexpr Entry kPortuguese[] = {
     {"Has {}.", "Tem {}."},
     {"Their games ({}): none you have too", "Jogos que tem ({}): nenhum que você também tenha"},
     {"Their games ({}), the {} you both have first:", "Jogos que tem ({}), primeiro os {} que vocês dois têm:"},
+    {"Their games ({}), the {} you both have:", "Jogos que tem ({}), os {} que vocês dois têm:"},
+    {"Their games ({}), all of which you have:", "Jogos que tem ({}), todos você também tem:"},
+    {"Show all {}", "Mostrar todos ({})"},
+    {"Show fewer", "Mostrar menos"},
     {"Hasn't added {} yet: they can when invited.", "Ainda não adicionou {}: pode adicionar quando for convidado."},
     {"Give yourself a name to invite.", "Dê um nome a você para convidar."},
     {"Invite", "Convidar"},
@@ -541,6 +545,18 @@ inline constexpr Entry kPortuguese[] = {
     {"Saved: every game uses this layout from now on.", "Salvo: todos os jogos usam esse layout daqui em diante."},
     {"In use now, but it could not be saved.", "Em uso agora, mas não foi possível salvar."},
     {"Back to the default layout.", "De volta ao layout padrão."},
+    // (Send a log: report.h)
+    {"SEND A LOG", "ENVIAR UM LOG"},
+    {"Copy the log", "Copiar o log"},
+    {"The version, your system, and the last lines of the last three runs, to paste in Discord or a GitHub issue.", "A versão, seu sistema e as últimas linhas das três últimas partidas, para colar no Discord ou numa issue do GitHub."},
+    {"Copy", "Copiar"},
+    {"Save the log as a file", "Salvar o log como arquivo"},
+    {"All of it, in your Downloads folder, to attach to a message.", "Completo, na sua pasta Downloads, para anexar a uma mensagem."},
+    {"Copied. Paste it in your message.", "Copiado. Cole na sua mensagem."},
+    {"It couldn't be copied. Save it as a file instead.", "Não foi possível copiar. Salve como arquivo."},
+    {"It couldn't be saved in {}.", "Não foi possível salvar em {}."},
+    {"Saved as {}.", "Salvo como {}."},
+    {"When asking for help, send this: it says what happened, and what the game was set to.", "Ao pedir ajuda, envie isto: diz o que aconteceu e como o jogo estava configurado."},
 };
 
 } // namespace recomp::i18n
