@@ -17,8 +17,10 @@ namespace satrecomp::video {
 // Where in a `width` x `height` window a picture `columns` x `lines` goes (the Display page, Gpu::SetFit):
 // `aspect` its own shape (4:3, or wider in widescreen); `scaling` 0 as large as fits, 1 as tall as a whole
 // number of its lines (a field's, for an interlaced picture), 2 as 0; `shape` 0 its own, 1 square pixels, 2 the
-// whole window
+// whole window; kShapeCrt, on a CRT in its own mode (port/frontend_sdl.cpp): the screen filled, but a picture of fewer
+// lines than the mode's in its middle, its lines (a field's, for an interlaced picture) one for one
 SDL_FRect FitPicture(int width, int height, float columns, float lines, float aspect, int scaling, int shape);
+constexpr int kShapeCrt = 3;
 
 // The GPU device (Vulkan or Metal), without the optional features SDL asks for unless told not to, none of which the
 // renderer uses: many phones' GPUs lack one (Mali: drawIndirectFirstInstance), and SDL then gives no device at all,
@@ -67,7 +69,8 @@ public:
     // How Present fits the picture to the window (the Display page, port/present.h): `scaling` 0 sharp (as large
     // as fits, drawn at that size), 1 whole pixels (as tall as a whole number of the picture's lines fits), 2
     // smooth (with a fixed resolution: drawn at it and softened up to the size); `shape` 0 the picture's own
-    // (4:3, or wider in widescreen), 1 square pixels, 2 the whole window
+    // (4:3, or wider in widescreen), 1 square pixels, 2 the whole window, kShapeCrt a CRT's mode (with it, a picture
+    // shown in place of the drawn one, SetOverlay, is placed by its own lines)
     void SetFit(int scaling, int shape) {
         m_scaling = scaling;
         m_shape = shape;

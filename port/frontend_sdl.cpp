@@ -9,12 +9,15 @@
 #include "shading.h"
 #include "touch.h"
 
+#include "../recomp-common/arcade_screen.h"
+#include "../recomp-common/crt_picture.h"
 #include "../recomp-common/menu_sdl.h"
 #ifdef SATRECOMP_ICON
 #include "../recomp-common/icon.h"
 #include "icon_png.h" // (the game's icon: its repository's assets/icon)
 #endif
 #include "../video/gpu.h"
+#include "../video/renderer.h"
 
 #include <SDL3/SDL.h>
 
@@ -89,6 +92,75 @@ namespace {
         return pad;
     }
 
+    // The Arcade monitor page (recomp-common's arcade_screen.h, as cps2recomp has it; port/main.cpp's crt_output and
+    // crt_display, set on the launcher): the CRT output off, a TV or an arcade monitor, and which screen is the CRT.
+    // All else follows: full screen on the CRT, in a mode Switchres makes at the Saturn's rate (Windows) or one the
+    // system lists, the frames synced to the screen, the menu compact
+    int CrtOutput() {
+#ifdef __ANDROID__
+        return 0;
+#else
+        return std::clamp(satrecomp::FeatureValue("crt_output"), 0, 2);
+#endif
+    }
+    recomp::sdl::ArcadeChoices ArcadeChosen() {
+        recomp::sdl::ArcadeChoices choices;
+        choices.mode = recomp::sdl::CrtMode(CrtOutput());
+        choices.screen = recomp::sdl::CrtScreen(satrecomp::FeatureValue("crt_display"), CrtOutput());
+        choices.switchres = recomp::sdl::SwitchresBuilt() && CrtOutput() != 0;
+        choices.monitor = recomp::sdl::CrtMonitorPreset(CrtOutput());
+        choices.boardPace = false; // (synced to the screen in an arcade mode: at the Saturn's own rate where Switchres made it)
+        return choices;
+    }
+    // The CRT's mode: 240 lines whatever the picture's, as a Saturn's signal is (its frame is 263 lines at 15.7 kHz in
+    // every mode: a picture of 224 lines is that many of them in the middle, and a TV never changes mode for it), at
+    // the rate of a frame of 263 lines at the dot clock's line rate (59.83 Hz with 352 dots a line, 59.76 with 320).
+    // An interlaced or high-resolution picture goes on the same lines, so the CRT's mode is only made again when the
+    // game changes its dot clock (recomp-common's ArcadeScreen::SetBoard)
+    constexpr int kCrtLines = 240;
+    constexpr int kCrtSettle = 30;   // (passes of the loop a new rate is kept before the mode is made again for it)
+    constexpr uint64_t kCrtBoot = 300; // (and not in the game's first frames, while it sets up its video: five seconds)
+    recomp::sdl::ArcadeBoard CrtBoard(const Port &port) {
+        int columns = 320;
+        double rate = 0;
+        port.ScreenMode(columns, rate, true);
+        return {columns, kCrtLines, rate};
+    }
+    // A picture made smaller (each pixel the average of those it covers): the menu drawn on the Saturn's own pixels on
+    // a CRT, which a super resolution stretches as it does the game's
+    void Shrink(std::vector<uint32_t> &pixels, uint32_t &width, uint32_t &height, uint32_t toWidth, uint32_t toHeight) {
+        if (!width || !height || !toWidth || !toHeight || (toWidth >= width && toHeight >= height)) {
+            return;
+        }
+        toWidth = std::min(toWidth, width);
+        toHeight = std::min(toHeight, height);
+        std::vector<uint32_t> out(static_cast<size_t>(toWidth) * toHeight);
+        for (uint32_t y = 0; y < toHeight; y++) {
+            const uint32_t y0 = y * height / toHeight, y1 = std::max(y0 + 1, (y + 1) * height / toHeight);
+            for (uint32_t x = 0; x < toWidth; x++) {
+                const uint32_t x0 = x * width / toWidth, x1 = std::max(x0 + 1, (x + 1) * width / toWidth);
+                uint32_t sum[4] = {};
+                for (uint32_t sy = y0; sy < y1; sy++) {
+                    for (uint32_t sx = x0; sx < x1; sx++) {
+                        const uint32_t p = pixels[static_cast<size_t>(sy) * width + sx];
+                        for (int c = 0; c < 4; c++) {
+                            sum[c] += (p >> (8 * c)) & 0xFF;
+                        }
+                    }
+                }
+                const uint32_t n = (y1 - y0) * (x1 - x0);
+                uint32_t p = 0;
+                for (int c = 0; c < 4; c++) {
+                    p |= (sum[c] / n) << (8 * c);
+                }
+                out[static_cast<size_t>(y) * toWidth + x] = p;
+            }
+        }
+        pixels = std::move(out);
+        width = toWidth;
+        height = toHeight;
+    }
+
 } // namespace
 
 int RunWindowed(Port &port) {
@@ -103,7 +175,10 @@ int RunWindowed(Port &port) {
     //                                      touch controls' picture alone
     //   SATRECOMP_WINDOW_LOG=1             a line whenever the game stops or goes on, or the speed or the note
     //                                      changes, and every 60 frames, with the time
+    //   SATRECOMP_CRT_LOOK=1               the window drawn as on a CRT's mode (the picture filling it, the menu compact
+    //                                      on the Saturn's own pixels), with no CRT: for SHOT
     const bool testHidden = getenv("SATRECOMP_WINDOW_HIDDEN") != nullptr, testLog = getenv("SATRECOMP_WINDOW_LOG") != nullptr;
+    const bool testCrtLook = getenv("SATRECOMP_CRT_LOOK") != nullptr;
     struct TestStep {
         uint64_t pass;
         std::string what;
@@ -138,6 +213,34 @@ int RunWindowed(Port &port) {
     SDL_Window *window = nullptr;
     SDL_Renderer *renderer = nullptr;
     Shading shading;
+    // The CRT (the Arcade monitor page): its mode for the Saturn's picture as it is now, and whether the window is in it
+    // (before its first frames the game has the dot clock a reset gives, 320 dots a line, and the games so far take 352
+    // in their first two seconds: the CRT's first mode at that rate, followed only after kCrtBoot, so as not to be made
+    // again as the game starts; a game that keeps 320 has it made again then)
+    recomp::sdl::ArcadeScreen arcade(port.frame == 0 ? recomp::sdl::ArcadeBoard{352, kCrtLines, 28636364.0 / 1820 / 263} : CrtBoard(port));
+    bool onCrt = false;
+    if (CrtOutput()) {
+        const recomp::sdl::ArcadeBoard board = arcade.Board();
+        fprintf(stderr, "crt: output %s on screen %s, a mode of %dx%d (super resolution) at %.3f Hz%s\n",
+                recomp::sdl::kCrtOutputNames[CrtOutput()], recomp::sdl::kCrtScreenNames[std::clamp(satrecomp::FeatureValue("crt_display"), 0, 4)],
+                recomp::sdl::kSuperColumns, board.lines, board.rate, recomp::sdl::SwitchresBuilt() ? ", made by Switchres" : "");
+    }
+    // The picture's shape as the Display page has it; on the CRT its mode's (video/gpu.h, kShapeCrt)
+    auto shapeNow = [&]() {
+        return onCrt ? satrecomp::video::kShapeCrt : satrecomp::FeatureValue("display_shape");
+    };
+    // How the picture waits for the screen: not at all, the frames paced here (the GPU's presenting at once, or the
+    // newest frame at the next refresh where the display has no presenting at once, as Android's often has not); synced
+    // to the screen on the CRT, a frame each refresh (ArcadeScreen::Paced)
+    bool vsyncOn = false;
+    auto presentMode = [&](bool vsync) {
+        if (vsync || !port.gpu) {
+            return SDL_GPU_PRESENTMODE_VSYNC;
+        }
+        return SDL_WindowSupportsGPUPresentMode(port.gpuDevice, window, SDL_GPU_PRESENTMODE_IMMEDIATE) ? SDL_GPU_PRESENTMODE_IMMEDIATE
+               : SDL_WindowSupportsGPUPresentMode(port.gpuDevice, window, SDL_GPU_PRESENTMODE_MAILBOX) ? SDL_GPU_PRESENTMODE_MAILBOX
+                                                                                                        : SDL_GPU_PRESENTMODE_VSYNC;
+    };
     bool shaded = false;
     int shownShader = satrecomp::FeatureValue("display_shader");
     std::string preset = port.ShaderPreset();
@@ -154,10 +257,23 @@ int RunWindowed(Port &port) {
 #endif
         flags |= SDL_WINDOW_RESIZABLE | (port.gpu || shade ? SDL_WINDOW_HIGH_PIXEL_DENSITY : 0) | (shade ? SDL_WINDOW_OPENGL : 0) |
                  (testHidden ? SDL_WINDOW_HIDDEN : 0);
+        // (with the CRT output on, always full screen on the CRT, even with full screen off: a window there would be
+        // larger than its few lines. Made a window on that screen, given its mode, then made full screen)
+        const bool crt = CrtOutput() != 0;
+        if (crt) {
+            flags &= ~SDL_WINDOW_FULLSCREEN;
+        }
         window = SDL_CreateWindow("satrecomp", width, height, flags);
         if (!window) {
             fprintf(stderr, "SDL window: %s\n", SDL_GetError());
             return false;
+        }
+        vsyncOn = false;
+        if (crt) {
+            recomp::sdl::CentreOnScreen(window, ArcadeChosen().screen);
+            arcade.SetFullscreen(window, ArcadeChosen(), true);
+            SDL_SetWindowFullscreen(window, true);
+            SDL_SyncWindow(window);
         }
 #ifdef SATRECOMP_ICON
         recomp::sdl::SetWindowIcon(window, kIconPng, kIconPngSize); // (the task bar's, the dock's, a Linux desktop's)
@@ -186,14 +302,8 @@ int RunWindowed(Port &port) {
                 fprintf(stderr, "SDL window: %s\n", SDL_GetError());
                 return false;
             }
-            // (frames are paced here, to the Saturn's field rate; no waiting for the display on top of that)
-            // (where the display has no presenting at once, as Android's often has not: the newest frame at the next
-            // refresh, never a queue of them)
-            if (SDL_WindowSupportsGPUPresentMode(port.gpuDevice, window, SDL_GPU_PRESENTMODE_IMMEDIATE)) {
-                SDL_SetGPUSwapchainParameters(port.gpuDevice, window, SDL_GPU_SWAPCHAINCOMPOSITION_SDR, SDL_GPU_PRESENTMODE_IMMEDIATE);
-            } else if (SDL_WindowSupportsGPUPresentMode(port.gpuDevice, window, SDL_GPU_PRESENTMODE_MAILBOX)) {
-                SDL_SetGPUSwapchainParameters(port.gpuDevice, window, SDL_GPU_SWAPCHAINCOMPOSITION_SDR, SDL_GPU_PRESENTMODE_MAILBOX);
-            }
+            // (frames are paced here, to the Saturn's field rate; no waiting for the display on top of that: presentMode)
+            SDL_SetGPUSwapchainParameters(port.gpuDevice, window, SDL_GPU_SWAPCHAINCOMPOSITION_SDR, presentMode(false));
             int pixelsWide = 0, pixelsHigh = 0;
             SDL_GetWindowSizeInPixels(window, &pixelsWide, &pixelsHigh);
             port.gpu->SizeFor(pixelsWide, pixelsHigh);
@@ -220,11 +330,25 @@ int RunWindowed(Port &port) {
         SDL_DestroyWindow(window);
         window = nullptr;
     };
+    // (synced to the screen or not, whichever way the picture is shown)
+    auto setVsync = [&](bool on) {
+        if (on == vsyncOn || !window) {
+            return;
+        }
+        vsyncOn = on;
+        if (shaded) {
+            SDL_GL_SetSwapInterval(on ? 1 : 0);
+        } else if (port.gpu) {
+            SDL_SetGPUSwapchainParameters(port.gpuDevice, window, SDL_GPU_SWAPCHAINCOMPOSITION_SDR, presentMode(on));
+        } else if (renderer) {
+            SDL_SetRenderVSync(renderer, on ? 1 : 0);
+        }
+    };
     if (!openWindow(windowWidth, 240 * scale, port.opt.fullscreen ? SDL_WINDOW_FULLSCREEN : 0)) {
         return 1;
     }
     if (port.gpu) {
-        port.gpu->SetFit(satrecomp::FeatureValue("display_scaling"), satrecomp::FeatureValue("display_shape"));
+        port.gpu->SetFit(satrecomp::FeatureValue("display_scaling"), shapeNow());
     }
 
     // (--mute starts with no sound; the menu's Sound row switches it on, so the device is opened all the same)
@@ -293,9 +417,10 @@ int RunWindowed(Port &port) {
     auto showShaded = [&](const uint32_t *pixels, uint32_t width, uint32_t height, bool shade) {
         int wide = 0, high = 0;
         shading.Size(wide, high);
-        const SDL_FRect where = port.gpu ? port.gpu->Fit(wide, high)
-                                         : satrecomp::video::FitPicture(wide, high, static_cast<float>(width), static_cast<float>(height), 4.0f / 3.0f,
-                                                                        satrecomp::FeatureValue("display_scaling"), satrecomp::FeatureValue("display_shape"));
+        // (on the CRT, a picture of the CPU's in place of the game's by its own lines: the menu's, the CRT picture's grid)
+        const SDL_FRect where = port.gpu && !(onCrt && !shade) ? port.gpu->Fit(wide, high)
+                                                              : satrecomp::video::FitPicture(wide, high, static_cast<float>(width), static_cast<float>(height), 4.0f / 3.0f,
+                                                                        satrecomp::FeatureValue("display_scaling"), shapeNow());
         shading.Show(pixels, static_cast<int>(width), static_cast<int>(height), where, shade);
     };
     // The software picture through the SDL renderer, fitted as the Display page says
@@ -311,7 +436,7 @@ int RunWindowed(Port &port) {
             const int scaling = satrecomp::FeatureValue("display_scaling");
             SDL_SetTextureScaleMode(texture, scaling == 2 ? SDL_SCALEMODE_LINEAR : SDL_SCALEMODE_NEAREST);
             const SDL_FRect where = satrecomp::video::FitPicture(wide, high, static_cast<float>(texW), static_cast<float>(texH), 4.0f / 3.0f, scaling,
-                                                                 satrecomp::FeatureValue("display_shape"));
+                                                                 shapeNow());
             SDL_RenderTexture(renderer, texture, nullptr, &where);
         }
         if (touchTexture) {
@@ -335,6 +460,13 @@ int RunWindowed(Port &port) {
         if (port.menu.IsOpen()) {
             port.menu.Close();
         } else if (port.MenuPicture(menuBase, menuWidth, menuHeight)) {
+            if (onCrt) {
+                // (on the CRT, on the Saturn's own pixels, its lines as shown: the letters stretched as the game's are)
+                int columns = 320;
+                double rate = 0;
+                port.ScreenMode(columns, rate, true);
+                Shrink(menuBase, menuWidth, menuHeight, static_cast<uint32_t>(columns), menuHeight > 300 ? menuHeight / 2 : menuHeight);
+            }
             port.menu.touchEditable = touch.CanEdit();
             port.menu.Open(true);
             menuDirty = true;
@@ -347,7 +479,7 @@ int RunWindowed(Port &port) {
         recomp::sdl::MenuPlace place;
         place.width = static_cast<int>(menuWidth);
         place.height = static_cast<int>(menuHeight);
-        const int scaling = satrecomp::FeatureValue("display_scaling"), shape = satrecomp::FeatureValue("display_shape");
+        const int scaling = satrecomp::FeatureValue("display_scaling"), shape = shapeNow();
         SDL_FRect where{};
         int wide = 0, high = 0;
         if (shaded) {
@@ -434,7 +566,7 @@ int RunWindowed(Port &port) {
             where = port.gpu->Fit(wide, high);
         } else {
             where = satrecomp::video::FitPicture(wide, high, texW ? static_cast<float>(texW) : 320.0f, texH ? static_cast<float>(texH) : 224.0f,
-                                                 4.0f / 3.0f, satrecomp::FeatureValue("display_scaling"), satrecomp::FeatureValue("display_shape"));
+                                                 4.0f / 3.0f, satrecomp::FeatureValue("display_scaling"), shapeNow());
         }
         touch.Layout(wide, high, where);
         if (touch.TakePicture(touchPicture, touchWidth, touchHeight)) {
@@ -462,7 +594,9 @@ int RunWindowed(Port &port) {
         }
     };
 
-    const double kFrameNs = 1e9 / 59.8261; // NTSC Saturn field rate
+    // (the time of a frame of the Saturn's as its picture is now: 59.83 a second, 59.94 interlaced, with 352 dots a
+    // line; Port::ScreenMode)
+    double frameNs = 1e9 / 59.8261;
 #ifdef __ANDROID__
     const bool speedLog = true;
 #else
@@ -471,17 +605,70 @@ int RunWindowed(Port &port) {
     uint64_t speedFrom = SDL_GetTicksNS(), speedPass = speedFrom, speedLongest = 0, speedFrame = 0;
     uint64_t nextFrame = SDL_GetTicksNS();
     bool running = true;
+    // The CRT picture (the menu's command: recomp-common's crt_picture.h): a test grid in place of the game, which
+    // doesn't run meanwhile; the player's presses its own
+    recomp::sdl::CrtPictureAdjust crtPicture;
+    std::vector<uint32_t> crtGrid;
+    auto crtPress = [&](recomp::sdl::CrtAction action) {
+        using Result = recomp::sdl::CrtPictureAdjust::Result;
+        const Result result = crtPicture.Press(action, SDL_GetTicksNS());
+        if (result == Result::Kept) {
+            recomp::sdl::SaveCrtGeometry(crtPicture.Now());
+            if (crtPicture.Applied() != crtPicture.Now()) {
+                arcade.SetGeometry(crtPicture.Now());
+            }
+        } else if (result == Result::Cancelled && crtPicture.Applied() != crtPicture.Was()) {
+            arcade.SetGeometry(crtPicture.Was());
+        }
+        if (result != Result::Open) {
+            nextFrame = SDL_GetTicksNS();
+            arcade.Menu(); // (its time not the game's)
+        }
+    };
+    // (an event of the CRT picture's: true where it took it)
+    auto crtEvent = [&](const SDL_Event &ev) {
+        using recomp::sdl::CrtAction;
+        if (ev.type == SDL_EVENT_KEY_DOWN) {
+            switch (ev.key.scancode) {
+            case SDL_SCANCODE_LEFT: crtPress(CrtAction::Left); break;
+            case SDL_SCANCODE_RIGHT: crtPress(CrtAction::Right); break;
+            case SDL_SCANCODE_UP: crtPress(CrtAction::Up); break;
+            case SDL_SCANCODE_DOWN: crtPress(CrtAction::Down); break;
+            case SDL_SCANCODE_Q: crtPress(CrtAction::Narrower); break;
+            case SDL_SCANCODE_E: crtPress(CrtAction::Wider); break;
+            case SDL_SCANCODE_DELETE: case SDL_SCANCODE_BACKSPACE: crtPress(CrtAction::Reset); break;
+            case SDL_SCANCODE_RETURN: case SDL_SCANCODE_KP_ENTER: if (!ev.key.repeat) crtPress(CrtAction::Keep); break;
+            case SDL_SCANCODE_ESCAPE: if (!ev.key.repeat) crtPress(CrtAction::Cancel); break;
+            default: break;
+            }
+            return true;
+        }
+        if (ev.type == SDL_EVENT_GAMEPAD_BUTTON_DOWN) {
+            switch (ev.gbutton.button) {
+            case SDL_GAMEPAD_BUTTON_DPAD_LEFT: crtPress(CrtAction::Left); break;
+            case SDL_GAMEPAD_BUTTON_DPAD_RIGHT: crtPress(CrtAction::Right); break;
+            case SDL_GAMEPAD_BUTTON_DPAD_UP: crtPress(CrtAction::Up); break;
+            case SDL_GAMEPAD_BUTTON_DPAD_DOWN: crtPress(CrtAction::Down); break;
+            case SDL_GAMEPAD_BUTTON_LEFT_SHOULDER: crtPress(CrtAction::Narrower); break;
+            case SDL_GAMEPAD_BUTTON_RIGHT_SHOULDER: crtPress(CrtAction::Wider); break;
+            case SDL_GAMEPAD_BUTTON_WEST: crtPress(CrtAction::Reset); break;
+            case SDL_GAMEPAD_BUTTON_SOUTH: crtPress(CrtAction::Keep); break;
+            case SDL_GAMEPAD_BUTTON_EAST: case SDL_GAMEPAD_BUTTON_BACK: crtPress(CrtAction::Cancel); break;
+            default: break;
+            }
+            return true;
+        }
+        return ev.type == SDL_EVENT_KEY_UP || ev.type == SDL_EVENT_GAMEPAD_BUTTON_UP || ev.type == SDL_EVENT_GAMEPAD_AXIS_MOTION ||
+               ev.type == SDL_EVENT_MOUSE_BUTTON_DOWN || ev.type == SDL_EVENT_MOUSE_BUTTON_UP || ev.type == SDL_EVENT_TEXT_INPUT;
+    };
     uint64_t pass = 0, loggedFrame = ~0ull;
     const uint64_t startedAt = SDL_GetTicksNS();
     std::string logged;
     while (running && !port.quit && (port.opt.frames == 0 || port.frame < port.opt.frames)) {
         SDL_Event ev;
         pass++;
-        // The Display page as it is now (the menu may change it): the picture's fit, and the shader, for which the
-        // window is made again when it goes from none to one or back (an OpenGL window, or the GPU's)
-        if (port.gpu) {
-            port.gpu->SetFit(satrecomp::FeatureValue("display_scaling"), satrecomp::FeatureValue("display_shape"));
-        }
+        // The Display page as it is now (the menu may change it): the shader, for which the window is made again when it
+        // goes from none to one or back (an OpenGL window, or the GPU's); the picture's fit, below
         if (const int shader = satrecomp::FeatureValue("display_shader"); shader != shownShader) {
             shownShader = shader;
             const std::string wanted = port.ShaderPreset();
@@ -515,6 +702,58 @@ int RunWindowed(Port &port) {
                     menuDirty = true;
                 }
             }
+        }
+        // The Saturn's picture as it is now: the frames' pace, and the CRT's mode made again where the game changed its
+        // dot clock (ArcadeScreen::SetBoard); on the CRT's mode, the picture fills it (kShapeCrt), the frames are synced
+        // to the screen (ArcadeScreen::Paced: VSync on, Shown below) and the menu is compact
+        {
+            int columns = 320;
+            double rate = 0;
+            port.ScreenMode(columns, rate, false);
+            if (rate > 30.0 && rate < 90.0) {
+                frameNs = 1e9 / rate;
+            }
+        }
+        if (CrtOutput() && window) {
+            // (and in the log, as it changes)
+            static uint32_t loggedWidth = 0, loggedHeight = 0;
+            static double loggedRate = 0;
+            const uint32_t width = port.videoRenderer ? port.videoRenderer->PictureWidth() : 0, height = port.videoRenderer ? port.videoRenderer->PictureHeight() : 0;
+            if (width != loggedWidth || height != loggedHeight || frameNs != loggedRate) {
+                loggedWidth = width;
+                loggedHeight = height;
+                loggedRate = frameNs;
+                fprintf(stderr, "crt: the Saturn's picture is %ux%u at %.3f frames a second (frame %llu); the CRT's mode at %.3f Hz\n", width, height,
+                        1e9 / frameNs, static_cast<unsigned long long>(port.frame), CrtBoard(port).rate);
+            }
+            // (a change of the rate kept half a second before the mode is made again: as the game changes its dot clock
+            // the display's registers can take another frame to follow, which gives a frame of a rate no mode is for)
+            const recomp::sdl::ArcadeBoard now = CrtBoard(port);
+            static recomp::sdl::ArcadeBoard pending = now;
+            static int pendingFrames = 0;
+            if (now.rate != pending.rate) {
+                pending = now;
+                pendingFrames = 0;
+            } else if (pendingFrames < kCrtSettle) {
+                pendingFrames++;
+            }
+            if (now.rate == arcade.Board().rate) {
+                arcade.SetBoard(window, now); // (the columns)
+            } else if (pendingFrames >= kCrtSettle && port.frame >= kCrtBoot) {
+                const bool made = arcade.SetBoard(window, now);
+                fprintf(stderr, "crt: the CRT's mode for %.3f Hz from frame %llu%s\n", now.rate, static_cast<unsigned long long>(port.frame),
+                        made ? ": made again" : " (not on the CRT's mode: none made)");
+            }
+        }
+        onCrt = arcade.OnArcade(window) || testCrtLook;
+        const bool syncScreen = arcade.Paced(window, ArcadeChosen(), false);
+        setVsync(syncScreen);
+        if (port.gpu) {
+            port.gpu->SetFit(satrecomp::FeatureValue("display_scaling"), shapeNow()); // (the Display page's, as the menu may change it)
+        }
+        if (onCrt != port.menu.Compact()) {
+            port.menu.SetCompact(onCrt);
+            menuDirty = true;
         }
         for (const TestStep &step : testSteps) {
             if (step.pass != pass) {
@@ -619,6 +858,9 @@ int RunWindowed(Port &port) {
             }
         }
         while (SDL_PollEvent(&ev)) {
+            if (crtPicture.IsOpen() && crtEvent(ev)) {
+                continue;
+            }
             if (touch.Event(ev) || ((!port.menu.IsOpen() || touch.Editing()) && touch.MouseEvent(ev, window))) {
                 continue; // (a finger's: the touch controls')
             }
@@ -841,17 +1083,65 @@ int RunWindowed(Port &port) {
             port.editTouch = false;
             touch.EditStart(); // (the game stands still while the layout is edited)
         }
+        // The CRT picture asked for in the menu: the menu closed, the grid in place of the game (which doesn't run), the
+        // mode's whole height
+        if (port.crtPictureAsked) {
+            port.crtPictureAsked = false;
+            if (port.menu.IsOpen()) {
+                port.menu.Close();
+            }
+            crtPicture.Start(arcade.Geometry());
+        }
+        // (a picture of the CPU's in place of the game's, whichever way the picture is shown: the menu's, the grid)
+        auto showInstead = [&](const uint32_t *pixels, uint32_t width, uint32_t height) {
+            if (port.gpu && !shaded) {
+                port.gpu->SetOverlay(pixels, width, height);
+            } else if (renderer && !shaded) {
+                if (!texture || texW != width || texH != height) {
+                    if (texture) {
+                        SDL_DestroyTexture(texture);
+                    }
+                    texture = SDL_CreateTexture(renderer, SDL_PIXELFORMAT_XBGR8888, SDL_TEXTUREACCESS_STREAMING, static_cast<int>(width), static_cast<int>(height));
+                    texW = width;
+                    texH = height;
+                }
+                if (texture) {
+                    SDL_UpdateTexture(texture, nullptr, pixels, static_cast<int>(width * sizeof(uint32_t)));
+                }
+            }
+        };
+        if (crtPicture.IsOpen()) {
+            recomp::sdl::CrtGeometry due;
+            if (crtPicture.Due(SDL_GetTicksNS(), due)) {
+                arcade.SetGeometry(due);
+            }
+            int columns = 320;
+            double rate = 0;
+            port.ScreenMode(columns, rate, true);
+            crtGrid.assign(static_cast<size_t>(columns) * kCrtLines, 0);
+            crtPicture.Draw(crtGrid.data(), columns, kCrtLines);
+            showInstead(crtGrid.data(), static_cast<uint32_t>(columns), kCrtLines);
+            if (shaded) {
+                showShaded(crtGrid.data(), static_cast<uint32_t>(columns), kCrtLines, false);
+            } else if (port.gpu) {
+                port.gpu->Present(window);
+            } else {
+                showSoftware();
+            }
+            shownSerial = 0; // (the game's picture put back after it)
+            menuDirty = true;
+            SDL_Delay(8);
+            nextFrame = SDL_GetTicksNS();
+            arcade.Menu();
+            continue;
+        }
         if (port.menu.IsOpen()) {
             // The game's picture as it was, with the menu over it
             if (menuDirty) {
                 menuDirty = false;
                 menuPicture = menuBase;
                 port.menu.Draw(menuPicture.data(), static_cast<int>(menuWidth), static_cast<int>(menuHeight));
-                if (port.gpu && !shaded) {
-                    port.gpu->SetOverlay(menuPicture.data(), menuWidth, menuHeight);
-                } else if (texture && texW == menuWidth && texH == menuHeight) {
-                    SDL_UpdateTexture(texture, nullptr, menuPicture.data(), static_cast<int>(texW * sizeof(uint32_t)));
-                }
+                showInstead(menuPicture.data(), menuWidth, menuHeight);
             }
             showTouch();
             if (shaded) {
@@ -863,6 +1153,7 @@ int RunWindowed(Port &port) {
             }
             SDL_Delay(16); // (about the screen's rate: MenuRepeat counts these)
             nextFrame = SDL_GetTicksNS();
+            arcade.Menu(); // (the menu's time is not the game's: the rates measured, and the frame delay's last frame, start again)
             continue;
         }
         if (port.gpu) {
@@ -912,6 +1203,7 @@ int RunWindowed(Port &port) {
         }
         audio.pending.clear();
 
+        arcade.WorkDone(); // (the frame run; drawing it and showing it are below)
         if (port.gpu) {
             // (a window, not full screen or maximized, takes the picture's shape again when that changes:
             // widescreen switched on or off in the menu)
@@ -976,7 +1268,7 @@ int RunWindowed(Port &port) {
             if (now - speedFrom >= 10'000'000'000ull) {
                 const double seconds = static_cast<double>(now - speedFrom) / 1e9;
                 const double rate = static_cast<double>(port.frame - speedFrame) / seconds;
-                fprintf(stderr, "speed: %.1f frames a second (%.0f%% of the Saturn's), longest pass %.1f ms\n", rate, rate * kFrameNs / 1e7,
+                fprintf(stderr, "speed: %.1f frames a second (%.0f%% of the Saturn's), longest pass %.1f ms\n", rate, rate * frameNs / 1e7,
                         static_cast<double>(speedLongest) / 1e6);
                 speedFrom = now;
                 speedFrame = port.frame;
@@ -984,8 +1276,12 @@ int RunWindowed(Port &port) {
             }
         }
 
-        if (!port.opt.unthrottled) {
-            nextFrame += static_cast<uint64_t>(kFrameNs);
+        if (syncScreen && !port.opt.unthrottled) {
+            // (synced to the screen: the picture just shown waited for its refresh; the frame delay waits before the next)
+            nextFrame = arcade.Shown();
+        } else if (!port.opt.unthrottled) {
+            arcade.BoardPace(onCrt); // (on the CRT's mode, the rate as measured goes in the log)
+            nextFrame += static_cast<uint64_t>(frameNs);
             const uint64_t now = SDL_GetTicksNS();
             if (now < nextFrame) {
                 SDL_DelayPrecise(nextFrame - now);
@@ -1009,6 +1305,7 @@ int RunWindowed(Port &port) {
         SDL_DestroyTexture(touchTexture);
     }
     closeWindow();
+    arcade.Close(); // (the refresh clock stopped, the desktop's mode as it was)
     return 0;
 }
 

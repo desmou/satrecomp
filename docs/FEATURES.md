@@ -122,6 +122,8 @@ nothing on the screen:
   or right button; `SHOT=path` saves the picture as last shown (the menu's, while it is open); `QUIT` ends the run.
 - `SATRECOMP_WINDOW_LOG=1`: a line whenever the game stops or goes on, the menu opens, or the speed, the
   slot or the note changes, and every 60 frames, each with the time.
+- `SATRECOMP_CRT_LOOK=1`: the window drawn as on a CRT's mode (the picture filling it, the menu compact and on
+  the Saturn's own pixels: Arcade monitor, below), with no CRT, for `SHOT`.
 
 What was tried this way (2026-10-12), with the GPU renderer and a movie playing:
 
@@ -386,6 +388,42 @@ how the port always drew it):
 is what the preset drew. With `SATRECOMP_TOUCH_MOUSE=1` the left mouse button is a finger (the touch controls are
 on), and `DOWN=XxY`, `DRAG=XxY` and `UP=XxY` move it (the window's points), `EDITTOUCH` starts the layout editor
 (as the menu's Edit touch layout) and `TOUCHSHOT=path` writes the touch controls' picture alone over grey.
+
+## Arcade monitor
+
+A CRT of 15 kHz, as cps2recomp has it (recomp-common's `arcade_screen.h`, `arcade_sdl.h` and `crt_picture.h`;
+`port/frontend_sdl.cpp`). Two settings, on the launcher only (`port/main.cpp`'s `LauncherFeatureList`; the in-game
+menu leaves their category out), so a mode the monitor can't take is never chosen while playing. Not on Android.
+
+- **CRT output** (`crt_output`): Off, TV or Arcade monitor (Switchres's `generic_15` or `arcade_15` ranges). On: the
+  window opens on the CRT and goes full screen there, even with full screen off. On Windows Switchres makes a super
+  resolution, 2560 x 240, at the Saturn's own rate as the game starts and switches the CRT to it (the desktop's mode
+  comes back at the end); elsewhere, or where it can't, a mode the system lists (2560 or more x 240, else 320 x 240,
+  within 5 Hz), else the desktop as it is, the picture fitted as the Display page says.
+- **CRT screen** (`crt_display`): Auto (the screen whose desktop has 576 lines or fewer, else the main one), or the
+  main, second, third or fourth.
+- **CRT picture** (the menu's Display > Arcade monitor; only on a mode Switchres made): a test grid in place of the
+  game, its size and place on the CRT changed with the d-pad, the shoulders (or the arrows, Q and E), X / Delete puts
+  it back, A / Enter keeps it, B / Esc goes back. Kept for every recomp port on the computer (recomp's `crt.ini`).
+
+The mode is always 240 lines, whatever the picture's, as a Saturn's signal is: its frame is 263 lines at 15.7 kHz in
+every mode, and a picture of 224 lines is that many of them in the middle (`video/gpu.h`'s `kShapeCrt`: the mode's
+columns all the picture's, its lines one for one). A high-resolution or interlaced picture (640 or 704 columns, 448 or
+480 lines) goes on the same lines, a field's worth: the CRT's mode never changes with the picture's, which on a real CRT
+would be a second of a dark screen each time. Its rate is a frame of 263 lines at the dot clock's line rate
+(`Machine::LineRate`: 59.826 Hz with 352 dots a line, 59.763 with 320); a game that changes its dot clock has the mode
+made again (`ArcadeScreen::SetBoard`; the new rate kept half a second first, as the display's registers can take a
+frame to follow the clock, and never in the game's first five seconds, which begin at the reset's 320 dots: the first
+mode is made at the 352 dots' rate, which both games take at once). Fighters Megamix's opening movie is in 320 dots, so
+its mode is made again as the movie starts and as it ends. On the CRT's mode the frames are synced to the screen (VSync on; one frame a
+refresh, with the frame delay where the system says when it refreshes: the log's "sync to the screen" line), so an
+interlaced picture, whose fields come at 59.94 Hz, runs 0.2% slower there. The menu is compact and drawn on the
+Saturn's own pixels (320 or 352 across), which the mode stretches as it does the game's. Turn Widescreen off with it.
+Elsewhere the frames are paced at the Saturn's rate as the picture is now (`Port::ScreenMode`: 59.83, or 59.94 a
+second interlaced).
+
+The log says what it chose: `crt: output ...` as the window opens, then recomp-common's `full screen: ...` lines (the
+mode found or made, or why none was).
 
 ## Combined buttons
 

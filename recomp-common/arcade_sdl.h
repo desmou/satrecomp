@@ -128,6 +128,14 @@ constexpr int kSuperColumns = 2560; // (the super resolution Switchres makes) //
 constexpr int kSuperLeastColumns = 1920;
 constexpr float kArcadeRateRoom = 5.0f; // (Hz either side of the board's)
 
+// Whether a mode for the board `was` is not one for the board `now`, whose picture changed while playing (a console's
+// video mode, say): other lines, or a rate a thousandth of a hertz or more off; with the board's own resolution
+// (Board), other columns too
+inline bool ArcadeModeOutdated(ArcadeMode mode, const ArcadeBoard &was, const ArcadeBoard &now) {
+    return mode != ArcadeMode::Off && (now.lines != was.lines || std::fabs(now.rate - was.rate) >= 0.001 ||
+                                       (mode == ArcadeMode::Board && now.width != was.width));
+}
+
 // The best of the modes for `want`, or -1 (a mode's size in pixels: its points times its density). Pure, for the tests:
 // a mode of the board's lines before one of 240; then the refresh nearest the board's; then the widest
 inline int ArcadeModeIndex(const SDL_DisplayMode *const *modes, int count, ArcadeMode want, const ArcadeBoard &board) {

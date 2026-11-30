@@ -131,6 +131,14 @@ public:
     // The VDP2: the picture's size, the field of an interlaced picture, the display mode taking effect at
     // the start of a frame, the frame's lines
     void SetResolution(uint32 h, uint32 v, bool exclusive);
+    // The picture's size as last set: 320 or 352 columns (640 or 704 at high resolution), 224 or 240 lines (448 or 480
+    // interlaced, or in the exclusive modes)
+    uint32 PictureWidth() const {
+        return m_width;
+    }
+    uint32 PictureHeight() const {
+        return m_height;
+    }
     void SetField(bool odd);
     void LatchDisplayMode();
     void BeginFrame();

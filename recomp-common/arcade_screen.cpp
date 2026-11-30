@@ -372,6 +372,7 @@ bool ArcadeScreen::SetGeometry(const CrtGeometry &geometry) {
 // The arcade screen
 
 void ArcadeScreen::SetFullscreen(SDL_Window *window, const ArcadeChoices &choices, bool full) {
+    m_chosen = choices;
     if (choices.mode != ArcadeMode::Off && full && choices.switchres && SwitchresBuilt()) {
         const char *monitor = kMonitorPresets[std::clamp(choices.monitor, 0, kMonitorPresetCount - 1)];
         const int columns = choices.mode == ArcadeMode::Super ? kSuperColumns : m_board.width;
@@ -400,6 +401,22 @@ void ArcadeScreen::SetFullscreen(SDL_Window *window, const ArcadeChoices &choice
         SwitchresRestore(); // (the Arcade monitor page back to off, or the window out of full screen)
     }
     SetFullscreenMode(window, choices.mode, choices.screen, m_board);
+}
+
+bool ArcadeScreen::SetBoard(SDL_Window *window, const ArcadeBoard &board) {
+    const bool outdated = ArcadeModeOutdated(m_chosen.mode, m_board, board);
+    m_board = board;
+    if (!outdated || !OnArcade(window)) {
+        return false;
+    }
+    fprintf(stderr, "full screen: the picture is now %dx%d at %.3f Hz; its mode made again\n", board.width, board.lines, board.rate);
+    SDL_SetWindowFullscreen(window, false);
+    SDL_SyncWindow(window);
+    SetFullscreen(window, m_chosen, true);
+    SDL_SetWindowFullscreen(window, true);
+    SDL_SyncWindow(window);
+    Menu(); // (the rates measured, and the frame delay's last frame, start again)
+    return true;
 }
 
 void ArcadeScreen::Follow(SDL_Window *window, const ArcadeChoices &choices) {

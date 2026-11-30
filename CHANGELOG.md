@@ -2,6 +2,17 @@
 
 ## Unreleased
 
+- **Arcade monitor** (recomp-common's `arcade_screen.h`, as cps2recomp has it; docs/FEATURES.md): two launcher
+  settings, CRT output (Off, TV, Arcade monitor) and CRT screen (Auto, or the main to the fourth). On, the game goes
+  full screen on the CRT in a mode of 240 lines at the Saturn's own rate (2560 x 240 at 59.826 Hz, or 59.763 Hz with
+  320 dots a line): on Windows made by Switchres as the game starts, nothing to install; elsewhere one the system
+  lists, or the desktop's. A picture of 224 lines sits in its middle and a high-resolution or interlaced one goes on
+  the same lines, so the mode never changes with the picture, as a Saturn's signal doesn't; a game changing its dot
+  clock has it made again (recomp-common `ArcadeScreen::SetBoard`). The frames are synced to the screen with a frame
+  delay, and the menu is compact, on the Saturn's own pixels. The menu's Display > Arcade monitor has CRT picture,
+  the picture's size and place on the CRT on a test grid (Windows). Switchres is linked into the Windows build
+  (`recomp-common/switchres.cmake`). In a window the frames are now paced at the Saturn's rate as its picture is
+  (`Port::ScreenMode`: 59.94 a second interlaced, not 59.83).
 - **A game's own icon** (recomp-common's docs/ICONS.md): a game whose repository has `assets/icon` (`icon_png.h`,
   `icon.ico`, `icon.icns`, made by recomp-common's `tools/make_icons.sh`) gets it on its window and the launcher's,
   beside the name in the launcher's top bar, at the left of the in-game menu's command row, on the Windows programs
