@@ -908,6 +908,17 @@ SDL_GPUDevice *CreateDevice(bool debug) {
 SDL_FRect FitPicture(int width, int height, float columns, float lines, float aspect, int scaling, int shape) {
     // The picture's shape: its own; with square pixels, as many times wider than tall as it has columns for
     // lines (352 x 224 is 11:7; interlaced 704 x 448 the same); or the window's
+    if (shape == kShapeCrt) {
+        // (the mode's columns all the picture's, the monitor giving it its shape; its lines one for one, in the middle of
+        // a mode of more: a picture of 224 lines in one of 240, as a Saturn's signal has it)
+        const float rows = lines > 300.0f ? lines / 2.0f : lines;
+        SDL_FRect where{0, 0, static_cast<float>(width), static_cast<float>(height)};
+        if (static_cast<float>(height) > rows && static_cast<float>(height) < 2.0f * rows) {
+            where.h = rows;
+            where.y = std::floor((static_cast<float>(height) - rows) / 2.0f);
+        }
+        return where;
+    }
     const float window = height > 0 ? static_cast<float>(width) / static_cast<float>(height) : aspect;
     const float ratio = shape == 1 ? columns / lines : shape == 2 ? window : aspect;
     SDL_FRect where{};
@@ -932,6 +943,11 @@ SDL_FRect FitPicture(int width, int height, float columns, float lines, float as
 }
 
 SDL_FRect Gpu::Fit(int width, int height) const {
+    if (m_shape == kShapeCrt && m_overlayShown && m_overlay) {
+        // (on a CRT, a picture in place of the drawn one by its own lines: the menu's, or the CRT picture's test grid of the
+        // mode's whole height)
+        return FitPicture(width, height, static_cast<float>(m_overlayWidth), static_cast<float>(m_overlayHeight), m_aspect, m_scaling, m_shape);
+    }
     return FitPicture(width, height, m_layerWidth ? static_cast<float>(m_layerWidth) : 352.0f,
                       m_layerHeight ? static_cast<float>(m_layerHeight) : 224.0f, m_aspect, m_scaling, m_shape);
 }

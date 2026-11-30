@@ -61,6 +61,7 @@ target_sources(${GAME} PRIVATE
     port/main.cpp port/touch.cpp
     port/disc_files.cpp port/disc_image.cpp port/soundtrack.cpp port/decoders.cpp port/content.cpp
     port/frontend_sdl.cpp port/shading.cpp port/menu.cpp port/pictures.cpp port/hud.cpp recomp-common/menu.cpp recomp-common/settings.cpp
+    recomp-common/arcade_screen.cpp
     video/renderer.cpp video/regs.cpp video/layers.cpp video/vdp1.cpp video/raster.cpp video/gpu.cpp
     sound/chip.cpp sound/m68k.cpp sound/state.cpp
     machine/sh2.cpp machine/machine.cpp machine/vdp.cpp machine/cd.cpp machine/state.cpp
@@ -142,6 +143,7 @@ add_subdirectory("${YMIR_DIR}/libs/ymir-core" ymir-core EXCLUDE_FROM_ALL)
         port/disc_files.cpp port/disc_image.cpp port/soundtrack.cpp port/decoders.cpp port/content.cpp
         port/video_stats.cpp
         port/frontend_sdl.cpp port/shading.cpp port/menu.cpp port/pictures.cpp port/hud.cpp recomp-common/menu.cpp recomp-common/settings.cpp
+        recomp-common/arcade_screen.cpp
         video/renderer.cpp video/regs.cpp video/ymir_adapter.cpp video/layers.cpp video/vdp1.cpp video/raster.cpp video/gpu.cpp
         sound/generator.cpp sound/chip.cpp sound/m68k.cpp sound/state.cpp
         runtime/music.cpp runtime/shared_lifts.cpp runtime/game.cpp
@@ -154,6 +156,15 @@ add_subdirectory("${YMIR_DIR}/libs/ymir-core" ymir-core EXCLUDE_FROM_ALL)
     target_include_directories(${GAME}-ref PRIVATE runtime port "${WORK_DIR}/gen-ref" third_party/Ymir/libs/ymir-core/src)
     target_link_libraries(${GAME}-ref PRIVATE ymir::ymir-core SDL3::SDL3 ZLIB::ZLIB)
     target_compile_options(${GAME}-ref PRIVATE -Wno-unused-parameter)
+endif ()
+
+# Switchres (GPL-2.0-or-later, Antonio Giner and others), the CRT's modes made at the Saturn's exact rate
+# (recomp-common/arcade_screen.h, port/frontend_sdl.cpp): downloaded and linked in statically on Windows by
+# recomp-common's switchres.cmake; nothing elsewhere
+include(recomp-common/switchres.cmake)
+recomp_switchres(${GAME})
+if (TARGET ${GAME}-ref)
+    recomp_switchres(${GAME}-ref)
 endif ()
 
 # .chd disc images (port/disc_image.cpp): libchdr, with the system's zlib, which the game links already. (Added
