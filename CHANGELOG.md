@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- **The in-game menu sharp through a shader**: with a Display page shader on (or smoothed from a fixed resolution), the
+  game is drawn at the Saturn's own size for it, and the menu was drawn that small too and blown up, blurry. The
+  picture under it is now enlarged to the size it is shown first, and the menu drawn on that at the window's pixels.
 - **A game's own icon** (recomp-common's docs/ICONS.md): a game whose repository has `assets/icon` (`icon_png.h`,
   `icon.ico`, `icon.icns`, made by recomp-common's `tools/make_icons.sh`) gets it on its window and the launcher's,
   beside the name in the launcher's top bar, at the left of the in-game menu's command row, on the Windows programs

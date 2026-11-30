@@ -335,6 +335,36 @@ int RunWindowed(Port &port) {
         if (port.menu.IsOpen()) {
             port.menu.Close();
         } else if (port.MenuPicture(menuBase, menuWidth, menuHeight)) {
+            // (through a shader, or smoothed from a fixed resolution, the game is drawn smaller than it is shown: at the
+            // Saturn's own size, or a few times it. The menu would be drawn that small too and blown up with it. So the
+            // picture is first made as large as it is shown, each of its pixels a block, and the menu drawn on that at
+            // the window's own pixels. The software picture is drawn at its own size whatever the window: left so.)
+            SDL_FRect where{};
+            int wide = 0, high = 0;
+            if (shaded) {
+                shading.Size(wide, high);
+                where = port.gpu ? port.gpu->Fit(wide, high)
+                                 : satrecomp::video::FitPicture(wide, high, static_cast<float>(menuWidth), static_cast<float>(menuHeight), 4.0f / 3.0f,
+                                                                satrecomp::FeatureValue("display_scaling"), satrecomp::FeatureValue("display_shape"));
+            } else if (port.gpu) {
+                SDL_GetWindowSizeInPixels(window, &wide, &high);
+                where = port.gpu->Fit(wide, high);
+            }
+            const uint32_t shownWidth = static_cast<uint32_t>(std::lround(where.w)), shownHeight = static_cast<uint32_t>(std::lround(where.h));
+            if ((shaded || port.gpu) && shownWidth > menuWidth && shownHeight > menuHeight &&
+                menuBase.size() >= static_cast<size_t>(menuWidth) * menuHeight) {
+                std::vector<uint32_t> large(static_cast<size_t>(shownWidth) * shownHeight);
+                for (uint32_t y = 0; y < shownHeight; y++) {
+                    const uint32_t *row = menuBase.data() + static_cast<size_t>(y * menuHeight / shownHeight) * menuWidth;
+                    uint32_t *to = large.data() + static_cast<size_t>(y) * shownWidth;
+                    for (uint32_t x = 0; x < shownWidth; x++) {
+                        to[x] = row[x * menuWidth / shownWidth];
+                    }
+                }
+                menuBase = std::move(large);
+                menuWidth = shownWidth;
+                menuHeight = shownHeight;
+            }
             port.menu.touchEditable = touch.CanEdit();
             port.menu.Open(true);
             menuDirty = true;
