@@ -235,6 +235,12 @@ void Gpu::Shutdown() {
     if (m_download) {
         SDL_ReleaseGPUTransferBuffer(m_device, m_download);
     }
+    for (SDL_GPUTransferBuffer *&reading : m_readings) {
+        if (reading) {
+            SDL_ReleaseGPUTransferBuffer(m_device, reading);
+            reading = nullptr;
+        }
+    }
     if (m_nearest) {
         SDL_ReleaseGPUSampler(m_device, m_nearest);
     }
@@ -889,6 +895,66 @@ void Gpu::DrawWindowLayer(SDL_GPUCommandBuffer *cmd, SDL_Window *window, SDL_GPU
 bool Gpu::ReadShown(std::vector<uint32_t> &pixels) {
     ApplyHud();
     return Read(pixels);
+}
+
+bool Gpu::StartRead(Reading &reading) {
+    reading = {};
+    if (!m_output) {
+        return false;
+    }
+    ApplyHud();
+    const int slot = m_nextReading;
+    m_nextReading ^= 1;
+    const uint32_t size = m_outputWidth * m_outputHeight * 4;
+    if (size > m_readingCapacity[slot]) {
+        if (m_readings[slot]) {
+            SDL_ReleaseGPUTransferBuffer(m_device, m_readings[slot]);
+        }
+        SDL_GPUTransferBufferCreateInfo info{};
+        info.usage = SDL_GPU_TRANSFERBUFFERUSAGE_DOWNLOAD;
+        info.size = size;
+        m_readings[slot] = SDL_CreateGPUTransferBuffer(m_device, &info);
+        m_readingCapacity[slot] = m_readings[slot] ? size : 0;
+        if (!m_readings[slot]) {
+            return false;
+        }
+    }
+    SDL_GPUCommandBuffer *cmd = SDL_AcquireGPUCommandBuffer(m_device);
+    SDL_GPUCopyPass *pass = SDL_BeginGPUCopyPass(cmd);
+    SDL_GPUTextureRegion region{};
+    region.texture = m_output;
+    region.w = m_outputWidth;
+    region.h = m_outputHeight;
+    region.d = 1;
+    SDL_GPUTextureTransferInfo destination{};
+    destination.transfer_buffer = m_readings[slot];
+    destination.pixels_per_row = m_outputWidth;
+    destination.rows_per_layer = m_outputHeight;
+    SDL_DownloadFromGPUTexture(pass, &region, &destination);
+    SDL_EndGPUCopyPass(pass);
+    reading.fence = SDL_SubmitGPUCommandBufferAndAcquireFence(cmd);
+    reading.slot = slot;
+    reading.width = m_outputWidth;
+    reading.height = m_outputHeight;
+    return reading.fence != nullptr;
+}
+
+bool Gpu::FinishRead(Reading &reading, std::vector<uint32_t> &pixels) {
+    if (!reading.fence) {
+        return false;
+    }
+    // (a fence may be waited for on any thread: SDL_gpu.h)
+    SDL_WaitForGPUFences(m_device, true, &reading.fence, 1);
+    SDL_ReleaseGPUFence(m_device, reading.fence);
+    reading.fence = nullptr;
+    const void *data = SDL_MapGPUTransferBuffer(m_device, m_readings[reading.slot], false);
+    if (!data) {
+        return false;
+    }
+    pixels.resize(static_cast<size_t>(reading.width) * reading.height);
+    memcpy(pixels.data(), data, pixels.size() * 4);
+    SDL_UnmapGPUTransferBuffer(m_device, m_readings[reading.slot]);
+    return true;
 }
 
 SDL_GPUDevice *CreateDevice(bool debug) {

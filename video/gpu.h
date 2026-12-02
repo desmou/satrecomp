@@ -108,6 +108,17 @@ public:
         m_hudShown = false;
     }
     bool ReadShown(std::vector<uint32_t> &pixels);
+    // ReadShown in two halves, so that the wait for the GPU need not hold up the game (a shader's picture drawn on
+    // another thread: port/frontend_sdl.cpp): StartRead asks for the picture as it is now, with the readout, and
+    // returns at once; FinishRead, on any thread, waits for it and gives its pixels. Two reads may be under way at
+    // once (one finishing while the next starts), each finished once.
+    struct Reading {
+        SDL_GPUFence *fence = nullptr;
+        int slot = 0;
+        uint32_t width = 0, height = 0;
+    };
+    bool StartRead(Reading &reading);
+    bool FinishRead(Reading &reading, std::vector<uint32_t> &pixels);
     // What is drawn over the whole window after the picture (a touch screen's controls, port/touch.h): 32-bit
     // pixels, red in the low byte, their alpha premultiplied, stretched to the window; nullptr: nothing
     void SetWindowLayer(const uint32_t *pixels, uint32_t width, uint32_t height);
@@ -149,6 +160,10 @@ private:
     SDL_GPUBuffer *m_vertices = nullptr;
     SDL_GPUTransferBuffer *m_transfer = nullptr, *m_download = nullptr;
     uint32_t m_vertexCapacity = 0, m_transferCapacity = 0, m_downloadCapacity = 0;
+    // (StartRead's: a buffer for each of the two reads that may be under way, and the next to use)
+    SDL_GPUTransferBuffer *m_readings[2] = {};
+    uint32_t m_readingCapacity[2] = {};
+    int m_nextReading = 0;
     uint32_t m_spriteWidth = 0, m_spriteHeight = 0, m_scale = 0, m_fixedScale = 0;
     uint32_t m_layerWidth = 0, m_layerHeight = 0;
     uint32_t m_outputWidth = 0, m_outputHeight = 0, m_wantedWidth = 640, m_wantedHeight = 480;

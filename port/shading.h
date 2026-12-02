@@ -52,8 +52,23 @@ public:
     // For the checks (SATRECOMP_SHADER_SHOT): each picture shown kept, and the last one, its first row its top
     bool keepLast = false;
     bool ReadBack(std::vector<uint32_t> &pixels, int &width, int &height);
+    // Whether the picture waits for the screen's refresh (1) or not (0)
+    void SetSwapInterval(int interval);
+    // For drawing from more than one thread (one at a time: the caller sees to that): the window's OpenGL let go after
+    // each call here, as an OpenGL ES context (EGL) can be current on only one thread at once
+    void HandOff(bool on);
 
 private:
+    // (the window's OpenGL current for the call it is made in; let go at its end when handed off)
+    struct Using {
+        explicit Using(Shading &shading);
+        ~Using();
+        Shading &shading;
+    };
+    bool m_handOff = false;
+    // (OSSC's preset makes the picture its own shape, 4:3 unless told otherwise, inside the whole of where it draws:
+    // told the shape of `where`, as given. The shape it was told, or -1 where the preset has no such setting)
+    float m_toldShape = 0;
     SDL_Window *m_window = nullptr;
     SDL_GLContext m_context = nullptr;
     void *m_chain = nullptr; // (librashader's libra_gl_filter_chain_t)

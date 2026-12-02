@@ -29,6 +29,7 @@ namespace {
         PFN_libra_gl_filter_chain_create chain_create;
         PFN_libra_gl_filter_chain_frame chain_frame;
         PFN_libra_gl_filter_chain_free chain_free;
+        PFN_libra_gl_filter_chain_set_param chain_set_param; // (nullptr where the library has none)
         PFN_libra_error_write error_write;
         PFN_libra_error_free_string error_free_string;
         PFN_libra_error_free error_free;
@@ -87,6 +88,7 @@ namespace {
             take(library.error_write, "libra_error_write");
             take(library.error_free_string, "libra_error_free_string");
             take(library.error_free, "libra_error_free");
+            library.chain_set_param = reinterpret_cast<PFN_libra_gl_filter_chain_set_param>(SDL_LoadFunction(object, "libra_gl_filter_chain_set_param"));
             if (!all || library.abi_version() != LIBRASHADER_CURRENT_ABI) {
                 why = std::string(name) + " is not the version the game was made for (or has no OpenGL)";
                 SDL_UnloadObject(object);
@@ -253,6 +255,33 @@ Shading::~Shading() {
     Close();
 }
 
+Shading::Using::Using(Shading &shading) : shading(shading) {
+    if (shading.m_context) {
+        SDL_GL_MakeCurrent(shading.m_window, shading.m_context);
+    }
+}
+
+Shading::Using::~Using() {
+    if (shading.m_handOff && shading.m_window) {
+        SDL_GL_MakeCurrent(shading.m_window, nullptr);
+    }
+}
+
+void Shading::HandOff(bool on) {
+    m_handOff = on;
+    if (on && m_context) {
+        SDL_GL_MakeCurrent(m_window, nullptr);
+    }
+}
+
+void Shading::SetSwapInterval(int interval) {
+    if (!m_context) {
+        return;
+    }
+    Using use(*this);
+    SDL_GL_SetSwapInterval(interval);
+}
+
 bool Shading::Open(SDL_Window *window, std::string &error) {
     if (!Available(error)) {
         return false;
@@ -286,6 +315,9 @@ bool Shading::Open(SDL_Window *window, std::string &error) {
         return false;
     }
     SDL_GL_SetSwapInterval(0); // (frames are paced by the port, to the Saturn's rate)
+    if (m_handOff) {
+        SDL_GL_MakeCurrent(m_window, nullptr);
+    }
     return true;
 }
 
@@ -310,6 +342,7 @@ void Shading::Close() {
                 gl.DeleteFramebuffers(1, frame);
             }
         }
+        SDL_GL_MakeCurrent(m_window, nullptr);
         SDL_GL_DestroyContext(m_context);
     }
     m_chain = nullptr;
@@ -326,7 +359,7 @@ bool Shading::Load(const std::string &preset, std::string &error) {
     if (!library || !m_context) {
         return false;
     }
-    SDL_GL_MakeCurrent(m_window, m_context);
+    Using use(*this);
     libra_shader_preset_t made = nullptr;
     if ((error = Message(*library, library->preset_create(preset.c_str(), &made))) != "") {
         return false;
@@ -351,6 +384,7 @@ bool Shading::Load(const std::string &preset, std::string &error) {
     m_chain = chain;
     m_preset = preset;
     m_frame = 0;
+    m_toldShape = 0;
     return true;
 }
 
@@ -364,7 +398,7 @@ void Shading::Show(const uint32_t *pixels, int width, int height, const SDL_FRec
     if (!m_context || !library) {
         return;
     }
-    SDL_GL_MakeCurrent(m_window, m_context);
+    Using use(*this);
     if (!m_picture || width != m_width || height != m_height) {
         MakeTexture(m_picture, m_pictureFrame, width, height, GL_LINEAR);
         MakeTexture(m_readout, m_readoutFrame, width, height, GL_NEAREST);
@@ -401,6 +435,13 @@ void Shading::Show(const uint32_t *pixels, int width, int height, const SDL_FRec
             MakeTexture(m_drawn, m_drawnFrame, drawnWidth, drawnHeight, GL_NEAREST);
             m_drawnWidth = drawnWidth;
             m_drawnHeight = drawnHeight;
+        }
+        if (const float shape = static_cast<float>(drawnWidth) / static_cast<float>(drawnHeight);
+            library->chain_set_param && m_toldShape >= 0 && std::fabs(shape - m_toldShape) > 0.001f) {
+            // (as a ratio of 3 lines: 4:3 is OSSC's own 4 and 3; widescreen's 16:9 is 5.33 and 3)
+            const bool told = Message(*library, library->chain_set_param(Chain(m_chain), "ASPECTx", shape * 3.0f)).empty() &&
+                              Message(*library, library->chain_set_param(Chain(m_chain), "ASPECTy", 3.0f)).empty();
+            m_toldShape = told ? shape : -1.0f;
         }
         const libra_image_gl_t in = {m_picture, GL_RGBA8, static_cast<uint32_t>(width), static_cast<uint32_t>(height)};
         const libra_image_gl_t out = {m_drawn, GL_RGBA8, static_cast<uint32_t>(drawnWidth), static_cast<uint32_t>(drawnHeight)};
@@ -466,7 +507,7 @@ void Shading::SetOverlay(const uint32_t *pixels, int width, int height) {
     if (!m_context) {
         return;
     }
-    SDL_GL_MakeCurrent(m_window, m_context);
+    Using use(*this);
     if (!pixels) {
         if (m_overlay) {
             gl.DeleteTextures(1, &m_overlay);
