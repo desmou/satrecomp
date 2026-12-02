@@ -23,8 +23,11 @@
 
 #include <algorithm>
 #include <cmath>
+#include <condition_variable>
 #include <functional>
+#include <mutex>
 #include <string>
+#include <thread>
 
 namespace port {
 
@@ -161,6 +164,77 @@ namespace {
         height = toHeight;
     }
 
+    // On Android, the GPU's picture drawn through a shader on a thread of its own: the wait for the GPU to finish
+    // the frame, its pixels brought back, the preset's drawing and the window's swap, while the game goes on to its
+    // next frame. Done in turn on one thread, a phone's CPU and GPU took a frame each after the other, not at the same
+    // time as without a shader, and the frames did not keep up (Fighters Megamix on a Retroid Flip 2, with any shader).
+    // Shown as soon as drawn, as before: no frame later. One frame at a time: Give waits for the one before, and so
+    // does Wait, which is called before the window's OpenGL is used for anything else (Shading::HandOff).
+#ifdef __ANDROID__
+    constexpr bool kShadeOnThread = true;
+#else
+    constexpr bool kShadeOnThread = false; // (desktop OpenGL off the main thread is not for macOS's windows)
+#endif
+    class ShadeThread {
+    public:
+        ~ShadeThread() {
+            {
+                std::lock_guard hold(m_lock);
+                m_quit = true;
+            }
+            m_changed.notify_all();
+            if (m_thread.joinable()) {
+                m_thread.join();
+            }
+        }
+        void Wait() {
+            std::unique_lock hold(m_lock);
+            m_changed.wait(hold, [&] { return !m_busy; });
+        }
+        // The picture that `reading` is reading, shown at `where` through the preset
+        void Give(Shading &shading, satrecomp::video::Gpu &gpu, const satrecomp::video::Gpu::Reading &reading, const SDL_FRect &where) {
+            std::unique_lock hold(m_lock);
+            m_changed.wait(hold, [&] { return !m_busy; });
+            if (!m_thread.joinable()) {
+                m_thread = std::thread([this] { Run(); });
+            }
+            m_shading = &shading;
+            m_gpu = &gpu;
+            m_reading = reading;
+            m_where = where;
+            m_busy = true;
+            hold.unlock();
+            m_changed.notify_all();
+        }
+
+    private:
+        void Run() {
+            std::unique_lock hold(m_lock);
+            for (;;) {
+                m_changed.wait(hold, [&] { return m_busy || m_quit; });
+                if (m_quit) {
+                    return;
+                }
+                hold.unlock();
+                if (m_gpu->FinishRead(m_reading, m_pixels)) {
+                    m_shading->Show(m_pixels.data(), static_cast<int>(m_reading.width), static_cast<int>(m_reading.height), m_where, true);
+                }
+                hold.lock();
+                m_busy = false;
+                m_changed.notify_all();
+            }
+        }
+        std::thread m_thread;
+        std::mutex m_lock;
+        std::condition_variable m_changed;
+        bool m_busy = false, m_quit = false;
+        Shading *m_shading = nullptr;
+        satrecomp::video::Gpu *m_gpu = nullptr;
+        satrecomp::video::Gpu::Reading m_reading;
+        SDL_FRect m_where{};
+        std::vector<uint32_t> m_pixels;
+    };
+
 } // namespace
 
 int RunWindowed(Port &port) {
@@ -213,6 +287,8 @@ int RunWindowed(Port &port) {
     SDL_Window *window = nullptr;
     SDL_Renderer *renderer = nullptr;
     Shading shading;
+    ShadeThread shadeThread; // (Android's: kShadeOnThread. Before `shading` is gone, its thread is)
+    shading.HandOff(kShadeOnThread);
     // The CRT (the Arcade monitor page): its mode for the Saturn's picture as it is now, and whether the window is in it
     // (before its first frames the game has the dot clock a reset gives, 320 dots a line, and the games so far take 352
     // in their first two seconds: the CRT's first mode at that rate, followed only after kCrtBoot, so as not to be made
@@ -319,6 +395,7 @@ int RunWindowed(Port &port) {
     };
     auto closeWindow = [&]() {
         if (shaded) {
+            shadeThread.Wait();
             shading.Close();
         } else if (port.gpu) {
             SDL_WaitForGPUIdle(port.gpuDevice);
@@ -337,7 +414,8 @@ int RunWindowed(Port &port) {
         }
         vsyncOn = on;
         if (shaded) {
-            SDL_GL_SetSwapInterval(on ? 1 : 0);
+            shadeThread.Wait();
+            shading.SetSwapInterval(on ? 1 : 0);
         } else if (port.gpu) {
             SDL_SetGPUSwapchainParameters(port.gpuDevice, window, SDL_GPU_SWAPCHAINCOMPOSITION_SDR, presentMode(on));
         } else if (renderer) {
@@ -413,15 +491,19 @@ int RunWindowed(Port &port) {
     int touchWidth = 0, touchHeight = 0;
     SDL_Texture *touchTexture = nullptr; // (the software picture's: the controls over it)
     bool touchGiven = false;             // (the GPU's or the shader's window has the controls as they are now)
-    // The picture shown in an OpenGL window through the preset (`shade` false: the menu, only fitted, smoothly)
-    auto showShaded = [&](const uint32_t *pixels, uint32_t width, uint32_t height, bool shade) {
+    // Where the picture goes in the shader's window (on the CRT, a picture of the CPU's in place of the game's by its own
+    // lines: the menu's, the CRT picture's grid)
+    auto shadedWhere = [&](uint32_t width, uint32_t height, bool shade) {
         int wide = 0, high = 0;
         shading.Size(wide, high);
-        // (on the CRT, a picture of the CPU's in place of the game's by its own lines: the menu's, the CRT picture's grid)
-        const SDL_FRect where = port.gpu && !(onCrt && !shade) ? port.gpu->Fit(wide, high)
-                                                              : satrecomp::video::FitPicture(wide, high, static_cast<float>(width), static_cast<float>(height), 4.0f / 3.0f,
-                                                                        satrecomp::FeatureValue("display_scaling"), shapeNow());
-        shading.Show(pixels, static_cast<int>(width), static_cast<int>(height), where, shade);
+        return port.gpu && !(onCrt && !shade) ? port.gpu->Fit(wide, high)
+                                              : satrecomp::video::FitPicture(wide, high, static_cast<float>(width), static_cast<float>(height), 4.0f / 3.0f,
+                                                                             satrecomp::FeatureValue("display_scaling"), shapeNow());
+    };
+    // The picture shown in an OpenGL window through the preset (`shade` false: the menu, only fitted, smoothly)
+    auto showShaded = [&](const uint32_t *pixels, uint32_t width, uint32_t height, bool shade) {
+        shadeThread.Wait();
+        shading.Show(pixels, static_cast<int>(width), static_cast<int>(height), shadedWhere(width, height, shade), shade);
     };
     // The software picture through the SDL renderer, fitted as the Display page says
     auto showSoftware = [&]() {
@@ -611,6 +693,7 @@ int RunWindowed(Port &port) {
             touchGiven = true;
             const uint32_t *pixels = touchPicture.empty() ? nullptr : touchPicture.data();
             if (shaded) {
+                shadeThread.Wait();
                 shading.SetOverlay(pixels, touchWidth, touchHeight);
             } else if (port.gpu) {
                 port.gpu->SetWindowLayer(pixels, static_cast<uint32_t>(touchWidth), static_cast<uint32_t>(touchHeight));
@@ -706,6 +789,7 @@ int RunWindowed(Port &port) {
             if (wanted != preset) {
                 std::string error;
                 if (shaded && !wanted.empty()) {
+                    shadeThread.Wait();
                     if (shading.Load(wanted, error)) {
                         preset = wanted;
                     } else {
@@ -863,7 +947,7 @@ int RunWindowed(Port &port) {
                 if (port.menu.IsOpen() && !menuPicture.empty()) {
                     // (the menu open: the menu's picture, as it was last drawn)
                     WritePng(step.what.substr(5).c_str(), menuPicture.data(), menuWidth, menuHeight);
-                } else if (shaded && shading.ReadBack(drawn, drawnWidth, drawnHeight)) {
+                } else if (shaded && (shadeThread.Wait(), shading.ReadBack(drawn, drawnWidth, drawnHeight))) {
                     WritePng(step.what.substr(5).c_str(), drawn.data(), static_cast<uint32_t>(drawnWidth), static_cast<uint32_t>(drawnHeight));
                 } else {
                     port.SaveShot(step.what.substr(5));
@@ -1252,7 +1336,13 @@ int RunWindowed(Port &port) {
             if (shaded) {
                 // (the picture at the Saturn's own size, with the readout, read back and drawn through the preset)
                 port.gpu->SizeFor(0, 0);
-                if (port.gpu->ReadShown(shadedPixels)) {
+                if (kShadeOnThread) {
+                    satrecomp::video::Gpu::Reading reading;
+                    shadeThread.Wait(); // (the frame before shown: its read buffer free again)
+                    if (port.gpu->StartRead(reading)) {
+                        shadeThread.Give(shading, *port.gpu, reading, shadedWhere(reading.width, reading.height, true));
+                    }
+                } else if (port.gpu->ReadShown(shadedPixels)) {
                     showShaded(shadedPixels.data(), port.gpu->OutputWidth(), port.gpu->OutputHeight(), true);
                 }
             } else {
