@@ -159,8 +159,8 @@ static void RegisterPortFeatures() {
 #ifndef __ANDROID__
     // (display_borderless: recomp-common's borderless.h; frontend_sdl.cpp's GoFullScreen. Set on the launcher only, as
     // the window's size is)
-    game.features.push_back({recomp::sdl::kBorderlessFeature, "Display", recomp::sdl::kBorderlessName,
-                             recomp::sdl::BorderlessDescription("F11 and Alt+Enter", true), 0,
+    static const std::string borderlessText = recomp::sdl::BorderlessDescription("F11 and Alt+Enter", true);
+    game.features.push_back({recomp::sdl::kBorderlessFeature, "Display", recomp::sdl::kBorderlessName, borderlessText.c_str(), 0,
                              {std::begin(recomp::sdl::kBorderlessChoices), std::end(recomp::sdl::kBorderlessChoices)}});
     // (crt_output, crt_display: a TV or an arcade monitor of 15 kHz, as cps2recomp has them (frontend_sdl.cpp,
     // recomp-common's arcade_screen.h), set on the launcher only (LauncherFeatureList; the in-game menu leaves the
