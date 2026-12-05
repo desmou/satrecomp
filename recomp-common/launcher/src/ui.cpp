@@ -71,7 +71,7 @@ void add_font(int index, const char* name) {
 
 // The ring round whatever the arrow keys or a gamepad are on (nothing while the mouse is in use); `rounding`
 // is the shape's. Called straight after the widget's behavior() and its drawing.
-void focus_ring(const ImRect& rect, ImGuiID id, float rounding, bool inside = false) {
+void focus_ring(const ImRect& rect, ImGuiID id, float rounding, bool inside = false, ImU32 ink = 0) {
     ImGuiContext& g = *GImGui;
     if (g.NavId != id || !g.NavCursorVisible || (g.LastItemData.ItemFlags & ImGuiItemFlags_NoNav)) {
         return;
@@ -82,7 +82,7 @@ void focus_ring(const ImRect& rect, ImGuiID id, float rounding, bool inside = fa
     ImDrawList* list = g.CurrentWindow->DrawList;
     ImVec2 edge(thickness, thickness);
     list->PushClipRect(ring.Min - edge, ring.Max + edge, true);
-    list->AddRect(ring.Min, ring.Max, palette().accent, std::max(0.0f, rounding + out), thickness);
+    list->AddRect(ring.Min, ring.Max, ink ? ink : palette().accent, std::max(0.0f, rounding + out), thickness);
     list->PopClipRect();
 }
 
@@ -130,6 +130,14 @@ bool dark() {
 
 const Palette& palette() {
     return g_menu ? kMenu : g_dark ? kDark : kLight;
+}
+
+ImU32 notice_color() {
+    return kDark.accent;
+}
+
+ImU32 notice_ink() {
+    return kDark.background;
 }
 
 void set_menu_look(bool on) {
@@ -387,14 +395,30 @@ bool button(const char* label, Kind kind, float width, bool enabled, float heigh
     case Kind::Ghost:
         fill = fade(p.control, hover);
         break;
+    case Kind::Notice:
+        fill = mix(notice_ink(), IM_COL32(58, 58, 64, 255), hover);
+        ink = IM_COL32(255, 255, 255, 255);
+        break;
+    case Kind::NoticeQuiet:
+        fill = fade(notice_ink(), 0.16f * hover);
+        ink = notice_ink();
+        break;
+    case Kind::Danger:  // (red, white words: the computer's Restart and Shut down)
+        fill = mix(IM_COL32(196, 40, 32, 255), IM_COL32(222, 56, 44, 255), hover);
+        ink = IM_COL32(255, 255, 255, 255);
+        break;
     }
+    const bool on_notice = kind == Kind::Notice || kind == Kind::NoticeQuiet;
     float alpha = enabled ? 1.0f : 0.4f;
     ImRect shown = pressed_rect(rect, press);
     window->DrawList->AddRectFilled(shown.Min, shown.Max, fade(fill, alpha), (shown.Max.y - shown.Min.y) * 0.5f);
+    if (kind == Kind::NoticeQuiet) {
+        window->DrawList->AddRect(shown.Min, shown.Max, fade(ink, alpha * 0.6f), (shown.Max.y - shown.Min.y) * 0.5f, px(1.5f));
+    }
     ImVec2 at(std::round(rect.Min.x + (box.x - label_size.x) * 0.5f), std::round(rect.Min.y + (box.y - label_size.y) * 0.5f));
     window->DrawList->AddText(at, fade(ink, alpha), label, end);
     pop_font();
-    focus_ring(rect, id, box.y * 0.5f);
+    focus_ring(rect, id, box.y * 0.5f, false, on_notice ? IM_COL32(255, 255, 255, 255) : 0);
     return pressed;
 }
 

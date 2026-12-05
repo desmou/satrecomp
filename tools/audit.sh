@@ -26,7 +26,7 @@ check "no pictures, sound or video" "$(grep -iE '\.(png|jpe?g|gif|bmp|ppm|webp|m
 # the copied files, are not keys)
 check "no key-like hex strings (32 digits or more)" "$(grep_files '(^|[^0-9a-fA-F.])[0-9a-fA-F]{32,}([^0-9a-fA-F]|$)' | grep -vE 'YMIR_COMMIT|_COMMIT=[0-9a-f]{40}$|URL_HASH SHA256=[0-9a-f]{64}|/archive/[0-9a-f]{40}\.tar\.gz|SHA256=[0-9a-f]{64}|= [0-9a-f]{64} \]|^recomp-common/COMMIT:|^\.github/workflows/' || true)"
 check "no home folder paths" "$(grep_files -e '/Users/[a-z]' -e '/home/[a-z]+/' -e 'C:\\\\Users\\\\[a-z]' || true)"
-check "no private session links or private network addresses" "$(grep_files -e 'claude\.ai/code/session' -e '\b192\.168\.[0-9]+\.[0-9]+' -e '\b10\.[0-9]+\.[0-9]+\.[0-9]+\b' || true)"
+check "no private session links or private network addresses" "$(grep_files -e 'claude\.ai/code/session' -e '\b192\.168\.[0-9]+\.[0-9]+' -e '\b10\.[0-9]+\.[0-9]+\.[0-9]+\b' | grep -v '^recomp-common/lzma/Compiler\.h:' || true)"
 # (the sound file decoders in port/decoders/ are kept as their projects publish them: dr_flac is a little over)
 check "no file over 512 KB (port/decoders/: 1 MB)" "$( (grep -v '^port/decoders/' "$LIST" | tr '\n' '\0' | xargs -0 find 2>/dev/null -prune -type f -size +512k; \
     grep '^port/decoders/' "$LIST" | tr '\n' '\0' | xargs -0 find 2>/dev/null -prune -type f -size +1024k) || true)"
@@ -40,6 +40,8 @@ check "no emulator's sources in the tree" "$(grep -iE '(^|/)(third_party|vendor|
 check "files of another project's are only the ones the notices list" "$(grep_files -l -i -e 'adapted from' -e 'ported from' -e 'SPDX-License-Identifier: (GPL-3.0-or-later|BSD|MIT|Zlib)' | grep -vE '^recomp-common/launcher/src/(ui\.cpp|ui\.h|embedded\.h)$|^port/librashader\.h$|^(THIRD_PARTY_NOTICES|CONTRIBUTING)\.md$' || true)"
 # (port/decoders/' files have their licences at their ends, and are named in the notices)
 check "port/decoders/ holds only what the notices list" "$(grep '^port/decoders/' "$LIST" | while read -r f; do grep -qF "\`$f\`" THIRD_PARTY_NOTICES.md || echo "$f"; done)"
-check "every source file has a license line" "$(grep -E '\.(h|c|cpp|inc|frag|vert|py|sh|mk|cmake|cfg)$|CMakeLists\.txt$|(^|/)Makefile$' "$LIST" | grep -v '^port/decoders/' | tr '\n' '\0' | xargs -0 grep -LE 'SPDX-License-Identifier: (GPL-3\.0-(only|or-later)|MIT)' 2>/dev/null || true)"
+# (recomp-common/lzma/ is the LZMA SDK as Igor Pavlov publishes it, public domain, no SPDX line; Compiler.h only
+# mentions a Windows address-like version string)
+check "every source file has a license line" "$(grep -E '\.(h|c|cpp|inc|frag|vert|py|sh|mk|cmake|cfg)$|CMakeLists\.txt$|(^|/)Makefile$' "$LIST" | grep -v -e '^port/decoders/' -e '^recomp-common/lzma/' | tr '\n' '\0' | xargs -0 grep -LE 'SPDX-License-Identifier: (GPL-3\.0-(only|or-later)|MIT)' 2>/dev/null || true)"
 [ "$fail" = 0 ] || { echo "audit failed"; exit 1; }
 echo "audit passed ($(wc -l < "$LIST" | tr -d ' ') files)"

@@ -104,6 +104,8 @@ inline void Standard(MenuConfig &config, const Rows &rows) {
                              {MenuRow::Reset, 0, "", rows.resetDescription},
                              {MenuRow::Quit},
                              {MenuRow::Resume}});
+    // (left out unless the launcher offers them: Menu)
+    config.groups.push_back({{MenuRow::Restart}, {MenuRow::Shutdown}});
 }
 
 // The tabbed menu's tabs, the same names in this order in every port (a port leaves out a tab it has nothing for, never
@@ -117,6 +119,7 @@ constexpr const char *kTabModes = "Modes";
 constexpr const char *kTabStage = "Stage";
 constexpr const char *kTabCheats = "Cheats";
 constexpr const char *kTabCapture = "Capture";
+constexpr const char *kTabSystem = "System"; // (last, and only there when the launcher offers Restart and Shut down)
 constexpr const char *kVideo = "Video";
 constexpr const char *kSceneExport = "Scene export";
 
@@ -124,7 +127,8 @@ constexpr const char *kSceneExport = "Scene export";
 // as it is, for a host that shows it): the command row Save state, Load state, Slot, Reset game, Quit game; the tabs
 //   Game (the Game and Board pages; the port's own rows, the commands of no category, any page no tab has, Reset all
 //   options) · Display · Sound · Online · Training (Training mode, Dummy under it) · Modes (Alternative modes and the
-//   port's other ways to play) · Stage · Cheats · Capture (Video, Scene export)
+//   port's other ways to play) · Stage · Cheats · Capture (Video, Scene export) · System (Restart and Shut down the
+//   computer, when the launcher offers them)
 inline void Tabbed(MenuConfig &config, const Rows &rows) {
     Standard(config, rows);
     config.tabs = {
@@ -137,6 +141,8 @@ inline void Tabbed(MenuConfig &config, const Rows &rows) {
         {kTabStage, {kStage}},
         {kTabCheats, {kCheats}},
         {kTabCapture, {kVideo, kSceneExport}},
+        // (the computer's Restart and Shut down, away from the rest and asked twice; no tab unless the launcher offers them)
+        {kTabSystem, {}, {{MenuRow::Restart}, {MenuRow::Shutdown}}},
     };
     MenuTab &game = config.tabs[0];
     MenuTab &modes = config.tabs[5];

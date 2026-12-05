@@ -239,6 +239,19 @@ int Post(const std::string& url, const std::string& body, std::string* answer) {
     return run_program(curl_program(), {"-sS", "--max-time", "8", "-X", "POST", "-H", "content-type: application/json", "--data-binary", body, url}, answer);
 }
 
+// The players of a waiting room check-in's answer: "players", or "others" (on another version)
+std::vector<RoomPlayer> Players(const std::string& json, const char* key) {
+    std::vector<RoomPlayer> players;
+    for (const auto& [at, end] : Objects(json, key)) {
+        RoomPlayer player{Text(json, at, end, "id"), Text(json, at, end, "name"), Strings(json, at, end, "games"),
+                          Text(json, at, end, "country"), Text(json, at, end, "version")};
+        if (!player.id.empty()) {
+            players.push_back(player);
+        }
+    }
+    return players;
+}
+
 // {"matches":[{"game","title","version","code","name","waiting"}, ...]}: the lobby's list in the service's answer (cps2recomp's
 // online/), alone or in a waiting room check-in's
 std::vector<OpenMatch> Matches(const std::string& json) {
@@ -282,7 +295,7 @@ Room room_check_in(const std::string& url, const RoomCheckIn& me) {
     if (Post(url, body, &json) != 0 || json.find("\"players\"") == std::string::npos) {
         return room;
     }
-    // {"id":"...","players":[{"id","name","games":[...],"country"}],"invitations":[{"code","from","name","game","title","version"}]}:
+    // {"id":"...","players":[{"id","name","games":[...],"country","version"}],"invitations":[{"code","from","name","game","title","version"}],"others":[as players]}:
     // the service's answer (cps2recomp's online/)
     room.ok = true;
     // (the lobby's list too, asked for: from a service that says it)
@@ -290,13 +303,8 @@ Room room_check_in(const std::string& url, const RoomCheckIn& me) {
     room.matches = Matches(json);
     const size_t players = json.find("\"players\":[");
     room.id = Text(json, 0, players, "id");
-    for (const auto& [at, end] : Objects(json, "players")) {
-        RoomPlayer player{Text(json, at, end, "id"), Text(json, at, end, "name"), Strings(json, at, end, "games"),
-                          Text(json, at, end, "country")};
-        if (!player.id.empty()) {
-            room.players.push_back(player);
-        }
-    }
+    room.players = Players(json, "players");
+    room.others = Players(json, "others");
     for (const auto& [at, end] : Objects(json, "invitations")) {
         Invitation invitation{Text(json, at, end, "code"),  Text(json, at, end, "from"),  Text(json, at, end, "name"),
                               Text(json, at, end, "game"),  Text(json, at, end, "title"), Text(json, at, end, "version")};

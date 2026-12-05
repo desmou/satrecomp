@@ -36,11 +36,13 @@ namespace recomp::sdl {
 
 enum class ArcadeMode { Off, Board, Super };
 
-// The board's picture: its columns and lines, and its frame rate
+// The board's picture: its columns and lines, and its frame rate; and whether it sends it interlaced (a console's 480i
+// on a television: a mode of its lines on a CRT of 15 kHz is then an interlaced one, its rate the fields')
 struct ArcadeBoard {
     int width;
     int lines;
     double rate;
+    bool interlaced = false;
 };
 
 // The choices' names, for the port's feature ("Off", "384 x 224", "Super resolution"), and its description
@@ -104,7 +106,8 @@ inline std::string CrtOutputDescription(const ArcadeBoard &board) {
     char rate[16];
     snprintf(rate, sizeof rate, "%.3f", board.rate);
     return "For a CRT of 15 kHz (CRT Emudriver on Windows, or a desktop at 15 kHz). The game goes full screen on the CRT at the "
-           "board's own " + std::to_string(board.lines) + " lines and " + rate + " Hz: on Windows the mode is made as the game "
+           "board's own " + std::to_string(board.lines) + " lines" + (board.interlaced ? ", interlaced," : "") + " and " + rate +
+           " Hz: on Windows the mode is made as the game "
            "starts, as GroovyMAME does, with nothing to install beforehand; elsewhere a mode the system lists, or the desktop's "
            "own. TV: the ranges of a consumer TV. Arcade monitor: of a standard-resolution arcade monitor. Set on the launcher.";
 }
