@@ -766,10 +766,9 @@ void Menu::Draw(uint32_t *pixels, int width, int height) const {
             canvas.Fill(x, y + (kDivider * d - d) / 2, inner, d, {255, 255, 255, 70});
             y += kDivider * d;
         }
+        // (the computer's Restart and Shut down: their words red)
         const bool power = m_rows[i].kind == kRowRestart || m_rows[i].kind == kRowShutdown;
-        if (power) { // (red: the computer's, not the game's)
-            canvas.Fill(px + pad / 2, y, panelWidth - pad, rowHeight, selected ? Color{200, 36, 28, 255} : Color{130, 26, 22, 255});
-        } else if (selected) {
+        if (selected) {
             canvas.Fill(px + pad / 2, y, panelWidth - pad, rowHeight, {255, 255, 255, 40});
         }
         m_shown.push_back({static_cast<int>(i), y, y + rowHeight});
@@ -782,7 +781,7 @@ void Menu::Draw(uint32_t *pixels, int width, int height) const {
         const float ty = y + (rowHeight - (m_compact ? 8 : 7) * big) / 2;
         // (a title too long for the panel even at the smallest dot, the window very narrow: in the small letters)
         const float titleDot = TextWidth(title.c_str(), big) <= inner ? big : d;
-        canvas.Text(x, titleDot < big ? ty + 4 * d : ty, titleDot, 0, white, title.c_str());
+        canvas.Text(x, titleDot < big ? ty + 4 * d : ty, titleDot, 0, power ? Color{255, 140, 128, 255} : white, title.c_str());
         if (!value.empty()) {
             // (a value too long for the room beside the title: in the small letters, and cut short if even
             // those do not fit)
@@ -1870,22 +1869,11 @@ void Menu::DrawTabbed(uint32_t *pixels, int width, int height) const {
         const bool changed = isFeature && Changed(row.index);
         const bool toggle = (isFeature && m_config.features[row.index].choices.empty()) || row.kind == kRowMute;
         const bool choice = (isFeature && !toggle) || row.kind == kRowSpeed || row.kind == kRowSlot || row.kind == kRowFavourites;
-        const bool danger = row.kind == kRowResetOptions || row.kind == kRowQuit || row.kind == kRowYes;
-        const bool power = row.kind == kRowRestart || row.kind == kRowShutdown;
+        // (the computer's Restart and Shut down too: their words red, as Reset all options' are)
+        const bool danger = row.kind == kRowResetOptions || row.kind == kRowQuit || row.kind == kRowYes || row.kind == kRowRestart ||
+                            row.kind == kRowShutdown;
         Color ink = danger ? look.danger : look.textColor;
-        if (power) {
-            // (red, focused or not: the computer's, not the game's; brighter while focused, with the ring)
-            const Color red = focused ? Color{214, 40, 30, 255} : Color{150, 30, 24, 255};
-            ink = {255, 255, 255, 255};
-            if (crt) {
-                canvas.Fill(listX, y, listWidth, h, red);
-            } else {
-                FillRound(canvas, listX, y + u, listWidth, h - 2 * u, 8 * u, red);
-                if (focused) {
-                    Ring(canvas, listX, y + u, listWidth, h - 2 * u, std::max(1.0f, std::round(2 * u)), look.accent);
-                }
-            }
-        } else if (focused && crt) {
+        if (focused && crt) {
             canvas.Fill(listX, y, listWidth, h, look.focusFill);
             ink = look.onAccent;
         } else if (focused) {

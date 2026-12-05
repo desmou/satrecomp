@@ -616,6 +616,7 @@ inline constexpr Entry kPortuguese[] = {
     {"Full screen as", "Tela cheia como"},
     {"Full screen", "Tela cheia"},
     {"Borderless window", "Janela sem bordas"},
+    {"Close the launcher", "Fechar o lançador"},
 };
 
 } // namespace recomp::i18n

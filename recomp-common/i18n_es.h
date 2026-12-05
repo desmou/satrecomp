@@ -620,6 +620,7 @@ inline constexpr Entry kSpanish[] = {
     {"Full screen as", "Pantalla completa como"},
     {"Full screen", "Pantalla completa"},
     {"Borderless window", "Ventana sin bordes"},
+    {"Close the launcher", "Cerrar el lanzador"},
 };
 
 } // namespace recomp::i18n
