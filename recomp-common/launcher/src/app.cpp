@@ -2876,8 +2876,29 @@ void App::sidebar(float height) {
     }
     in_sidebar_ = in_sidebar;
     focus_seen_ = focused;
+    if (full_screen()) {
+        // (full screen there is no window's close button: one here, which a gamepad's ring reaches, below the rows)
+        ImGui::SetCursorScreenPos(origin + ImVec2(px(24), height - px(46)));
+        if (ui::button("Close the launcher##close", Kind::Secondary, inner)) {
+            close_launcher();
+        }
+        return;
+    }
     ImGui::SetCursorScreenPos(origin + ImVec2(px(24), height - px(36)));
     ui::text(LAUNCHER_DISCLAIMER, Font::Regular, ui::size::kSmall, p.tertiary, px(inner));
+}
+
+// Full screen (the Start up card's, or the system's): the window has no close button of its own
+bool App::full_screen() const {
+    // (pictures for a test, never full screen: as the player's launcher.ini would open it)
+    return interactive_ ? (SDL_GetWindowFlags(window_) & SDL_WINDOW_FULLSCREEN) != 0 : prefs_.get("launcher", "fullscreen") == "1";
+}
+
+// As the window's close button: the launcher quits (a game it started goes on)
+void App::close_launcher() {
+    SDL_Event quit{};
+    quit.type = SDL_EVENT_QUIT;
+    SDL_PushEvent(&quit);
 }
 
 void App::page(float width, float height) {
@@ -7570,10 +7591,40 @@ void App::top_bar(float width) {
         x += px(6);
         chip("RB");
     }
+    // (full screen, at the right end: a close button, as the window's would be, which a gamepad's ring reaches from the
+    // tabs; the links go left of it)
+    float right = width;
+    if (full_screen()) {
+        const float side = px(64);
+        const ImVec2 at = origin + ImVec2(width - side, 0);
+        ImGui::SetCursorScreenPos(at);
+        const bool pressed = ImGui::InvisibleButton("##close-launcher", ImVec2(side, height), ImGuiButtonFlags_EnableNav);
+        const bool hovered = ImGui::IsItemHovered();
+        const bool focused = ImGui::IsItemFocused() && ui::focus_shown();
+        if (hovered || focused) {
+            list->AddRectFilled(at + ImVec2(px(10), px(10)), at + ImVec2(side - px(10), height - px(10)), p.danger, px(8));
+        }
+        if (focused) {
+            list->AddRect(at + ImVec2(px(8), px(8)), at + ImVec2(side - px(8), height - px(8)), p.accent, px(9), px(2));
+        }
+        const ImVec2 mid = at + ImVec2(side / 2, height / 2);
+        const float arm = px(7);
+        const ImU32 ink = hovered || focused ? IM_COL32(255, 255, 255, 255) : p.secondary;
+        list->AddLine(mid - ImVec2(arm, arm), mid + ImVec2(arm, arm), ink, px(2));
+        list->AddLine(mid + ImVec2(-arm, arm), mid + ImVec2(arm, -arm), ink, px(2));
+        if (hovered) {
+            ImGui::SetMouseCursor(ImGuiMouseCursor_Hand);
+            ImGui::SetTooltip("%s", Tr("Close the launcher"));
+        }
+        if (pressed) {
+            close_launcher();
+        }
+        right = width - side + px(8);
+    }
     // (right of the tabs: where the players talk and the code, where there's room)
     if (collection_ && (collection_->community_url || collection_->repo_url)) {
         const float links = library_links_width();
-        const float at = origin.x + width - px(24) - links;
+        const float at = origin.x + right - px(24) - links;
         if (at > x + px(16)) {
             ImGui::SetCursorScreenPos(ImVec2(at, origin.y + (height - ui::text_size("Ag", Font::Regular, ui::size::kDetail).y) / 2));
             library_links(links);

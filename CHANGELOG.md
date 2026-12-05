@@ -8,7 +8,8 @@
 - **Start up** (the launcher's Settings tab): open the launcher with the computer, open it full screen, and start a game
   full screen as soon as it opens; quitting the game comes back to the launcher. With Restart and shut down on, the
   game's menu has a System tab with Restart the computer and Shut down the computer, in red, each asking for a second
-  press, and the launcher has the same buttons.
+  press, and the launcher has the same buttons. While full screen the launcher has a close button (an × at the right
+  of the top bar, and "Close the launcher" at the foot of the Sidebar layout).
 - **Card size** (the Library's Filter & Sort): Small, as the game cards were, Medium or Large.
 - **Arcade monitor** (recomp-common's `arcade_screen.h`, as cps2recomp has it; docs/FEATURES.md): two launcher
   settings, CRT output (Off, TV, Arcade monitor) and CRT screen (Auto, or the main to the fourth). On, the game goes

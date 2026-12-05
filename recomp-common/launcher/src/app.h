@@ -462,6 +462,8 @@ private:
     // Start up (startup.h): open with the computer, full screen, straight into a game; the computer restarted or shut
     // down from the games' menu and from here
     void startup_card(float width);
+    bool full_screen() const;    // (the window full screen: a close button of the launcher's own)
+    void close_launcher();
     void start_game_step();      // (the Start up card's game, started once its file is checked)
     void power_after_game();     // (a game's menu asked for the computer to restart or shut down: done)
 
