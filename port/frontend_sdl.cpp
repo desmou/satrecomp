@@ -10,6 +10,7 @@
 #include "touch.h"
 
 #include "../recomp-common/arcade_screen.h"
+#include "../recomp-common/borderless.h"
 #include "../recomp-common/crt_picture.h"
 #include "../recomp-common/menu_sdl.h"
 #ifdef SATRECOMP_ICON
@@ -99,6 +100,17 @@ namespace {
     // crt_display, set on the launcher): the CRT output off, a TV or an arcade monitor, and which screen is the CRT.
     // All else follows: full screen on the CRT, in a mode Switchres makes at the Saturn's rate (Windows) or one the
     // system lists, the frames synced to the screen, the menu compact
+    // Full screen as the Display page's "Full screen as" says (recomp-common's borderless.h): SDL's full screen, or a
+    // window with no edges as large as the screen. Never on the CRT's own mode, which takes the screen over
+    int CrtOutput();
+    bool BorderlessFullScreen() {
+#ifdef __ANDROID__
+        return false;
+#else
+        return satrecomp::FeatureValue(recomp::sdl::kBorderlessFeature) == 1 && CrtOutput() == 0;
+#endif
+    }
+    recomp::sdl::BorderlessWindow g_borderless;
     int CrtOutput() {
 #ifdef __ANDROID__
         return 0;
@@ -339,12 +351,25 @@ int RunWindowed(Port &port) {
         if (crt) {
             flags &= ~SDL_WINDOW_FULLSCREEN;
         }
+        // (a borderless full screen: made a window, then made to cover the screen; Cover again where the window made
+        // anew was borderless before)
+        const bool borderless = !crt && (flags & SDL_WINDOW_FULLSCREEN) && (g_borderless.On() || BorderlessFullScreen());
+        if (borderless) {
+            flags &= ~SDL_WINDOW_FULLSCREEN;
+        }
         window = SDL_CreateWindow("satrecomp", width, height, flags);
         if (!window) {
             fprintf(stderr, "SDL window: %s\n", SDL_GetError());
             return false;
         }
         vsyncOn = false;
+        if (borderless) {
+            if (g_borderless.On()) {
+                recomp::sdl::BorderlessWindow::Cover(window, recomp::sdl::BorderlessWindow::DisplayOf(window));
+            } else {
+                g_borderless.Enter(window, recomp::sdl::BorderlessWindow::DisplayOf(window));
+            }
+        }
         if (crt) {
             recomp::sdl::CentreOnScreen(window, ArcadeChosen().screen);
             arcade.SetFullscreen(window, ArcadeChosen(), true);
@@ -421,6 +446,16 @@ int RunWindowed(Port &port) {
         } else if (renderer) {
             SDL_SetRenderVSync(renderer, on ? 1 : 0);
         }
+    };
+    // Full screen (or a window again) the way chosen now: F11, Alt+Enter and a change of "Full screen as" (the arcade
+    // monitor's mode given to the window or taken back with it, as it was before)
+    auto goFullScreen = [&](bool full) {
+        g_borderless.Go(window, full, BorderlessFullScreen(), recomp::sdl::BorderlessWindow::DisplayOf(window),
+                        [&](SDL_Window *w, bool on) {
+                            if (on || recomp::sdl::SwitchresActive()) {
+                                arcade.SetFullscreen(w, ArcadeChosen(), on); // (a window again: the desktop's own mode back)
+                            }
+                        });
     };
     if (!openWindow(windowWidth, 240 * scale, port.opt.fullscreen ? SDL_WINDOW_FULLSCREEN : 0)) {
         return 1;
@@ -798,7 +833,7 @@ int RunWindowed(Port &port) {
                 } else {
                     int wide = 0, high = 0;
                     SDL_GetWindowSize(window, &wide, &high);
-                    const SDL_WindowFlags full = SDL_GetWindowFlags(window) & SDL_WINDOW_FULLSCREEN;
+                    const SDL_WindowFlags full = g_borderless.IsFullScreen(window) ? SDL_WINDOW_FULLSCREEN : 0;
                     if (texture) {
                         SDL_DestroyTexture(texture);
                         texture = nullptr;
@@ -1062,8 +1097,7 @@ int RunWindowed(Port &port) {
                     menuDirty = true;
                 } else if (ev.key.scancode == SDL_SCANCODE_F11 ||
                            (ev.key.scancode == SDL_SCANCODE_RETURN && (ev.key.mod & SDL_KMOD_ALT))) {
-                    const bool fs = SDL_GetWindowFlags(window) & SDL_WINDOW_FULLSCREEN;
-                    SDL_SetWindowFullscreen(window, !fs);
+                    goFullScreen(!g_borderless.IsFullScreen(window));
                 }
                 break;
             case SDL_EVENT_GAMEPAD_BUTTON_DOWN:
@@ -1325,7 +1359,7 @@ int RunWindowed(Port &port) {
             static float shownAspect = port.gpu->Aspect();
             if (shownAspect != port.gpu->Aspect()) {
                 shownAspect = port.gpu->Aspect();
-                if (!(SDL_GetWindowFlags(window) & (SDL_WINDOW_FULLSCREEN | SDL_WINDOW_MAXIMIZED))) {
+                if (!g_borderless.IsFullScreen(window) && !(SDL_GetWindowFlags(window) & SDL_WINDOW_MAXIMIZED)) {
                     int windowW = 0, windowH = 0;
                     SDL_GetWindowSize(window, &windowW, &windowH);
                     SDL_SetWindowSize(window, static_cast<int>(static_cast<float>(windowH) * shownAspect + 0.5f), windowH);
@@ -1397,6 +1431,18 @@ int RunWindowed(Port &port) {
             }
         }
 
+#ifndef __ANDROID__
+        // The Display page's Full screen as changed (the menu cannot, but a settings file can): full screen the other way
+        if (window) {
+            static bool shownBorderless = BorderlessFullScreen();
+            if (BorderlessFullScreen() != shownBorderless) {
+                const bool full = g_borderless.IsFullScreen(window);
+                goFullScreen(false);
+                goFullScreen(full);
+                shownBorderless = BorderlessFullScreen();
+            }
+        }
+#endif
         if (syncScreen && !port.opt.unthrottled) {
             // (synced to the screen: the picture just shown waited for its refresh; the frame delay waits before the next)
             nextFrame = arcade.Shown();

@@ -30,7 +30,7 @@ namespace {
         if (std::string(feature.category) == "Arcade monitor") {
             return false; // (the CRT's: set on the launcher, where a mode the monitor may not take is never chosen while playing)
         }
-        for (const char *one : {"window_size", "display_vsync", "display_picture", "skip_intro", "export_svg", "video_size"}) {
+        for (const char *one : {"window_size", "display_vsync", "display_borderless", "display_picture", "skip_intro", "export_svg", "video_size"}) {
             if (name == one) {
                 return false;
             }

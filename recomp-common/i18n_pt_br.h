@@ -612,6 +612,10 @@ inline constexpr Entry kPortuguese[] = {
     {"Small", "Pequeno"},
     {"Medium", "Médio"},
     {"Large", "Grande"},
+    // (borderless.h: the Display page's Full screen as)
+    {"Full screen as", "Tela cheia como"},
+    {"Full screen", "Tela cheia"},
+    {"Borderless window", "Janela sem bordas"},
 };
 
 } // namespace recomp::i18n
