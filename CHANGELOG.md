@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- **Full screen as** (the launcher's Display page, recomp-common's `borderless.h`): Full screen, or a Borderless window as
+  large as the screen (for NVIDIA RTX HDR, overlays and recorders). The launcher's Full screen, F11 and Alt+Enter go to
+  whichever is chosen; not with CRT output, which takes the screen over.
 - **Start up** (the launcher's Settings tab): open the launcher with the computer, open it full screen, and start a game
   full screen as soon as it opens; quitting the game comes back to the launcher. With Restart and shut down on, the
   game's menu has a System tab with Restart the computer and Shut down the computer, in red, each asking for a second

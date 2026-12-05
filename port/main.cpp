@@ -18,6 +18,7 @@
 #include "../video/gpu.h"
 #include "../video/renderer.h"
 #include "../recomp-common/arcade_screen.h"
+#include "../recomp-common/borderless.h"
 #include "game.h"
 #include "lift.h"
 #include "state.h"
@@ -156,6 +157,11 @@ static void RegisterPortFeatures() {
                              "edges; full screen is on the launcher's first page and F11).",
                              0, {"3x", "2x", "4x", "5x", "6x"}});
 #ifndef __ANDROID__
+    // (display_borderless: recomp-common's borderless.h; frontend_sdl.cpp's GoFullScreen. Set on the launcher only, as
+    // the window's size is)
+    static const std::string borderlessText = recomp::sdl::BorderlessDescription("F11 and Alt+Enter", true);
+    game.features.push_back({recomp::sdl::kBorderlessFeature, "Display", recomp::sdl::kBorderlessName, borderlessText.c_str(), 0,
+                             {std::begin(recomp::sdl::kBorderlessChoices), std::end(recomp::sdl::kBorderlessChoices)}});
     // (crt_output, crt_display: a TV or an arcade monitor of 15 kHz, as cps2recomp has them (frontend_sdl.cpp,
     // recomp-common's arcade_screen.h), set on the launcher only (LauncherFeatureList; the in-game menu leaves the
     // category out: menu.cpp), so a mode the monitor may not take is never chosen while playing. All else follows:
@@ -1520,7 +1526,7 @@ static std::string LauncherFeatureList() {
     // (what the launcher shows, all else being the in-game menu's alone: what has to be set before the game starts,
     // recomp-common settings.h's kFeatureLauncher: launcher/src/description.cpp)
     for (recomp::FeatureInfo &f : list) {
-        if (f.name == "window_size" || f.name == "crt_output" || f.name == "crt_display") {
+        if (f.name == "window_size" || f.name == "display_borderless" || f.name == "crt_output" || f.name == "crt_display") {
             f.flags |= recomp::kFeatureLauncher;
         }
     }
