@@ -84,11 +84,19 @@ struct RawPadInput {
     }
 };
 
+// What the controller has besides what was pressed: its first hat, and its first two axes resting at their middle.
+// An arcade stick's lever is often either of them, by a switch or a mode that may go back when it is plugged in again.
+struct PadOther {
+    bool hat = false;
+    bool stick = false;
+};
+
 // The mapping line for what was pressed (a step left None is left out). The platform is SDL_GetPlatform()'s, the name
 // has no commas (one ends the name). Up and Down on one axis, the way a stick moves, are the left stick's Y (with ~
-// when the axis grows going up, as SDL's is the other way), Left and Right the left stick's X.
+// when the axis grows going up, as SDL's is the other way), Left and Right the left stick's X. The hat or the stick the
+// directions were not pressed on (`other`) is kept as the d-pad or the left stick, unless something was pressed on it.
 inline std::string BuildPadMapping(const std::string &guid, std::string name, const std::string &platform,
-                                   const RawPadInput (&inputs)[kPadStepCount]) {
+                                   const RawPadInput (&inputs)[kPadStepCount], PadOther other = {}) {
     for (char &c : name) {
         c = c == ',' || c == '\n' || c == '\r' ? ' ' : c;
     }
@@ -108,6 +116,25 @@ inline std::string BuildPadMapping(const std::string &guid, std::string name, co
         if (inputs[i].kind != RawPadInput::None && !paired) {
             mapping += std::string(",") + kPadSteps[i].key + ":" + inputs[i].Text();
         }
+    }
+    bool pressed = false, dpad = false;
+    for (int i = 0; i < kPadStepCount; i++) {
+        const RawPadInput &in = inputs[i];
+        if (in.kind == RawPadInput::None) {
+            continue;
+        }
+        if (i < kPadDirections) {
+            pressed = true;
+            dpad = dpad || !(i < 2 ? y : x);
+        }
+        other.hat = other.hat && !(in.kind == RawPadInput::Hat && in.index == 0);
+        other.stick = other.stick && !(in.kind == RawPadInput::Axis && in.index < 2);
+    }
+    if (pressed && other.hat && !dpad) {
+        mapping += ",dpup:h0.1,dpright:h0.2,dpdown:h0.4,dpleft:h0.8";
+    }
+    if (pressed && other.stick && !x && !y) {
+        mapping += ",leftx:a0,lefty:a1";
     }
     return mapping + ",platform:" + platform + ",";
 }
@@ -194,12 +221,15 @@ inline bool SavePadMapping(const std::filesystem::path &folder, const std::strin
 // Walks the steps for one controller from its raw joystick events. A press is taken for the step it is on; then that
 // input must be let go before the next is heard, and one taken for an earlier step is not taken again (a worn
 // button's bounce). Axes are judged from where they rested when it began, so a trigger resting at -32768 is no press.
+// Some sticks say their lever rests at its far end until it is first moved (DirectInput): SDL puts that right when it
+// sees the middle, without an event, so such an axis is asked about again; and a direction is never a trigger.
 class PadCapture {
   public:
     // `rest`: every axis's value now
     void Begin(SDL_JoystickID id, std::vector<int> rest) {
         id_ = id;
         rest_ = std::move(rest);
+        other_ = PadOther();
         step_ = 0;
         held_ = RawPadInput();
         for (RawPadInput &input : inputs_) {
@@ -212,11 +242,18 @@ class PadCapture {
             rest.push_back(SDL_GetJoystickAxis(joystick, a));
         }
         Begin(SDL_GetJoystickID(joystick), std::move(rest));
+        other_.hat = joystick && SDL_GetNumJoystickHats(joystick) > 0;
     }
 
     SDL_JoystickID id() const { return id_; }
     int step() const { return step_; }
     bool done() const { return step_ >= kPadStepCount; }
+    // (the axes as they are known to rest by now)
+    PadOther other() {
+        PadOther now = other_;
+        now.stick = rest_.size() >= 2 && std::abs(Rest(0)) < kPadAxisReleased && std::abs(Rest(1)) < kPadAxisReleased;
+        return now;
+    }
     const RawPadInput (&inputs() const)[kPadStepCount] { return inputs_; }
     bool any() const {
         return std::any_of(std::begin(inputs_), std::end(inputs_), [](const RawPadInput &i) { return i.kind != RawPadInput::None; });
@@ -265,12 +302,12 @@ class PadCapture {
                 return false;
             }
             const int axis = event.jaxis.axis;
-            const int rest = axis >= 0 && axis < static_cast<int>(rest_.size()) ? rest_[axis] : 0;
+            const int rest = Rest(axis);
             const int away = event.jaxis.value - rest;
             now.kind = RawPadInput::Axis;
             now.index = axis;
             now.value = away < 0 ? -1 : 1;
-            now.full = rest < -kPadAxisPressed && away > 0;
+            now.full = step_ >= kPadDirections && rest < -kPadAxisPressed && away > 0;
             if (std::abs(away) < kPadAxisReleased) {
                 if (held_.kind == RawPadInput::Axis && held_.index == axis) {
                     held_ = RawPadInput();
@@ -279,6 +316,13 @@ class PadCapture {
             }
             if (std::abs(away) < kPadAxisPressed) {
                 return true;
+            }
+            if (step_ < kPadDirections && std::abs(rest) > kPadAxisPressed) {
+                // (a lever that was said to rest at its far end: it is pressed only at the other, and rests in the middle)
+                if (std::abs(event.jaxis.value) < kPadAxisPressed) {
+                    return true;
+                }
+                rest_[static_cast<size_t>(axis)] = 0;
             }
             break;
         }
@@ -306,8 +350,25 @@ class PadCapture {
     }
 
   private:
+    // Where the axis rests: one said to be at its far end is in the middle if SDL has found so since
+    int Rest(int axis) {
+        if (axis < 0 || axis >= static_cast<int>(rest_.size())) {
+            return 0;
+        }
+        int &rest = rest_[static_cast<size_t>(axis)];
+        if (std::abs(rest) > kPadAxisPressed) {
+            SDL_Joystick *joystick = SDL_GetJoystickFromID(id_);
+            Sint16 first = 0;
+            if (joystick && SDL_GetJoystickAxisInitialState(joystick, axis, &first) && std::abs(first) < kPadAxisReleased) {
+                rest = first;
+            }
+        }
+        return rest;
+    }
+
     SDL_JoystickID id_ = 0;
     std::vector<int> rest_;
+    PadOther other_;
     int step_ = 0;
     RawPadInput held_;  // the input pressed last, until it is let go
     RawPadInput inputs_[kPadStepCount];

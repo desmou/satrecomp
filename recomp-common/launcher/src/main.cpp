@@ -456,6 +456,7 @@ int main(int argc, char** argv) {
             ui::request_frames(3);
         }
         if (SDL_GetWindowFlags(window) & SDL_WINDOW_MINIMIZED) {
+            app.minimized();
             SDL_Delay(50);
             continue;
         }

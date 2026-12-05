@@ -22,7 +22,9 @@
 #include <SDL3/SDL_gamepad.h>
 #include <SDL3/SDL_joystick.h>
 #include <SDL3/SDL_log.h>
+#include <SDL3/SDL_platform.h>
 
+#include <cstring>
 #include <filesystem>
 #include <string>
 #include <system_error>
@@ -32,8 +34,47 @@ namespace recomp {
 
 constexpr const char *kGamepadMappingsFile = "gamecontrollerdb.txt";
 
-// The mappings added from the folders' files (a file named twice is read once; one SDL couldn't read is logged)
+// Controllers whose mapping in SDL (3.4.16, SDL_gamepad_db.h) is wrong, as they should be. Windows only.
+//   Akishop PS360+ (an arcade stick's board): its lever is the d-pad or the left stick, as its player set it. SDL's has no
+//   left stick (no directions at all then), and gives Down as Down and Right ("leftx:h0.4").
+struct CorrectedMapping {
+    Uint16 vendor, product;  // (its USB ids)
+    const char *layout;      // (the mapping's line after its GUID)
+};
+constexpr CorrectedMapping kCorrectedWindowsMappings[] = {
+    {0x0010, 0x0082, "PS360+,a:b1,b:b2,back:b8,dpdown:h0.4,dpleft:h0.8,dpright:h0.2,dpup:h0.1,guide:b12,"
+     "leftshoulder:b4,lefttrigger:b6,leftx:a0,lefty:a1,rightshoulder:b5,righttrigger:b7,start:b9,x:b0,y:b3,"},
+};
+
+// SDL's GUID for a USB controller: the bus (3), its name's CRC, vendor, 0, product, 0, version, 0, each low byte first.
+// A mapping without a CRC and a version is for every one of them.
+inline std::string UsbPadGuid(Uint16 vendor, Uint16 product, Uint16 crc = 0, Uint16 version = 0) {
+    std::string guid;
+    for (const Uint16 part : {Uint16(3), crc, vendor, Uint16(0), product, Uint16(0), version, Uint16(0)}) {
+        for (const int byte : {part & 0xFF, part >> 8}) {
+            guid += "0123456789abcdef"[byte >> 4];
+            guid += "0123456789abcdef"[byte & 15];
+        }
+    }
+    return guid;
+}
+
+// (SDL_AddGamepadMapping takes a line for any system, so the system is asked about here)
+inline void AddCorrectedMappings(const char *platform = SDL_GetPlatform()) {
+    if (std::strcmp(platform, "Windows") != 0) {
+        return;
+    }
+    for (const CorrectedMapping &pad : kCorrectedWindowsMappings) {
+        if (SDL_AddGamepadMapping((UsbPadGuid(pad.vendor, pad.product) + "," + pad.layout).c_str()) < 0) {
+            SDL_Log("corrected controller mapping: %s", SDL_GetError());
+        }
+    }
+}
+
+// The mappings added from the folders' files (a file named twice is read once; one SDL couldn't read is logged), after
+// the corrected ones, so a player's own wins over those
 inline int AddGamepadMappings(const std::vector<std::filesystem::path> &folders) {
+    AddCorrectedMappings();
     int added = 0;
     std::vector<std::filesystem::path> read;
     for (const std::filesystem::path &folder : folders) {

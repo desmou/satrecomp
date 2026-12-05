@@ -11,10 +11,10 @@
 //   Keep the board's pace (off by default): off, in full screen at an arcade mode the frames are paced by the screen's
 //     refreshes (VSync on, one frame a refresh), as a mode the system lists is seldom exactly the board's rate; on, by the
 //     board's clock, as in a window. Online always the board's pace.
-//   The frame delay (synced, Windows, where the system says when the screen refreshes): each frame's controls read and
-//     its picture made as late before the refresh it goes up at as its recent work and a margin allow.
-//   The frame delay on the board's clock (VSync on, full screen, any screen faster than the board; Windows, where the
-//     system says when the screen refreshes): the frames still the board's, each going up at the refresh it would
+//   The frame delay (synced, where the system says when the screen refreshes: RefreshClock): each frame's controls read
+//     and its picture made as late before the refresh it goes up at as its recent work and a margin allow.
+//   The frame delay on the board's clock (VSync on, any screen faster than the board; full screen, or on macOS and Linux
+//     in a window too; where the system says when the screen refreshes): the frames still the board's, each going up at the refresh it would
 //     without it, only its start later, as late before that refresh as its work allows (frame_delay.h).
 //     RECOMP_FRAME_DELAY=0 in the environment turns it off (the refreshes still followed, for the input lag readout).
 //
@@ -54,8 +54,9 @@ struct MadeMode {
 bool SwitchresBuilt();
 // The desktop of the screen `screen` (0 the main one, then the order the system lists them) switched to a mode of
 // `width` x `height` at `rate` hertz, made by Switchres for the monitor `monitor` (one of kMonitorPresets); false and
-// `error` if it could not be
-bool SwitchresMake(int screen, const char *monitor, int width, int height, double rate, MadeMode &made, std::string &error);
+// `error` if it could not be. Never interlaced, unless `interlaced` (a board that sends its picture so: ArcadeBoard)
+bool SwitchresMake(int screen, const char *monitor, int width, int height, double rate, MadeMode &made, std::string &error,
+                   bool interlaced = false);
 // The picture's size and place on a CRT, in steps either way of kCrtGeometrySteps: Switchres's geometry, the mode's own
 // timings (the picture is never scaled): `width` 2% a step (h_size), `across` 2 of the board's columns a step to the
 // right (h_shift), `down` a line a step (v_shift). A monitor's, so the machine's: one for every port and game
@@ -81,8 +82,11 @@ bool SwitchresActive();
 // The desktop as it was, and Switchres's modes taken back
 void SwitchresRestore();
 
-// The screen's refreshes, as the system says they happen (Windows: D3DKMTWaitForVerticalBlankEvent, on a thread of its
-// own). Started for the screen a window is on; elsewhere, or where the system can't say, never Valid
+// The screen's refreshes, as the system says they happen, on a thread of the system's (Windows:
+// D3DKMTWaitForVerticalBlankEvent; macOS: a CVDisplayLink; Linux: the DRM device's vertical blank). Started for the
+// screen a window is on; elsewhere (Android, the web), or where the system can't say, Next is never true. Each refresh is
+// counted its lead earlier: the time a picture has to be handed over by, where a compositor takes it before the refresh
+// (macOS about 5 ms, measured; Linux 3 ms, not measured yet; RECOMP_SCREEN_LEAD_MS in the environment sets it)
 class RefreshClock {
 public:
     RefreshClock() = default;
@@ -94,6 +98,11 @@ public:
     // The time (SDL_GetTicksNS) of the refresh that follows `when`, and the time between refreshes; false while the
     // clock has seen too few of them to say
     bool Next(uint64_t when, uint64_t &next, double &period) const;
+    // The lead the refreshes are counted early by (ns; 0 when not started)
+    double Lead() const;
+    // Whether the refreshes are followed in a window too (the compositor's lead counted: macOS, Linux), or in full screen
+    // only (Windows, whose compositor in a window takes the picture at a time the refreshes don't say)
+    static bool FollowsWindows();
 
 private:
     struct Impl;

@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
 // Copyright (C) 2026 Tommy McLeroy. Part of recomp-common: https://github.com/tmcleroy/recomp-common
-// arcade_screen.h: Switchres's exact-rate modes and the screen's refresh clock (Windows; elsewhere neither), and the
+// arcade_screen.h: Switchres's exact-rate modes (Windows), the screen's refresh clock (Windows, macOS, Linux), and the
 // frames synced to the screen with a frame delay.
 #include "arcade_screen.h"
 
@@ -17,6 +17,17 @@
 #define SR_WIN32_STATIC
 #include <windows.h>
 #include <switchres_wrapper.h> // (downloaded at build time: switchres.cmake)
+#elif defined(__APPLE__)
+#include <TargetConditionals.h>
+#include <dlfcn.h>
+#include <mach/mach_time.h>
+#elif defined(__linux__)
+#include <cerrno>
+#include <ctime>
+#include <fcntl.h>
+#include <string>
+#include <sys/ioctl.h>
+#include <unistd.h>
 #endif
 
 namespace recomp::sdl {
@@ -55,7 +66,8 @@ bool SwitchresBuilt() {
     return true;
 }
 
-bool SwitchresMake(int screen, const char *monitor, int width, int height, double rate, MadeMode &made, std::string &error) {
+bool SwitchresMake(int screen, const char *monitor, int width, int height, double rate, MadeMode &made, std::string &error,
+                   bool interlaced) {
     SwitchresRestore();
     sr_init();
     switchresUp = true;
@@ -65,8 +77,9 @@ bool SwitchresMake(int screen, const char *monitor, int width, int height, doubl
     sr_set_log_callback_debug(reinterpret_cast<void *>(&SwitchresSays));
     sr_set_disp(-1); // (the settings every screen it adds starts from)
     sr_set_monitor(monitor);
-    // (the board's picture is never interlaced or doubled: a mode of its own lines, or none)
-    sr_set_option("interlace", "0");
+    // (the board's picture is never doubled, nor interlaced unless it is sent so (480i, more lines than 15 kHz has
+    // room for at once): a mode of its own lines, or none)
+    sr_set_option("interlace", interlaced ? "1" : "0");
     sr_set_option("doublescan", "0");
     // (the mode added to the driver's list when the game starts and taken out at the end, as GroovyMAME can: no modes
     // installed beforehand with VMMaker; CRT Emudriver, or a stock AMD driver for 31 kHz)
@@ -147,7 +160,111 @@ void SwitchresRestore() {
     switchresUp = switchresMade = false;
 }
 
-// The refresh clock: a thread that waits for each refresh of the window's screen
+#else
+
+bool SwitchresBuilt() {
+    return false;
+}
+bool SwitchresMake(int, const char *, int, int, double, MadeMode &, std::string &error, bool) {
+    error = "this build has no Switchres (Windows only)";
+    return false;
+}
+void SwitchresGeometry(const CrtGeometry &, int, int) {}
+bool SwitchresAdjust(MadeMode &, std::string &error) {
+    error = "this build has no Switchres (Windows only)";
+    return false;
+}
+bool SwitchresActive() {
+    return false;
+}
+void SwitchresRestore() {}
+
+#endif
+
+// The refresh clock (arcade_screen.h): a thread of the system's that is woken at each refresh of the window's screen,
+// on every desktop system that can say when one happens. Windows: D3DKMTWaitForVerticalBlankEvent. macOS: a CVDisplayLink
+// of the window's display (its refresh's time, on the host clock). Linux: the DRM device's vertical blank
+// (DRM_IOCTL_WAIT_VBLANK, which needs no DRM master: a desktop's compositor or gamescope may hold it). Elsewhere (Android,
+// the web), never valid. Where the system's compositor takes the picture before the refresh (macOS, always; Linux, in a
+// window or under a compositor such as gamescope), each refresh is counted that much earlier (the lead): the time a
+// picture has to be handed over by to go up at it. RECOMP_SCREEN_LEAD_MS in the environment sets the lead, to measure it.
+namespace {
+    // (shared with the thread, which may be waiting on a refresh still when the clock is stopped: it lets go of it)
+    struct Refreshes {
+        std::atomic<bool> stop{false};
+        std::mutex lock;
+        uint64_t last = 0; // (SDL_GetTicksNS of the last refresh, less the lead)
+        double period = 0;
+        int seen = 0;
+        double lead = 0; // ns
+    };
+    // A refresh at `at` (SDL_GetTicksNS), as the system says
+    void Record(Refreshes &r, uint64_t at) {
+        at = at > static_cast<uint64_t>(r.lead) ? at - static_cast<uint64_t>(r.lead) : at;
+        std::lock_guard<std::mutex> hold(r.lock);
+        if (r.last && at > r.last) {
+            const double between = static_cast<double>(at - r.last);
+            // (a refresh not waited for, the thread held up: not a period; the period an average of many)
+            if (r.period == 0) {
+                r.period = between;
+            } else if (between < r.period * 1.5) {
+                r.period += (between - r.period) / 64;
+            }
+        } else if (r.last && at <= r.last) {
+            return; // (the same refresh said twice)
+        }
+        r.last = at;
+        r.seen++;
+    }
+    // The lead before each refresh: the environment's, or `otherwise` (ms)
+    double LeadNs(double otherwise) {
+        const char *e = SDL_getenv("RECOMP_SCREEN_LEAD_MS");
+        const double ms = e && *e ? SDL_atof(e) : otherwise;
+        return std::clamp(ms, 0.0, 12.0) * 1e6;
+    }
+} // namespace
+
+struct RefreshClock::Impl {
+    std::shared_ptr<Refreshes> refreshes;
+    void *source = nullptr; // (macOS: the display link)
+};
+
+RefreshClock::~RefreshClock() {
+    Stop();
+}
+
+bool RefreshClock::Next(uint64_t when, uint64_t &next, double &period) const {
+    if (!m_impl) {
+        return false;
+    }
+    std::lock_guard<std::mutex> hold(m_impl->refreshes->lock);
+    const Refreshes &r = *m_impl->refreshes;
+    // (some refreshes seen, and the last not long ago: the thread is keeping up)
+    if (r.seen < 30 || r.period <= 0 || when > r.last + static_cast<uint64_t>(r.period * 4)) {
+        return false;
+    }
+    period = r.period;
+    // (the first refresh after `when`, on the grid through the last one said, which may be still to come: macOS says
+    // the refresh its picture goes up at)
+    const double after = static_cast<double>(static_cast<int64_t>(when - r.last));
+    next = r.last + static_cast<uint64_t>(static_cast<int64_t>((std::floor(after / period) + 1) * period));
+    return true;
+}
+
+bool RefreshClock::FollowsWindows() {
+#if (defined(__APPLE__) && TARGET_OS_OSX) || (defined(__linux__) && !defined(__ANDROID__))
+    return true;
+#else
+    return false;
+#endif
+}
+
+double RefreshClock::Lead() const {
+    return m_impl ? m_impl->refreshes->lead : 0;
+}
+
+#if defined(_WIN32)
+
 namespace {
     using D3dkmtHandle = UINT;
     struct OpenAdapterFromHdc {
@@ -167,24 +284,7 @@ namespace {
     using OpenFn = LONG(APIENTRY *)(OpenAdapterFromHdc *);
     using WaitFn = LONG(APIENTRY *)(const WaitForVerticalBlank *);
     using CloseFn = LONG(APIENTRY *)(const CloseAdapter *);
-
-    // (shared with the thread, which may be waiting on a refresh still when the clock is stopped: it lets go of it)
-    struct Refreshes {
-        std::atomic<bool> stop{false};
-        std::mutex lock;
-        uint64_t last = 0;
-        double period = 0;
-        int seen = 0;
-    };
 } // namespace
-
-struct RefreshClock::Impl {
-    std::shared_ptr<Refreshes> refreshes;
-};
-
-RefreshClock::~RefreshClock() {
-    Stop();
-}
 
 void RefreshClock::Start(SDL_Window *window) {
     Stop();
@@ -218,6 +318,8 @@ void RefreshClock::Start(SDL_Window *window) {
     }
     m_impl = new Impl;
     m_impl->refreshes = std::make_shared<Refreshes>();
+    // (full screen only: in a window, DWM composes the picture at a time of its own before the refresh, not measured yet)
+    m_impl->refreshes->lead = LeadNs(0);
     std::thread([refreshes = m_impl->refreshes, adapter, wait, close] {
         SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_TIME_CRITICAL);
         WaitForVerticalBlank each{adapter.adapter, 0, adapter.source};
@@ -225,19 +327,7 @@ void RefreshClock::Start(SDL_Window *window) {
             if (wait(&each) != 0) {
                 break;
             }
-            const uint64_t now = SDL_GetTicksNS();
-            std::lock_guard<std::mutex> hold(refreshes->lock);
-            if (refreshes->last) {
-                const double between = static_cast<double>(now - refreshes->last);
-                // (a refresh not waited for, the thread held up: not a period; the period an average of many)
-                if (refreshes->period == 0) {
-                    refreshes->period = between;
-                } else if (between < refreshes->period * 1.5) {
-                    refreshes->period += (between - refreshes->period) / 64;
-                }
-            }
-            refreshes->last = now;
-            refreshes->seen++;
+            Record(*refreshes, SDL_GetTicksNS());
         }
         CloseAdapter done{adapter.adapter};
         close(&done);
@@ -252,50 +342,288 @@ void RefreshClock::Stop() {
     }
 }
 
-bool RefreshClock::Next(uint64_t when, uint64_t &next, double &period) const {
-    if (!m_impl) {
-        return false;
+#elif defined(__APPLE__) && TARGET_OS_OSX
+
+// CoreVideo and CoreGraphics are opened as the program runs (as Windows's gdi32 above), so no port links more for it
+namespace {
+    using CVDisplayLinkRef = struct __CVDisplayLink *;
+    using CGDirectDisplayID = uint32_t;
+    struct CVSMPTETime {
+        int16_t subframes, subframeDivisor;
+        uint32_t counter, type, flags;
+        int16_t hours, minutes, seconds, frames;
+    };
+    struct CVTimeStamp {
+        uint32_t version;
+        int32_t videoTimeScale;
+        int64_t videoTime;
+        uint64_t hostTime;
+        double rateScalar;
+        int64_t videoRefreshPeriod;
+        CVSMPTETime smpteTime;
+        uint64_t flags;
+        uint64_t reserved;
+    };
+    using CVOutputFn = int32_t (*)(CVDisplayLinkRef, const CVTimeStamp *, const CVTimeStamp *, uint64_t, uint64_t *, void *);
+    using CreateFn = int32_t (*)(CGDirectDisplayID, CVDisplayLinkRef *);
+    using SetOutputFn = int32_t (*)(CVDisplayLinkRef, CVOutputFn, void *);
+    using LinkFn = int32_t (*)(CVDisplayLinkRef);
+    using ReleaseFn = void (*)(CVDisplayLinkRef);
+    struct CGPointValue {
+        double x, y;
+    };
+    using DisplaysAtFn = int32_t (*)(CGPointValue, uint32_t, CGDirectDisplayID *, uint32_t *);
+    using MainDisplayFn = CGDirectDisplayID (*)();
+
+    struct CoreVideo {
+        CreateFn create = nullptr;
+        SetOutputFn setOutput = nullptr;
+        LinkFn start = nullptr, stop = nullptr;
+        ReleaseFn release = nullptr;
+        DisplaysAtFn displaysAt = nullptr;
+        MainDisplayFn mainDisplay = nullptr;
+        bool Ok() const { return create && setOutput && start && stop && release && displaysAt && mainDisplay; }
+    };
+    const CoreVideo &Cv() {
+        static const CoreVideo cv = [] {
+            CoreVideo c;
+            void *video = dlopen("/System/Library/Frameworks/CoreVideo.framework/CoreVideo", RTLD_LAZY | RTLD_LOCAL);
+            void *graphics = dlopen("/System/Library/Frameworks/CoreGraphics.framework/CoreGraphics", RTLD_LAZY | RTLD_LOCAL);
+            if (video) {
+                c.create = reinterpret_cast<CreateFn>(dlsym(video, "CVDisplayLinkCreateWithCGDisplay"));
+                c.setOutput = reinterpret_cast<SetOutputFn>(dlsym(video, "CVDisplayLinkSetOutputCallback"));
+                c.start = reinterpret_cast<LinkFn>(dlsym(video, "CVDisplayLinkStart"));
+                c.stop = reinterpret_cast<LinkFn>(dlsym(video, "CVDisplayLinkStop"));
+                c.release = reinterpret_cast<ReleaseFn>(dlsym(video, "CVDisplayLinkRelease"));
+            }
+            if (graphics) {
+                c.displaysAt = reinterpret_cast<DisplaysAtFn>(dlsym(graphics, "CGGetDisplaysWithPoint"));
+                c.mainDisplay = reinterpret_cast<MainDisplayFn>(dlsym(graphics, "CGMainDisplayID"));
+            }
+            return c;
+        }();
+        return cv;
     }
-    std::lock_guard<std::mutex> hold(m_impl->refreshes->lock);
-    const Refreshes &r = *m_impl->refreshes;
-    // (some refreshes seen, and the last not long ago: the thread is keeping up)
-    if (r.seen < 30 || r.period <= 0 || when > r.last + static_cast<uint64_t>(r.period * 4)) {
-        return false;
+    // (the host clock's ticks in nanoseconds)
+    double MachNs() {
+        static const double scale = [] {
+            mach_timebase_info_data_t base{};
+            mach_timebase_info(&base);
+            return base.denom ? static_cast<double>(base.numer) / base.denom : 1.0;
+        }();
+        return scale;
     }
-    period = r.period;
-    const double after = when > r.last ? static_cast<double>(when - r.last) : 0;
-    next = r.last + static_cast<uint64_t>((std::floor(after / period) + 1) * period);
-    return true;
+    // (on the display link's thread once a refresh: `output` the refresh its picture goes up at, on the host clock, a
+    // refresh or two to come; the refreshes are a grid, so any one of them places it)
+    int32_t OnRefresh(CVDisplayLinkRef, const CVTimeStamp *, const CVTimeStamp *output, uint64_t, uint64_t *, void *context) {
+        if (!output || !output->hostTime) {
+            return 0;
+        }
+        auto *refreshes = static_cast<std::shared_ptr<Refreshes> *>(context);
+        const uint64_t host = mach_absolute_time();
+        const uint64_t ticks = SDL_GetTicksNS();
+        const double from = (static_cast<double>(output->hostTime) - static_cast<double>(host)) * MachNs(); // (ns, ahead of now)
+        const double at = static_cast<double>(ticks) + from;
+        if (at > 0) {
+            Record(**refreshes, static_cast<uint64_t>(at));
+        }
+        return 0;
+    }
+} // namespace
+
+void RefreshClock::Start(SDL_Window *window) {
+    Stop();
+    const CoreVideo &cv = Cv();
+    if (!cv.Ok() || !window) {
+        return;
+    }
+    // (the display under the window's middle; SDL's window place is the desktop's, top left, as CoreGraphics's)
+    int x = 0, y = 0, w = 0, h = 0;
+    SDL_GetWindowPosition(window, &x, &y);
+    SDL_GetWindowSize(window, &w, &h);
+    CGDirectDisplayID display = 0;
+    uint32_t found = 0;
+    if (cv.displaysAt({x + w / 2.0, y + h / 2.0}, 1, &display, &found) != 0 || found == 0) {
+        display = cv.mainDisplay();
+    }
+    CVDisplayLinkRef link = nullptr;
+    if (cv.create(display, &link) != 0 || !link) {
+        fprintf(stderr, "sync to the screen: the screen's refreshes can't be followed (no display link)\n");
+        return;
+    }
+    m_impl = new Impl;
+    m_impl->refreshes = std::make_shared<Refreshes>();
+    // (the window server takes the picture about 5 ms before the display link's refresh, measured; full screen too)
+    m_impl->refreshes->lead = LeadNs(5);
+    m_impl->source = link;
+    // (the display link's own hold on the refreshes; never let go, as its thread may still be in a refresh as it stops:
+    // a few bytes each time the clock starts, which is when the window's mode or screen changes)
+    cv.setOutput(link, OnRefresh, new std::shared_ptr<Refreshes>(m_impl->refreshes));
+    if (cv.start(link) != 0) {
+        Stop();
+    }
+}
+
+void RefreshClock::Stop() {
+    if (m_impl) {
+        m_impl->refreshes->stop = true;
+        if (auto *link = static_cast<CVDisplayLinkRef>(m_impl->source)) {
+            Cv().stop(link);
+            Cv().release(link);
+        }
+        delete m_impl;
+        m_impl = nullptr;
+    }
+}
+
+#elif defined(__linux__) && !defined(__ANDROID__)
+
+// DRM_IOCTL_WAIT_VBLANK, as the kernel's drm.h has it (no libdrm, no header of its)
+namespace {
+    struct DrmVblankRequest {
+        uint32_t type;
+        uint32_t sequence;
+        unsigned long signal;
+    };
+    struct DrmVblankReply {
+        uint32_t type;
+        uint32_t sequence;
+        long tvalSec;
+        long tvalUsec;
+    };
+    union DrmWaitVblank {
+        DrmVblankRequest request;
+        DrmVblankReply reply;
+    };
+    constexpr uint32_t kVblankRelative = 0x1, kVblankSecondary = 0x20000000, kHighCrtcShift = 1, kHighCrtcMask = 0x3e;
+    constexpr unsigned long kWaitVblank = _IOWR('d', 0x3a, union DrmWaitVblank);
+
+    uint32_t CrtcBits(int crtc) {
+        if (crtc == 0) {
+            return 0;
+        }
+        if (crtc == 1) {
+            return kVblankSecondary;
+        }
+        return (static_cast<uint32_t>(crtc) << kHighCrtcShift) & kHighCrtcMask;
+    }
+    // (waits for `refreshes` refreshes of `crtc` on `fd`; the last one's time on CLOCK_MONOTONIC, in ns; false if it
+    // can't be waited for: the CRTC off, or none)
+    bool WaitVblank(int fd, int crtc, uint32_t refreshes, uint64_t &at) {
+        DrmWaitVblank wait{};
+        wait.request.type = kVblankRelative | CrtcBits(crtc);
+        wait.request.sequence = refreshes;
+        int got;
+        do {
+            got = ioctl(fd, kWaitVblank, &wait);
+        } while (got != 0 && (errno == EINTR || errno == EAGAIN));
+        if (got != 0) {
+            return false;
+        }
+        at = static_cast<uint64_t>(wait.reply.tvalSec) * 1000000000ull + static_cast<uint64_t>(wait.reply.tvalUsec) * 1000ull;
+        return true;
+    }
+    uint64_t MonotonicNs() {
+        timespec now{};
+        clock_gettime(CLOCK_MONOTONIC, &now);
+        return static_cast<uint64_t>(now.tv_sec) * 1000000000ull + static_cast<uint64_t>(now.tv_nsec);
+    }
+    // (the window's screen's refresh rate, to tell its CRTC from another screen's)
+    double WindowRate(SDL_Window *window) {
+#ifdef SDL_DisplayMode // (SDL 2 under src/sdl2's SDL 3 calls: the desktop's mode only)
+        const SDL_DisplayMode *mode = SDL_GetDesktopDisplayMode(SDL_GetDisplayForWindow(window));
+#else
+        const SDL_DisplayMode *mode = SDL_GetCurrentDisplayMode(SDL_GetDisplayForWindow(window));
+#endif
+        return mode ? mode->refresh_rate : 0;
+    }
+} // namespace
+
+void RefreshClock::Start(SDL_Window *window) {
+    Stop();
+    if (!window) {
+        return;
+    }
+    const double rate = WindowRate(window);
+    m_impl = new Impl;
+    m_impl->refreshes = std::make_shared<Refreshes>();
+    // (a compositor, or gamescope, takes the picture a little before the refresh: not measured yet)
+    m_impl->refreshes->lead = LeadNs(3);
+    // (on its own thread: finding the CRTC waits a few refreshes of each)
+    std::thread([refreshes = m_impl->refreshes, rate] {
+        int fd = -1, crtc = -1;
+        double best = 1e9;
+        for (int card = 0; card < 4 && !refreshes->stop; card++) {
+            const std::string path = "/dev/dri/card" + std::to_string(card);
+            const int open = ::open(path.c_str(), O_RDWR | O_CLOEXEC);
+            if (open < 0) {
+                continue;
+            }
+            bool kept = false;
+            for (int c = 0; c < 8; c++) {
+                uint64_t first = 0, second = 0;
+                if (!WaitVblank(open, c, 1, first) || !WaitVblank(open, c, 2, second) || second <= first) {
+                    continue;
+                }
+                // (the CRTC whose refreshes come at the window's screen's rate; the first lit one if not known)
+                const double hz = 2e9 / static_cast<double>(second - first);
+                const double off = rate > 0 ? std::fabs(hz - rate) / rate : 0.5;
+                if (off < best) {
+                    if (fd >= 0 && fd != open) {
+                        ::close(fd);
+                    }
+                    best = off;
+                    fd = open;
+                    crtc = c;
+                    kept = true;
+                }
+            }
+            if (!kept) {
+                ::close(open);
+            }
+            if (best < 0.01) {
+                break;
+            }
+        }
+        if (fd < 0) {
+            fprintf(stderr, "sync to the screen: the screen's refreshes can't be followed (no DRM device's vertical blank)\n");
+            return;
+        }
+        if (rate > 0 && best >= 0.01) {
+            fprintf(stderr, "sync to the screen: no DRM CRTC at the screen's %.3f Hz; following CRTC %d\n", rate, crtc);
+        }
+        while (!refreshes->stop) {
+            uint64_t at = 0;
+            if (!WaitVblank(fd, crtc, 1, at)) {
+                break;
+            }
+            // (the refresh's time on CLOCK_MONOTONIC, as SDL's ticks: how long ago it was)
+            const uint64_t mono = MonotonicNs(), ticks = SDL_GetTicksNS();
+            const uint64_t ago = mono > at ? mono - at : 0;
+            Record(*refreshes, ticks > ago ? ticks - ago : ticks);
+        }
+        ::close(fd);
+    }).detach();
+}
+
+void RefreshClock::Stop() {
+    if (m_impl) {
+        m_impl->refreshes->stop = true;
+        delete m_impl;
+        m_impl = nullptr;
+    }
 }
 
 #else
 
-bool SwitchresBuilt() {
-    return false;
-}
-bool SwitchresMake(int, const char *, int, int, double, MadeMode &, std::string &error) {
-    error = "this build has no Switchres (Windows only)";
-    return false;
-}
-void SwitchresGeometry(const CrtGeometry &, int, int) {}
-bool SwitchresAdjust(MadeMode &, std::string &error) {
-    error = "this build has no Switchres (Windows only)";
-    return false;
-}
-bool SwitchresActive() {
-    return false;
-}
-void SwitchresRestore() {}
-
-struct RefreshClock::Impl {};
-RefreshClock::~RefreshClock() {}
 void RefreshClock::Start(SDL_Window *) {}
-void RefreshClock::Stop() {}
-bool RefreshClock::Next(uint64_t, uint64_t &, double &) const {
-    return false;
+void RefreshClock::Stop() {
+    delete m_impl;
+    m_impl = nullptr;
 }
 
 #endif
+
 
 // The CRT's geometry
 
@@ -380,12 +708,12 @@ void ArcadeScreen::SetFullscreen(SDL_Window *window, const ArcadeChoices &choice
         std::string error;
         // (a super resolution; where the card can't make one, the board's own columns)
         SwitchresGeometry(m_geometry, columns, m_board.width);
-        bool madeIt = SwitchresMake(choices.screen, monitor, columns, m_board.lines, m_board.rate, made, error);
+        bool madeIt = SwitchresMake(choices.screen, monitor, columns, m_board.lines, m_board.rate, made, error, m_board.interlaced);
         m_columns = columns;
         if (!madeIt && columns != m_board.width) {
             fprintf(stderr, "full screen: switchres: %s at %dx%d; %dx%d instead\n", error.c_str(), columns, m_board.lines, m_board.width, m_board.lines);
             SwitchresGeometry(m_geometry, m_board.width, m_board.width);
-            madeIt = SwitchresMake(choices.screen, monitor, m_board.width, m_board.lines, m_board.rate, made, error);
+            madeIt = SwitchresMake(choices.screen, monitor, m_board.width, m_board.lines, m_board.rate, made, error, m_board.interlaced);
             m_columns = m_board.width;
         }
         if (madeIt) {
@@ -453,9 +781,11 @@ bool ArcadeScreen::OnArcade(SDL_Window *window) const {
 
 bool ArcadeScreen::Paced(SDL_Window *window, const ArcadeChoices &choices, bool online, bool vsync) {
     const bool synced = OnArcade(window) && !choices.boardPace && !online;
-    // (or on the board's clock with VSync on, full screen: the frame delay on the board's clock. Not in a window, whose
-    // picture the system's compositor puts up at a time of its own before the refresh, which the refreshes don't say)
-    m_boardClock = !synced && vsync && window && (SDL_GetWindowFlags(window) & SDL_WINDOW_FULLSCREEN);
+    // (or on the board's clock with VSync on: the frame delay on the board's clock. In full screen; in a window only where
+    // the clock counts the compositor's lead (RefreshClock::FollowsWindows), as a compositor takes a window's picture at a
+    // time of its own before the refresh)
+    m_boardClock = !synced && vsync && window &&
+                   ((SDL_GetWindowFlags(window) & SDL_WINDOW_FULLSCREEN) || RefreshClock::FollowsWindows());
     // (the screen's refreshes followed while either, for its frame delay: started again when the window's size, so its
     // mode, or its screen changes)
     const bool clock = synced || m_boardClock;
@@ -523,10 +853,10 @@ uint64_t ArcadeScreen::Handed() {
         m_boardDelay.TakeMissed();
     } else if (++m_boardFrames == 600) {
         fprintf(stderr,
-                "vsync: the screen at %.3f Hz%s, %.3f frames a second (the board's: %.3f), frame delay %.1f ms (work %.1f ms, margin %.1f ms), %d refreshes missed\n",
+                "vsync: the screen at %.3f Hz%s, %.3f frames a second (the board's: %.3f), frame delay %.1f ms (work %.1f ms, margin %.1f ms, lead %.1f ms), %d refreshes missed\n",
                 period > 0 ? 1e9 / period : 0.0, period > 0 ? "" : " (its refreshes not followed: no frame delay)",
                 m_boardFrames * 1e9 / static_cast<double>(at - m_boardSince), m_board.rate, m_boardDelaySum / m_boardFrames / 1e6,
-                m_boardDelay.Work() / 1e6, m_boardDelay.Margin() / 1e6, m_boardDelay.TakeMissed());
+                m_boardDelay.Work() / 1e6, m_boardDelay.Margin() / 1e6, m_clock.Lead() / 1e6, m_boardDelay.TakeMissed());
         m_boardSince = at;
         m_boardFrames = 0;
         m_boardDelaySum = 0;

@@ -62,6 +62,10 @@ struct MenuRow {
         ResetOptions, // "Reset all options": first asks "Are you sure?" (No, Yes; No chosen at first, Back is No);
                       // on Yes, the speed back to full, and Chosen::ResetOptions (the host puts every option back as
                       // it first was)
+        Restart,  // "Restart the computer": shown only when the launcher offers it (RECOMP_POWER_FILE, set by its Start up
+                  // card's "Shut down from the game's menu"); a first press arms it, a second writes "restart" to that
+                  // file and gives Chosen::Quit: the game quits as it always does and the launcher restarts the computer
+        Shutdown, // "Shut down the computer": the same, with "shutdown"
     };
     Kind kind;
     int id;                  // Action: handed back when chosen
@@ -311,6 +315,7 @@ private:
     int m_zone = kZoneRows;
     int m_barAt = 1;
     int m_armed = -1; // (the bar's item pressed once: Reset and Quit want a second)
+    int m_powerArmed = -1, m_powerWas = -1; // (Restart or Shutdown pressed once, by its row kind: they want a second)
     bool m_slotEdit = false; // (the bar's Slot taken up: Left and Right change it)
     const MenuFont *m_font = nullptr;
     // (where DrawTabbed last put each thing the mouse can point at)

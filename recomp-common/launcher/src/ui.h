@@ -34,7 +34,8 @@ struct Palette {
     ImU32 overlay;
 };
 
-enum class Kind { Primary, Secondary, Ghost };
+// (Notice, NoticeQuiet: buttons on a strip of notice_color(), the first filled, the second only outlined)
+enum class Kind { Primary, Secondary, Ghost, Notice, NoticeQuiet, Danger };
 enum class Font { Regular, Semibold };
 
 namespace size {
@@ -51,6 +52,9 @@ bool dark();
 // The in-game menu's palette (dark, a blue accent) in place of the system's light or dark one: the Tabs layout's
 void set_menu_look(bool on);
 const Palette& palette();
+// The launcher's first accent colour, a pink: what must not be missed (a new version's banner), and the ink on it
+ImU32 notice_color();
+ImU32 notice_ink();
 void apply_style(float scale);
 void load_fonts();
 float scale();

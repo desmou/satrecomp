@@ -47,6 +47,7 @@ struct RoomPlayer {
     std::string name;
     std::vector<std::string> games; // (by id: those they have a game file for)
     std::string country;            // (the two letters of the country they chose to show, or "": flags.h)
+    std::string version;            // (theirs; "" from a service that doesn't say it: then it is this player's)
 };
 struct Invitation {
     std::string code; // (the match's: joining it is accepting)
@@ -68,6 +69,7 @@ struct Room {
     bool ok = false; // (an answer came)
     std::string id;  // this player's
     std::vector<RoomPlayer> players;
+    std::vector<RoomPlayer> others; // (those on another version: shown with it, not to be invited)
     std::vector<Invitation> invitations;
     bool listed = false; // (the lobby's list came with it: asked for (RoomCheckIn::lobby), and from a service that says it)
     std::vector<OpenMatch> matches;
