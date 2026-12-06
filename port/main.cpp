@@ -130,13 +130,13 @@ static void RegisterPortFeatures() {
     // (display_shader: Port::ShaderPreset, shading.h; the presets are in shaders/ beside the program, kShaderPresets,
     // made with librashader by tools/librashader.sh)
     game.features.push_back({"display_shader", "Display", "Shader",
-                             "The picture drawn through one of RetroArch's shaders, at the Saturn's own resolution. CRT: a "
+                             "The picture drawn through one of RetroArch's shaders, at the Saturn's own resolution. CRT Geom: a "
                              "curved television. CRT Lottes and CRT Guest: flat screens, sharp and bright. CRT Royale: the "
                              "closest to a real screen's glass and the slowest. CRT Light: lines and a faint mask, for a slow "
                              "computer. Scanlines: the lines alone, light, strong, as an OSSC draws them, or dark. xBRZ and "
                              "ScaleFX: the pixels' edges made smooth lines and curves. Your own: the first .slangp preset in "
                              "the shaders folder beside the game's settings. The picture's shape stays as set.",
-                             0, {"Off", "CRT", "CRT Lottes", "CRT Royale", "CRT Guest", "CRT Light", "Scanlines: light",
+                             0, {"Off", "CRT Geom", "CRT Lottes", "CRT Royale", "CRT Guest", "CRT Light", "Scanlines: light",
                                  "Scanlines: strong", "Scanlines: OSSC", "Scanlines: dark", "xBRZ", "ScaleFX", "Your own"}});
     // (custom_soundtrack: soundtrack.h; for a game whose sources name its music)
     if (!game.songs.empty()) {
