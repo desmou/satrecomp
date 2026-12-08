@@ -31,6 +31,10 @@
 #include <cstddef>
 #include <cstdlib>
 #include <filesystem>
+#include <fstream>
+#include <functional>
+#include <map>
+#include <sstream>
 #include <string>
 #include <system_error>
 #include <vector>
@@ -260,6 +264,197 @@ inline std::string MenuDescription(const std::filesystem::path &shared, const st
                           "own shaders folder, {}, comes first. Choosing one chooses Your own.",
                           {Utf8(shared), Utf8(game_own)});
 #endif
+}
+
+// A preset made for RetroArch's own folders, drawn from wherever the player put it. A pack's presets name their passes
+// and pictures by paths from where RetroArch keeps it ("../../../shaders_slang/crt/shaders/guest/advanced/stock.slang":
+// the Retro Crisis pack, made to go in RetroArch's shaders_slang beside its slang-shaders), and #reference other
+// presets that do the same. Put elsewhere (the pack in shaders/, RetroArch's slang-shaders beside it in a folder of
+// its own), those paths lead nowhere and the preset can't be read. Resolve follows the preset and those it references,
+// and each file one names that is not where it says is looked for by the end of its path ("crt/shaders/guest/...",
+// then shorter) in `libraries` and the folders in them two deep, in their order: the player's shaders folders first,
+// then the port's own shaders. If any had to be found so, the preset and those it references are written again with
+// every path in full, to a folder of the system's temporary one, and that copy is what is returned. A preset that
+// needs nothing is returned as it is; `missing` says the first file found nowhere (the preset returned as it is).
+inline std::filesystem::path Resolve(const std::filesystem::path &preset, const std::vector<std::filesystem::path> &libraries, std::string &missing) {
+    namespace fs = std::filesystem;
+    missing.clear();
+    std::error_code error;
+    // (where a library's files may be: each library, and the folders in it, two deep)
+    std::vector<fs::path> roots;
+    bool rooted = false;
+    const auto library_roots = [&]() -> const std::vector<fs::path> & {
+        if (rooted) {
+            return roots;
+        }
+        rooted = true;
+        for (const fs::path &library : libraries) {
+            std::error_code e;
+            if (library.empty() || !fs::is_directory(library, e)) {
+                continue;
+            }
+            roots.push_back(library);
+            for (fs::recursive_directory_iterator it(library, fs::directory_options::skip_permission_denied, e), end; !e && it != end;
+                 it.increment(e)) {
+                std::error_code ignored;
+                if (it.depth() >= 1) {
+                    it.disable_recursion_pending();
+                }
+                if (it->is_directory(ignored)) {
+                    roots.push_back(it->path());
+                }
+            }
+        }
+        return roots;
+    };
+    const auto is_file = [](const fs::path &path) {
+        std::error_code e;
+        return fs::is_regular_file(path, e);
+    };
+    // (a path a preset names that isn't there: by its end, the longest first, two parts at least)
+    const auto find = [&](const std::string &named) -> fs::path {
+        std::vector<fs::path> parts;
+        for (const fs::path &part : PathOf(named)) {
+            const std::string text = Utf8(part);
+            if (!text.empty() && text != "." && text != ".." && text != "/" && text != "\\" && part != part.root_name()) {
+                parts.push_back(part);
+            }
+        }
+        for (size_t from = 0; from + 2 <= parts.size(); from++) {
+            fs::path tail;
+            for (size_t i = from; i < parts.size(); i++) {
+                tail /= parts[i];
+            }
+            for (const fs::path &root : library_roots()) {
+                if (is_file(root / tail)) {
+                    return (root / tail).lexically_normal();
+                }
+            }
+        }
+        return {};
+    };
+    const auto lower = [](std::string text) { return detail::Lower(std::move(text)); };
+    const auto names_a_file = [&](const std::string &value) {
+        const std::string v = lower(value);
+        for (const char *end : {".slang", ".slangp", ".png", ".jpg", ".jpeg", ".bmp", ".tga"}) {
+            const size_t n = std::char_traits<char>::length(end);
+            if (v.size() > n && v.compare(v.size() - n, n, end) == 0) {
+                return true;
+            }
+        }
+        return false;
+    };
+    // Each file of the chain read, its paths made whole (found where they say, or in the libraries); `moved` once one
+    // was not where it said
+    struct File {
+        std::vector<std::string> lines;
+        std::vector<size_t> references;  // (the files it references, in `files`)
+    };
+    std::vector<File> files;
+    std::map<std::string, size_t> known;  // (a file's full path: its place in `files`)
+    bool moved = false;
+    std::function<size_t(const fs::path &)> read = [&](const fs::path &file) -> size_t {
+        const std::string key = Utf8(file.lexically_normal());
+        if (const auto it = known.find(key); it != known.end()) {
+            return it->second;
+        }
+        const size_t at = files.size();
+        known[key] = at;
+        files.emplace_back();
+        std::ifstream in(file, std::ios::binary);
+        std::vector<std::string> lines;
+        std::vector<size_t> references;
+        for (std::string line; std::getline(in, line);) {
+            if (!line.empty() && line.back() == '\r') {
+                line.pop_back();
+            }
+            // (a value: after '=', or a #reference's after its word; quoted or not)
+            const std::string trimmed = line.substr(std::min(line.find_first_not_of(" \t"), line.size()));
+            const bool reference = lower(trimmed.substr(0, 10)) == "#reference";
+            size_t from = reference ? line.find_first_not_of(" \t", line.find_first_not_of(" \t") + 10) : line.find('=');
+            if (from == std::string::npos || (!reference && trimmed.rfind("#", 0) == 0)) {
+                lines.push_back(line);
+                continue;
+            }
+            if (!reference) {
+                from = line.find_first_not_of(" \t", from + 1);
+                if (from == std::string::npos) {
+                    lines.push_back(line);
+                    continue;
+                }
+            }
+            size_t to;
+            if (line[from] == '"') {
+                to = line.find('"', from + 1);
+                if (to == std::string::npos) {
+                    lines.push_back(line);
+                    continue;
+                }
+                from++;
+            } else {
+                to = line.find_first_of(" \t#", from);
+                to = to == std::string::npos ? line.size() : to;
+            }
+            const std::string value = line.substr(from, to - from);
+            if (!reference && !names_a_file(value)) {
+                lines.push_back(line);
+                continue;
+            }
+            fs::path whole = (file.parent_path() / PathOf(value)).lexically_normal();
+            if (!is_file(whole)) {
+                const fs::path found = find(value);
+                if (found.empty()) {
+                    if (missing.empty()) {
+                        missing = value;
+                    }
+                    lines.push_back(line);
+                    continue;
+                }
+                whole = found;
+                moved = true;
+            }
+            std::string head = line.substr(0, line[from - 1] == '"' ? from - 1 : from);
+            if (reference) {
+                references.push_back(read(whole));
+                lines.push_back(head + "\"\x01" + std::to_string(references.back()) + "\"");  // (named once the copies' names are known)
+            } else {
+                lines.push_back(head + "\"" + Utf8(whole) + "\"");
+            }
+        }
+        files[at].lines = std::move(lines);
+        files[at].references = std::move(references);
+        return at;
+    };
+    read(preset);
+    if (!moved || !missing.empty()) {
+        return preset;
+    }
+    // (the copies: one folder for this preset, from its path, in the system's temporary folder)
+    size_t hash = std::hash<std::string>()(Utf8(preset.lexically_normal()));
+    fs::path folder = fs::temp_directory_path(error);
+    if (error || folder.empty()) {
+        return preset;
+    }
+    folder /= "recomp-shaders";
+    folder /= std::to_string(hash);
+    fs::create_directories(folder, error);
+    const auto copy_of = [&](size_t at) { return folder / (std::to_string(at) + kExtension); };
+    for (size_t at = 0; at < files.size(); at++) {
+        std::ofstream out(copy_of(at), std::ios::binary | std::ios::trunc);
+        for (std::string line : files[at].lines) {
+            const size_t mark = line.find("\"\x01");
+            if (mark != std::string::npos) {
+                const size_t end = line.find('"', mark + 2);
+                const size_t which = static_cast<size_t>(std::stoul(line.substr(mark + 2, end - mark - 2)));
+                line = line.substr(0, mark) + "\"" + Utf8(copy_of(which)) + "\"";
+            }
+            out << line << "\n";
+        }
+        if (!out) {
+            return preset;
+        }
+    }
+    return copy_of(0);
 }
 
 }  // namespace recomp::shaders

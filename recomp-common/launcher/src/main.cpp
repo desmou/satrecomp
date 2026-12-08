@@ -309,6 +309,7 @@ int main(int argc, char** argv) {
     std::string play_id, page_id;
     std::vector<std::string> extra;  // (after --: the game's)
     int width = 980, height = 660;
+    bool sized = false;  // (--size: exactly that, as the pictures for a test are)
     for (int i = 1; i < argc; i++) {
         if (std::strcmp(argv[i], "--") == 0) {
             extra.assign(argv + i + 1, argv + argc);
@@ -319,6 +320,7 @@ int main(int argc, char** argv) {
             if (std::sscanf(argv[++i], "%dx%d", &width, &height) != 2 || width < 320 || height < 240) {
                 width = 980, height = 660;
             }
+            sized = true;
         } else if (std::strcmp(argv[i], "--press") == 0 && i + 1 < argc) {
             press = argv[++i];
             pressing = true;
@@ -365,6 +367,15 @@ int main(int argc, char** argv) {
     int least_width = static_cast<int>(600 * scale), least_height = static_cast<int>(400 * scale);
     SDL_Rect usable;
     if (SDL_GetDisplayUsableBounds(SDL_GetPrimaryDisplay(), &usable)) {
+        // (opened by a player: three quarters of the screen where that is more, as on a large screen at its own resolution
+        // (a 4K one at 100%), where 980 x 660 is a small window in a corner of it; its shape kept)
+        if (!sized && screenshot_prefix.empty()) {
+            const float grow = std::min(usable.w * 0.75f / window_width, usable.h * 0.75f / window_height);
+            if (grow > 1.0f) {
+                window_width = static_cast<int>(window_width * grow);
+                window_height = static_cast<int>(window_height * grow);
+            }
+        }
         window_width = std::min(window_width, usable.w);
         window_height = std::min(window_height, usable.h);
         least_width = std::min(least_width, usable.w);
