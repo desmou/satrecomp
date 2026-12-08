@@ -105,15 +105,11 @@ constexpr const char *kCrtScreenNames[] = {"Auto", "Main", "Second", "Third", "F
 inline std::string CrtOutputDescription(const ArcadeBoard &board) {
     char rate[16];
     snprintf(rate, sizeof rate, "%.3f", board.rate);
-    return "For a CRT of 15 kHz (CRT Emudriver on Windows, or a desktop at 15 kHz). The game goes full screen on the CRT at the "
-           "board's own " + std::to_string(board.lines) + " lines" + (board.interlaced ? ", interlaced," : "") + " and " + rate +
-           " Hz: on Windows the mode is made as the game "
-           "starts, as GroovyMAME does, with nothing to install beforehand; elsewhere a mode the system lists, or the desktop's "
-           "own. TV: the ranges of a consumer TV. Arcade monitor: of a standard-resolution arcade monitor. Set on the launcher.";
+    return "For a 15 kHz CRT (CRT Emudriver on Windows, or a 15 kHz desktop): full screen at the board's " +
+           std::to_string(board.lines) + " lines" + (board.interlaced ? ", interlaced," : "") + " and " + rate +
+           " Hz, the mode made as the game starts on Windows. TV or Arcade monitor: which ranges to use.";
 }
-constexpr const char *kCrtScreenDescription = "Which screen is the CRT. Auto: the one whose desktop has 576 lines or fewer, else the "
-                                              "main one. Or the main one, or another in the order the system lists them. Set on "
-                                              "the launcher.";
+constexpr const char *kCrtScreenDescription = "Which screen is the CRT. Auto: the one with 576 lines or fewer, else the main one.";
 // The CRT screen chosen (an index of kCrtScreenNames) as a screen for ChosenDisplay: Auto with the CRT output off is the
 // main screen, as ever
 inline int CrtScreen(int chosen, int output);

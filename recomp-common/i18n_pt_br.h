@@ -347,6 +347,8 @@ inline constexpr Entry kPortuguese[] = {
     {"Custom", "Personalizado"},
     {"No optional features yet.", "Nenhum recurso opcional ainda."},
     {"Only in {}.", "Só em {}."},
+    {"Not in {}.", "Não em {}."},
+    {"In {} of the {} games.", "Em {} dos {} jogos."},
     {"Not the same in every game yet: what you choose here is.", "Ainda não é igual em todos os jogos: o que você escolher aqui será."},
     {"With one game, its features are on its own page.", "Com um só jogo, os recursos dele ficam na página dele."},
     {"The games have no features in common.", "Os jogos não têm recursos em comum."},

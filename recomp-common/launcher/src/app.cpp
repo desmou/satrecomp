@@ -7145,11 +7145,25 @@ void App::features_page(float width) {
         bool differ = std::any_of(where.begin(), where.end(), [&](const auto& at) { return values[at.first][at.second] != value; });
         std::string note;
         if (where.size() < here) {
-            std::string names;
-            for (size_t k = 0; k < where.size(); k++) {
-                names += (k == 0 ? "" : k + 1 == where.size() ? Tr(" and ") : ", ") + slots_[where[k].first]->name;
+            // (the games named when there are a few, on either side; else only how many: a list of fifty names buried
+            // the row)
+            constexpr size_t kNamed = 3;
+            std::vector<size_t> in, out;
+            for (size_t which = 0; which < slots_.size(); which++) {
+                if (shown(which)) {
+                    (std::any_of(where.begin(), where.end(), [&](const auto& at) { return at.first == which; }) ? in : out).push_back(which);
+                }
             }
-            note = TrFormat("Only in {}.", {names});
+            const auto list = [&](const std::vector<size_t>& games) {
+                std::string names;
+                for (size_t k = 0; k < games.size(); k++) {
+                    names += (k == 0 ? "" : k + 1 == games.size() ? Tr(" and ") : ", ") + slots_[games[k]]->name;
+                }
+                return names;
+            };
+            note = in.size() <= kNamed    ? TrFormat("Only in {}.", {list(in)})
+                   : out.size() <= kNamed ? TrFormat("Not in {}.", {list(out)})
+                                          : TrFormat("In {} of the {} games.", {std::to_string(in.size()), std::to_string(here)});
         }
         if (differ) {
             note += std::string(note.empty() ? "" : " ") + Tr("Not the same in every game yet: what you choose here is.");
@@ -7228,7 +7242,10 @@ void App::menu_choices(float width, const FeatureRow& feature, std::vector<bool>
 template <typename Set, typename Offered, typename SetOffered>
 void App::feature_row(float width, const FeatureRow& feature, Set set, Offered offered, SetOffered set_offered) {
     const recomp::FeatureInfo& info = *feature.info;
+    // (by its name and its place: two rows can have one name, a collection's Slowdown with each set of choices, and their
+    // dropdowns would be one to ImGui, the second never opening)
     ImGui::PushID(info.name.c_str());
+    ImGui::PushID(static_cast<int>(feature.index));
     // (in the player's language before anything is put after it: the whole is not in the tables)
     std::string detail = Tr(info.description);
     if (!feature.note.empty()) {
@@ -7269,6 +7286,7 @@ void App::feature_row(float width, const FeatureRow& feature, Set set, Offered o
             menu_choices(width, feature, offered(feature), [&](const std::vector<bool>& to) { set_offered(feature, to); });
         }
     }
+    ImGui::PopID();
     ImGui::PopID();
 }
 
