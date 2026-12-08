@@ -228,7 +228,13 @@ float animate(ImGuiID id, float target, float rate) {
 }
 
 void set_value(ImGuiID id, float value) {
-    g_values[id] = value;
+    // (only a change is drawn: the update banner sets its hidden slide to 0 every frame, and drawing for that kept the
+    // launcher at the screen's rate all the time, behind a game too)
+    auto [it, inserted] = g_values.try_emplace(id, value);
+    if (!inserted && it->second == value) {
+        return;
+    }
+    it->second = value;
     g_animating = true;
 }
 

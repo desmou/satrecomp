@@ -9,11 +9,18 @@
 
 #include <zlib.h>
 
+#ifdef RECOMP_ARCHIVE_RAR
+// (libarchive's, by their full paths: its archive.h has this one's name)
+#include RECOMP_LIBARCHIVE_H
+#include RECOMP_LIBARCHIVE_ENTRY_H
+#endif
+
 #include <algorithm>
 #include <cctype>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <map>
 #include <mutex>
 
 #ifdef _WIN32
@@ -24,15 +31,22 @@ namespace recomp {
 
 namespace {
 
-FILE *OpenRead(const std::string &path) {
 #ifdef _WIN32
+std::wstring Wide(const std::string &path) {
     const int length = MultiByteToWideChar(CP_UTF8, 0, path.c_str(), -1, nullptr, 0);
     if (length <= 0) {
-        return nullptr;
+        return {};
     }
     std::wstring wide(static_cast<size_t>(length), L'\0');
     MultiByteToWideChar(CP_UTF8, 0, path.c_str(), -1, wide.data(), length);
-    return _wfopen(wide.c_str(), L"rb");
+    return wide;
+}
+#endif
+
+FILE *OpenRead(const std::string &path) {
+#ifdef _WIN32
+    const std::wstring wide = Wide(path);
+    return wide.empty() ? nullptr : _wfopen(wide.c_str(), L"rb");
 #else
     return fopen(path.c_str(), "rb");
 #endif
@@ -182,7 +196,16 @@ struct Archive::State {
     mutable Byte *unpacked = nullptr;
     mutable size_t unpackedSize = 0;
 
+    // rar: whether it is solid; its reader, open at the header after the `rarNext`th; a solid one's files unpacked on
+    // the way to one asked for (by index)
+    bool solid = false;
+    void *rar = nullptr; // (libarchive's struct archive)
+    size_t rarNext = 0;
+    std::map<size_t, std::vector<uint8_t>> kept;
+    void CloseRar();
+
     ~State() {
+        CloseRar();
         if (unpacked) {
             ISzAlloc_Free(&kAlloc, unpacked);
         }
@@ -347,7 +370,153 @@ bool ReadZip(const std::string &path, const Archive::State::ZipEntry &z, uint64_
     return false; // (bzip2, deflate64, zstd...: not supported)
 }
 
+// The rar's signatures: RAR 1.5-4's, RAR 5's
+const uint8_t kRar4[7] = {'R', 'a', 'r', '!', 0x1A, 0x07, 0x00};
+const uint8_t kRar5[8] = {'R', 'a', 'r', '!', 0x1A, 0x07, 0x01, 0x00};
+
+#ifdef RECOMP_ARCHIVE_RAR
+// Whether a rar is solid, from its main header (a rar's start, `head`); true when it cannot be told (so its files are
+// kept as they are passed: only memory)
+bool RarSolid(const uint8_t *head, size_t got) {
+    if (got >= 12 && memcmp(head, kRar4, 7) == 0) {
+        // (the header's CRC16, its type, 0x73 the main header, its flags: 0x0008 solid)
+        return head[9] != 0x73 || (Le16(&head[10]) & 0x0008) != 0;
+    }
+    if (got < 12 || memcmp(head, kRar5, 8) != 0) {
+        return true;
+    }
+    // (the header's CRC32, then numbers of 7 bits a byte: its size, its type (1, the main header), its flags, the sizes
+    // of its extra area and data when its flags say so, then the archive's flags: 0x0004 solid)
+    size_t at = 12;
+    auto number = [&](uint64_t &value) {
+        value = 0;
+        for (int shift = 0; at < got && shift < 64; shift += 7) {
+            const uint8_t b = head[at++];
+            value |= static_cast<uint64_t>(b & 0x7F) << shift;
+            if (!(b & 0x80)) {
+                return true;
+            }
+        }
+        return false;
+    };
+    uint64_t size, type, flags, skip, archiveFlags;
+    if (!number(size) || !number(type) || type != 1 || !number(flags)) {
+        return true;
+    }
+    if (((flags & 1) && !number(skip)) || ((flags & 2) && !number(skip)) || !number(archiveFlags)) {
+        return true;
+    }
+    return (archiveFlags & 0x0004) != 0;
+}
+
+struct archive *OpenRar(const std::string &path) {
+    struct archive *a = archive_read_new();
+    if (!a) {
+        return nullptr;
+    }
+    archive_read_support_format_rar(a);
+    archive_read_support_format_rar5(a);
+#ifdef _WIN32
+    const int result = archive_read_open_filename_w(a, Wide(path).c_str(), size_t(1) << 16);
+#else
+    const int result = archive_read_open_filename(a, path.c_str(), size_t(1) << 16);
+#endif
+    if (result != ARCHIVE_OK) {
+        archive_read_free(a);
+        return nullptr;
+    }
+    return a;
+}
+
+// A rar's entry that is a file with data (not a folder, a link or a hard link to another of its files)
+bool RarFile(struct archive_entry *ae) {
+    // (a link's target asked for in each form: one not in this system's character set is not given in its own)
+    const bool hardlink = archive_entry_hardlink(ae) || archive_entry_hardlink_utf8(ae) || archive_entry_hardlink_w(ae);
+    const bool symlink = archive_entry_symlink(ae) || archive_entry_symlink_utf8(ae) || archive_entry_symlink_w(ae);
+    return archive_entry_filetype(ae) == AE_IFREG && !hardlink && !symlink;
+}
+
+// The file at the reader's place unpacked whole (with `data` null: its CRC32 and size worked out, nothing kept)
+bool RarData(struct archive *a, std::vector<uint8_t> *data, uint32_t *crc, uint64_t *size) {
+    static thread_local std::vector<uint8_t> buffer(size_t(1) << 20);
+    uLong sum = crc32(0, nullptr, 0);
+    uint64_t total = 0;
+    if (data) {
+        data->clear();
+    }
+    for (;;) {
+        const la_ssize_t got = archive_read_data(a, buffer.data(), buffer.size());
+        if (got < 0) {
+            return false; // (damaged, a CRC that is not the rar's, encrypted, a method not supported)
+        }
+        if (got == 0) {
+            break;
+        }
+        if (data) {
+            data->insert(data->end(), buffer.begin(), buffer.begin() + got);
+        } else {
+            sum = crc32(sum, buffer.data(), static_cast<uInt>(got));
+        }
+        total += static_cast<uint64_t>(got);
+        if (total > (uint64_t(1) << 40)) {
+            return false;
+        }
+    }
+    if (crc) {
+        *crc = static_cast<uint32_t>(sum);
+    }
+    if (size) {
+        *size = total;
+    }
+    return true;
+}
+
+// A rar's list of files, each unpacked to work out its CRC32
+bool ListRar(const std::string &path, std::vector<Archive::Entry> &entries) {
+    struct archive *a = OpenRar(path);
+    if (!a) {
+        return false;
+    }
+    struct archive_entry *ae = nullptr;
+    size_t ordinal = 0;
+    int result;
+    while ((result = archive_read_next_header(a, &ae)) == ARCHIVE_OK || result == ARCHIVE_WARN) {
+        const size_t at = ordinal++;
+        if (!RarFile(ae)) {
+            continue;
+        }
+        Archive::Entry e;
+        const char *name = archive_entry_pathname_utf8(ae);
+        if (!name) {
+            name = archive_entry_pathname(ae);
+        }
+        e.name = name ? name : "";
+        e.size = archive_entry_size_is_set(ae) && archive_entry_size(ae) > 0 ? static_cast<uint64_t>(archive_entry_size(ae)) : 0;
+        e.index = at;
+        uint64_t size = 0;
+        e.hasCrc = RarData(a, nullptr, &e.crc, &size) && size == e.size;
+        if (!e.hasCrc) {
+            e.crc = 0;
+        }
+        entries.push_back(e);
+    }
+    archive_read_free(a);
+    // (the end, or a damaged archive past its first files: those are listed, and the rest is the reads' to report)
+    return result == ARCHIVE_EOF || !entries.empty();
+}
+#endif
+
 } // namespace
+
+void Archive::State::CloseRar() {
+#ifdef RECOMP_ARCHIVE_RAR
+    if (rar) {
+        archive_read_free(static_cast<struct archive *>(rar));
+    }
+#endif
+    rar = nullptr;
+    rarNext = 0;
+}
 
 bool Archive::Open(const std::string &file) {
     path = file;
@@ -358,10 +527,22 @@ bool Archive::Open(const std::string &file) {
     if (!f) {
         return false;
     }
-    uint8_t magic[6] = {};
+    uint8_t magic[64] = {};
     const size_t got = fread(magic, 1, sizeof(magic), f);
+    if ((got >= 7 && memcmp(magic, kRar4, 7) == 0) || (got >= 8 && memcmp(magic, kRar5, 8) == 0)) {
+        fclose(f);
+#ifdef RECOMP_ARCHIVE_RAR
+        state->solid = RarSolid(magic, got);
+        if (ListRar(file, entries)) {
+            kind = Kind::Rar;
+            return true;
+        }
+        entries.clear();
+#endif
+        return false;
+    }
     static const uint8_t kSevenZip[6] = {'7', 'z', 0xBC, 0xAF, 0x27, 0x1C};
-    if (got == 6 && memcmp(magic, kSevenZip, 6) == 0) {
+    if (got >= 6 && memcmp(magic, kSevenZip, 6) == 0) {
         static std::once_flag crcTable;
         std::call_once(crcTable, [] { CrcGenerateTable(); });
         State &s = *state;
@@ -424,6 +605,51 @@ bool Archive::Read(const Entry &e, std::vector<uint8_t> &data) const {
             return false;
         }
         data.assign(s.unpacked + offset, s.unpacked + offset + size);
+    } else if (kind == Kind::Rar) {
+#ifdef RECOMP_ARCHIVE_RAR
+        State &s = *state;
+        std::lock_guard<std::mutex> hold(s.lock);
+        const auto kept = s.kept.find(e.index);
+        if (kept != s.kept.end()) {
+            data = kept->second;
+        } else {
+            // (read on from where the reader is, else from the start; a solid rar's files kept on the way)
+            if (!s.rar || s.rarNext > e.index) {
+                s.CloseRar();
+                s.rar = OpenRar(path);
+                if (!s.rar) {
+                    return false;
+                }
+            }
+            struct archive *a = static_cast<struct archive *>(s.rar);
+            for (;;) {
+                struct archive_entry *ae = nullptr;
+                const int result = archive_read_next_header(a, &ae);
+                if (result != ARCHIVE_OK && result != ARCHIVE_WARN) {
+                    s.CloseRar();
+                    return false;
+                }
+                const size_t at = s.rarNext++;
+                if (at == e.index) {
+                    if (!RarData(a, &data, nullptr, nullptr)) {
+                        s.CloseRar();
+                        return false;
+                    }
+                    break;
+                }
+                if (s.solid && RarFile(ae)) {
+                    std::vector<uint8_t> passed;
+                    if (!RarData(a, &passed, nullptr, nullptr)) {
+                        s.CloseRar();
+                        return false;
+                    }
+                    s.kept[at] = std::move(passed);
+                }
+            }
+        }
+#else
+        return false;
+#endif
     } else {
         return false;
     }
@@ -584,7 +810,7 @@ std::unique_ptr<ArchiveFile> Archive::OpenFile(const Entry &e) const {
             file->size = e.size;
             return file;
         }
-    } else if (kind != Kind::SevenZip) {
+    } else if (kind != Kind::SevenZip && kind != Kind::Rar) {
         return nullptr;
     }
     auto file = std::make_unique<WholeFile>();
@@ -603,6 +829,11 @@ void Archive::Forget() const {
         state->unpacked = nullptr;
         state->unpackedSize = 0;
         state->block = 0xFFFFFFFF;
+    }
+    if (state && kind == Kind::Rar) {
+        // (the reader stays where it is: the next file read is most often the next one in the rar)
+        std::lock_guard<std::mutex> hold(state->lock);
+        state->kept.clear();
     }
 }
 
