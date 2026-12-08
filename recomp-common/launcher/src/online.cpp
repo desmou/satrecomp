@@ -252,7 +252,7 @@ std::vector<RoomPlayer> Players(const std::string& json, const char* key) {
     return players;
 }
 
-// {"matches":[{"game","title","version","code","name","waiting"}, ...]}: the lobby's list in the service's answer (cps2recomp's
+// {"matches":[{"game","title","version","code","name","waiting","ping"}, ...]}: the lobby's list in the service's answer (cps2recomp's
 // online/), alone or in a waiting room check-in's
 std::vector<OpenMatch> Matches(const std::string& json) {
     std::vector<OpenMatch> matches;
@@ -263,6 +263,8 @@ std::vector<OpenMatch> Matches(const std::string& json) {
         match.waiting = waiting != std::string::npos && waiting < end ? std::atoi(json.c_str() + waiting + 10) : 0;
         const size_t watching = json.find("\"watching\":true", at);
         match.watching = watching != std::string::npos && watching < end;
+        const size_t ping = json.find("\"ping\":", at);
+        match.ping = ping != std::string::npos && ping < end ? std::atoi(json.c_str() + ping + 7) : -1;
         if (!match.code.empty()) {
             matches.push_back(match);
         }

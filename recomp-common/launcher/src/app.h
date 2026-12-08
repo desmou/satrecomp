@@ -98,6 +98,7 @@ private:
         std::string id;                  // a collection's game's (a port's: "")
         std::string name;                // its name; its player folder is named by it
         std::string genre;               // a collection's game's genre (launcher::CollectionGame::genre), or ""
+        std::string cover_name;          // (launcher::CollectionGame::cover_name, or "": its name)
         std::string series;              // a collection's game's series (launcher::CollectionGame::series), or ""
         std::string released, hardware;  // (launcher::CollectionGame's: for sorting and the hardware choice)
         std::string mod_of;              // the id of the game it is a mod or a version of (launcher::CollectionGame::mod_of,
@@ -169,6 +170,12 @@ private:
     bool in_launcher(const recomp::FeatureInfo& info) const;
     void board_card(size_t which, float width);
     void controller_features_card(float width);
+    // A Controllers page feature (Description::controller_features); a game that keeps its own of them, not every
+    // game's ([games] own_controls; `feature` "": whether it does at all), and making it so or not
+    bool controller_feature(const std::string& name) const;
+    bool own_controls(const Slot& one, const std::string& feature) const;
+    void set_own_controls(Slot& one, bool own);
+    size_t controls_for_ = static_cast<size_t>(-1);  // (the Controllers page's Set for: a game, or past the list for every game)
     bool feature_shown(const Slot& one, size_t feature);
     // ... and which of its choices the port's choice_shown leaves out (empty: none)
     std::vector<bool> hidden_choices(const Slot& one, size_t feature);
@@ -177,12 +184,18 @@ private:
     // The collection's games that have a page of their own (their program here, their file chosen and usable), in
     // the player's order
     std::vector<size_t> titled() const;
+    std::vector<size_t> by_name(std::vector<size_t> games) const;
     // With "Only the games you have" on (launcher.ini [games] installed_only) and at least one game set up, the
     // Games, Features and Controllers pages leave out the collection's games whose file has not been chosen
     bool installed_only() const;
     // A collection's game on those pages: in this build and, with installed_only(), its file chosen (being
     // checked, or usable)
     bool shown(size_t which) const;
+    // The player's favourite games (the star in the Games tab's pane; launcher.ini [games] favorites, ids with a space
+    // between): a version or mod is its game's
+    std::string favorite_id(size_t which) const;
+    bool favorite(size_t which) const;
+    void set_favorite(size_t which, bool on);
     // The collection's pages before its games': Games, Features, Controllers and, with modes for it, Multi game
     int fixed_pages() const;
     // A collection's games in the player's order: launcher.ini, [games] order (their ids; a game not in it comes
@@ -240,6 +253,7 @@ private:
     std::vector<size_t> with_mods(const std::vector<size_t>& list) const;
     bool mods_open(const std::string& id) const;
     void open_mods(const std::string& id, bool open);
+    void open_to(size_t which);  // (its series and its game's mods opened, so that its row and its page are there)
     // A change to the sidebar's rows (a series opened or closed, a game moved), the page shown staying the one it was
     // (a game's in a series that closes: the series')
     void keep_page(const std::function<void()>& change);
@@ -250,7 +264,8 @@ private:
     // Game file.
     void choose_game_file(size_t which);
     // (`starting`: the launcher's start: checked behind the window, whatever check_on_thread says)
-    void use_game_file(size_t which, const std::string& path, bool starting = false);
+    // (`checked`: the file's check, done already)
+    void use_game_file(size_t which, const std::string& path, bool starting = false, const launcher::FileCheck* checked = nullptr);
     void clear_game_file(size_t which);
     // A file the folder the download was unpacked to had for a game, its check already done: its file, unless the
     // player chose one meanwhile, or the game's is usable (Description::find_beside)
@@ -304,6 +319,7 @@ private:
     void bind(int player, bool gamepad, int action, SDL_Scancode key, recomp::PadInput input);
     void save_bindings();
     void write_bindings(Slot& slot, const recomp::BindTable& table, const recomp::Bindings& bindings);
+    void bindings_after_game(size_t which);  // (its menu's Set up buttons: what it left is the layout now)
     bool capture(const SDL_Event& event);
 
     // The game file chosen with a gamepad: a list of folders and files in the launcher's own window.
@@ -365,9 +381,13 @@ private:
     void online_page(float width);
     void community_card(float width, const char* url, const char* title, const char* detail, const char* button);
     void load_online();
-    // How often the lobby is fetched and the waiting room checked in at (ms): every 3 seconds, or 10 while the launcher
-    // isn't the window in front (a player in the room is gone 15 seconds after their last check-in: online/)
+    // How often the lobby is fetched and the waiting room checked in at (ms): every 3 seconds (or 5 or 10, the player's
+    // [online] refresh), at least 10 while the launcher isn't the window in front (a player in the room is gone 15
+    // seconds after their last check-in: online/). With refresh 0 (Off) the room is still checked in at every 10, but
+    // the lists shown are fetched again only by Refresh (refresh_lists)
     Uint64 online_every() const;
+    int online_refresh() const;  // (seconds: 0, 3, 5 or 10)
+    void refresh_lists();
     // The lobby's list from `url`, fetched again every online_every() while it is shown; the Online page's comes with the
     // waiting room's check-in instead (one request), from a service that gives it
     void follow_lobby(const std::string& url);
@@ -457,6 +477,17 @@ private:
     std::filesystem::path scene_opened_;                 // (the scene being opened)
     std::string scene_error_;
     size_t replay_slot_ = std::string::npos;             // (the game last started with a replay: why it did not start)
+    // A replay being made into a video (Collection::export_argument), by its game's program with no window: one at a time
+    struct Exporting {
+        size_t slot = std::string::npos;  // (npos: none)
+        std::filesystem::path replay, video;
+        int percent = 0;
+        Uint64 read = 0;                  // (when its log was last read for how far it is)
+    };
+    Exporting exporting_;
+    std::map<std::filesystem::path, bool> videos_made_;  // (a replay's video there or not, as last looked: forgotten when lists change)
+    static std::filesystem::path replay_video(const std::filesystem::path& replay);
+    void export_button(const SavedReplay& one, bool running);
     std::map<std::filesystem::path, SDL_Texture*> scene_pictures_;  // (nullptr: can't be read)
     void language_card(float width);
     // Start up (startup.h): open with the computer, full screen, straight into a game; the computer restarted or shut
@@ -524,10 +555,14 @@ private:
     std::map<std::string, long long> played_;      // (a game's id: its log's time, for Last played; 0: never played)
     double played_checked_ = 0;
     std::string library_series_;  // (a series' name, kOtherSeries, or empty: every game)
+    bool library_favorites_ = false;  // (the Favorites pill: only the games starred)
     bool library_mods_ = false;   // (the Has mods pill: only the games with a mod, and their mods)
     std::map<std::string, std::string> search_choice_;  // (a game's id: its version or mod the search found by name)
     std::vector<std::string> listed_series_;  // (the series the Library has pills for, as last drawn)
     static constexpr const char* kOtherSeries = "\x01other";  // (the Other pill: the games in none of those)
+    // (the Start up card's Start a game, [launcher] start_game: another game each time, of all or of the favourites)
+    static constexpr const char* kRandomGame = "*random";
+    static constexpr const char* kRandomFavorite = "*favorite";
     void library_links(float width);  // (the community's and the code's links, as text)
     struct Picture {
         std::filesystem::path path;
@@ -536,10 +571,26 @@ private:
         SDL_Texture* behind = nullptr;  // (a title's: it blurred, for the rest of the tile)
         int w = 0, h = 0;
         bool title = false;  // (the game's title, Collection::title_picture: shown whole)
+        bool whole = false;  // (shown whole on it blurred: a title, or a game's picture with Pictures > Cover and no cover)
+        bool cover = false;  // (the game's cover, covers.h)
+        bool wide = false;   // (a cover far wider than 2:3: shown whole as well)
         Uint64 looked = 0;
     };
     std::map<std::string, Picture> pictures_;
     bool title_pictures() const;
+    bool cover_pictures() const;  // (Filter & Sort > Pictures > Cover: tall tiles, covers.h)
+    int cover_choice(const std::string& id) const;  // (the game's cover chosen in its pane, from 0)
+    int covers_to_choose(const Slot& game) const;   // (how many it has to choose from: 0 or 1, no choice)
+    // Covers (covers.h): the Tools tab's card, and the download of the others (Collection::covers_url) on a thread of its own, a game at a time
+    void covers_card(float width);
+    void start_covers(bool again);
+    void covers_step();
+    std::thread covers_thread_;
+    bool covers_asked_ = false;  // (downloaded once a run by itself, the first time the Library shows covers)
+    std::atomic<bool> covers_running_{false}, covers_stop_{false};
+    int covers_seen_ = -1;  // (covers_done_ when the tiles last looked again)
+    std::atomic<int> covers_done_{0}, covers_got_{0}, covers_missing_{0}, covers_total_{0};
+    std::string covers_note_;  // (under mutex_: how the last fetch ended, or why it stopped)
     std::filesystem::path folder_;          // the player's (a collection's: its own, with its launcher.ini)
     recomp::Ini prefs_;     // launcher.ini: where each game's file is, the Display switches
     std::filesystem::path program_folder_;  // the launcher's
@@ -560,16 +611,17 @@ private:
     int picked_choice_ = -1;  // (under mutex_) the Sound card's folder the dialog was for (-1: none)
     std::atomic<bool> finding_{false};  // looking in a folder for the games' files
     std::thread finder_;
-    std::vector<std::pair<size_t, std::string>> found_;  // (under mutex_) what it found: (game, file)
-    bool found_ready_ = false;                          // (under mutex_)
-    std::string find_message_;
-
-    // The folder the download was unpacked to, looked in for the games that have no file (Description::find_beside)
+    // A game's file found on a thread, with its check
     struct FoundBeside {
         size_t which;
         std::string path;
         launcher::FileCheck file;  // (the game's own check's, done on that thread)
     };
+    std::vector<FoundBeside> found_;  // (under mutex_) what it found
+    bool found_ready_ = false;        // (under mutex_)
+    std::string find_message_;
+
+    // The folder the download was unpacked to, looked in for the games that have no file (Description::find_beside)
     std::atomic<bool> beside_wanted_{false};  // (a game's description has find_beside)
     std::atomic<bool> beside_started_{false};
     std::atomic<bool> beside_running_{false};  // (until frame() has taken what it found)
@@ -617,6 +669,7 @@ private:
     std::future<launcher::Room> room_fetch_;
     launcher::Room room_;
     Uint64 room_at_ = 0;
+    bool lists_asked_ = false;  // (Refresh pressed, the lists' refresh Off: the next lobby list and room players shown)
     bool room_in_ = false;
     bool room_lists_ = true; // (the check-in brings the Online page's lobby list too: until a service answers without it)
     std::vector<std::string> room_answered_;
@@ -627,7 +680,8 @@ private:
     bool relaunched_ = false;  // (the new version has been started: this one quits)
 #endif
     bool start_game_pending_ = false;  // (the Start up card's game, to start when the launcher opens)
-    int power_armed_ = 0;              // (the Start up card's Restart (1) or Shut down (2) pressed once: they want a second)
+    int power_armed_ = 0;              // (the Start up card's Restart (1) or Shut down (2), or the top bar's Shut down (3),
+                                       // pressed once: they want a second)
     std::string startup_error_;        // (why the Start up card's last change did not take)
     int selected_pad_ = 0;
     SDL_JoystickID testing_pad_ = 0;  // (testing_pad())

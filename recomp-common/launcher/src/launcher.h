@@ -274,7 +274,8 @@ struct Description {
     // whole folder should keep what it found.
     std::function<std::vector<std::filesystem::path>(const std::filesystem::path &install_folder)> find_beside;
     // Optional, for a collection: where in a folder the player chose this game's file may be (the names a
-    // collection of such files gives it), tried in turn with `check`
+    // collection of such files gives it), tried in turn with `check`. Asked for that folder and for each folder in it
+    // (folders.h, FoldersWithin), so the sets may be sorted into folders of their own.
     std::function<std::vector<std::filesystem::path>(const std::filesystem::path &folder)> candidates;
 
     // The game's arguments
@@ -354,6 +355,10 @@ struct CollectionGame {
     // has the patched set's checksums, not the patch), or nullptr. Shown with it in the Library's pane.
     const char *mod_author = nullptr;
     const char *mod_url = nullptr;
+    // Its cover's file name at Collection::covers_url, without ".png" ("Final Fight (World)"; covers.h), or nullptr: none
+    // is downloaded for it. Several, apart by "||", are each downloaded, for the player to choose from in the game's pane
+    // (the first is shown until they do). A mod or a version shows its game's cover.
+    const char *cover_name = nullptr;
 };
 
 // A choice of a multi-game mode's: a row of its card on the Multi game page, kept in launcher.ini under
@@ -426,6 +431,11 @@ struct Collection {
     // has Pictures, Last screen or Title screen, and with Title screen a game's tile shows it where it is there (whole,
     // its pixels' shape from the side-art.txt beside it). nullptr: no such choice.
     const char *title_picture = nullptr;
+    // Covers (covers.h): where the games' covers are downloaded from for the player, a game's CollectionGame::cover_name
+    // and ".png" after it ("https://raw.githubusercontent.com/libretro-thumbnails/MAME/master/Named_Boxarts/"), and what
+    // the Tools tab's Covers card calls that place ("the libretro project's arcade flyers"). nullptr: the player's own alone.
+    const char *covers_url = nullptr;
+    const char *covers_from = "";
     const char *find_title = "";  // the row that looks in a folder for every game's file, and what it says
     const char *find_detail = "";
     std::vector<CollectionGame> games;
@@ -463,6 +473,11 @@ struct Collection {
     // before the path of the one its game is started with. None: no such card.
     std::function<std::vector<SavedReplay>(const std::filesystem::path &saves)> replays;
     const char *replay_argument = nullptr; // "--match-replay"
+    // ... and the one after it that makes the match into a video instead, with no window, the game's picture alone, the
+    // path of the MP4 after it (in the saves folder's videos/, named as the replay is): an Export button beside Watch.
+    // The program prints "export: FRAME/FRAMES" lines as it goes, for the button to show how far it is, and leaves no
+    // file unless the video was all made. nullptr: no such button.
+    const char *export_argument = nullptr; // "--export-video"
     const char *replays_hint = "";
     // The category of the features the Online page shows too, as the Features page does (what a match shows: the
     // ping...), or nullptr

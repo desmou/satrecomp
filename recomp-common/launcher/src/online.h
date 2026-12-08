@@ -26,6 +26,7 @@ struct OpenMatch {
     std::string name;
     int waiting = 0; // (seconds)
     bool watching = false; // running match: Watch instead of Join
+    int ping = -1; // (ms, the service's guess from how far apart the two players are; -1: it couldn't say)
 };
 // The lobby's list, fetched from `url` with the system's curl (blocks: for another thread); false if there was no
 // answer

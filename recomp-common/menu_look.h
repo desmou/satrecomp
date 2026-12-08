@@ -1,0 +1,192 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Copyright (C) 2026 Tommy McLeroy. Part of recomp-common: https://github.com/tmcleroy/recomp-common
+//
+// The tabbed menu's look (its window look and its CRT look: sizes, colours, the host's font or the dot font), shared
+// with what draws over the game in the menu's place (button_panel.h) so that it looks like the menu. Header only.
+#pragma once
+
+#include "menu.h"
+#include "text.h"
+
+#include <algorithm>
+#include <cmath>
+#include <cstdint>
+#include <string>
+#include <vector>
+
+namespace recomp::menu_look {
+using text::Canvas;
+using text::Color;
+
+inline uint32_t Packed(Color c) {
+    return static_cast<uint32_t>(c.a) << 24 | static_cast<uint32_t>(c.b) << 16 | static_cast<uint32_t>(c.g) << 8 | c.r;
+}
+
+// A rectangle with its corners rounded by r
+inline void FillRound(const Canvas &canvas, float x, float y, float w, float h, float r, Color c) {
+    r = std::min({r, w / 2, h / 2});
+    if (r < 1) {
+        canvas.Fill(x, y, w, h, c);
+        return;
+    }
+    const int rows = static_cast<int>(std::ceil(r));
+    for (int i = 0; i < rows; i++) {
+        const float dy = r - (i + 0.5f);
+        const float inset = r - std::sqrt(std::max(r * r - dy * dy, 0.0f));
+        canvas.Fill(std::round(x + inset), y + i, std::round(w - 2 * inset), 1, c);
+        canvas.Fill(std::round(x + inset), y + h - i - 1, std::round(w - 2 * inset), 1, c);
+    }
+    canvas.Fill(x, y + rows, w, h - 2 * rows, c);
+}
+
+// A frame of thickness t inside the rectangle
+inline void Ring(const Canvas &canvas, float x, float y, float w, float h, float t, Color c) {
+    canvas.Fill(x, y, w, t, c);
+    canvas.Fill(x, y + h - t, w, t, c);
+    canvas.Fill(x, y + t, t, h - 2 * t, c);
+    canvas.Fill(x + w - t, y + t, t, h - 2 * t, c);
+}
+
+// Text in the host's font or the dot font: sizes are the dot font's dots (a capital is 7 of them)
+struct Type {
+    const Canvas &canvas;
+    const recomp::MenuFont *font;
+    float Width(const std::string &s, float dot) const {
+        return font ? font->Width(s.c_str(), 7 * dot) : text::TextWidth(s.c_str(), dot);
+    }
+    void Draw(float x, float y, float dot, Color c, const std::string &s) const {
+        if (font) {
+            font->Draw(canvas.pixels, canvas.width, canvas.height, x, y, 7 * dot, Packed(c), s.c_str());
+        } else {
+            canvas.Chars(std::round(x), std::round(y), dot, s.c_str(), s.size(), c);
+        }
+    }
+    // Lines of at most `width`, broken at spaces
+    std::vector<std::string> Wrap(const std::string &s, float dot, float width) const {
+        std::vector<std::string> lines;
+        std::string line;
+        size_t at = 0;
+        while (at < s.size()) {
+            size_t end = s.find(' ', at);
+            if (end == std::string::npos) {
+                end = s.size();
+            }
+            const std::string word = s.substr(at, end - at);
+            const std::string longer = line.empty() ? word : line + " " + word;
+            if (!line.empty() && Width(longer, dot) > width) {
+                lines.push_back(line);
+                line = word;
+            } else {
+                line = longer;
+            }
+            at = end + 1;
+        }
+        if (!line.empty()) {
+            lines.push_back(line);
+        }
+        return lines;
+    }
+    // Cut short with ".." to fit `width`
+    std::string Fit(std::string s, float dot, float width) const {
+        if (Width(s, dot) <= width) {
+            return s;
+        }
+        while (s.size() > 1 && Width(s + "..", dot) > width) {
+            s.pop_back();
+            while (s.size() > 1 && (static_cast<unsigned char>(s.back()) & 0xC0) == 0x80) {
+                s.pop_back();
+            }
+        }
+        return s + "..";
+    }
+};
+
+// In capitals (the CRT look's): ASCII's letters and Latin-1's accented ones (UTF-8 C3 A0-BE, but for the sign of
+// division, F7)
+inline std::string Capitals(std::string s) {
+    for (size_t i = 0; i < s.size(); i++) {
+        const unsigned char c = static_cast<unsigned char>(s[i]);
+        if (c >= 'a' && c <= 'z') {
+            s[i] = static_cast<char>(c - 'a' + 'A');
+        } else if (c == 0xC3 && i + 1 < s.size()) {
+            const unsigned char next = static_cast<unsigned char>(s[i + 1]);
+            if (next >= 0xA0 && next <= 0xBE && next != 0xB7) {
+                s[i + 1] = static_cast<char>(next - 0x20);
+            }
+            i++;
+        }
+    }
+    return s;
+}
+
+// A look: its sizes and colours. Everything else is the same in both.
+struct Look {
+    bool crt;
+    float u;          // a unit: a pixel of the window look at 720 lines, a board pixel of the CRT look
+    float dot, small; // the dot font's dot for the rows and for the small text
+    float rowHeight, headingHeight, barHeight, tabsHeight, footHeight;
+    Color shade, panel, strip, line, textColor, dim, accent, onAccent, value, changed, danger, dangerFill, focusFill, pane;
+};
+
+inline Look WindowLook(int width, int height) {
+    // (as the height allows, and no larger than a narrow width allows: a stood-up picture's narrow one)
+    const float u = std::max(std::min(height / 720.0f, width / 800.0f), 0.5f);
+    Look look{};
+    look.crt = false;
+    look.u = u;
+    look.dot = std::max(1.0f, std::round(2 * u));
+    look.small = look.dot;
+    look.rowHeight = 38 * u;
+    look.headingHeight = 30 * u;
+    look.barHeight = 60 * u;
+    look.tabsHeight = 48 * u;
+    look.footHeight = 40 * u;
+    look.shade = {7, 9, 12, 170};
+    look.panel = {13, 16, 22, 246};
+    look.strip = {15, 19, 26, 255};
+    look.line = {37, 44, 56, 255};
+    look.textColor = {232, 236, 242, 255};
+    look.dim = {141, 151, 168, 255};
+    look.accent = {124, 196, 255, 255};
+    look.onAccent = {8, 17, 28, 255};
+    look.value = {159, 211, 255, 255};
+    look.changed = {124, 196, 255, 255};
+    look.danger = {240, 176, 168, 255};
+    look.dangerFill = {92, 38, 36, 255};
+    look.focusFill = {26, 36, 49, 255};
+    look.pane = {15, 19, 26, 255};
+    return look;
+}
+
+inline Look CrtLook(int width, int height) {
+    // (whole board pixels: a 224 or 240 line screen has 1, a picture made twice the board's 2; a stood-up
+    // picture's narrow width counts too)
+    const float u = std::max(1.0f, std::floor(std::min(height / 224.0f, width / 288.0f)));
+    Look look{};
+    look.crt = true;
+    look.u = u;
+    look.dot = u;
+    look.small = u;
+    look.rowHeight = 11 * u;
+    look.headingHeight = 9 * u;
+    look.barHeight = 14 * u;
+    look.tabsHeight = 16 * u;
+    look.footHeight = 13 * u;
+    look.shade = {0, 0, 0, 110};
+    look.panel = {16, 24, 74, 255}; // (navy: a white field blooms on a CRT)
+    look.strip = {27, 38, 104, 255};
+    look.line = {44, 58, 150, 255};
+    look.textColor = {244, 244, 244, 255};
+    look.dim = {143, 155, 214, 255};
+    look.accent = {255, 210, 63, 255};
+    look.onAccent = {16, 24, 74, 255};
+    look.value = {127, 227, 255, 255};
+    look.changed = {255, 210, 63, 255};
+    look.danger = {255, 154, 138, 255};
+    look.dangerFill = {150, 40, 32, 255};
+    look.focusFill = {255, 210, 63, 255};
+    look.pane = {16, 24, 74, 255};
+    return look;
+}
+
+} // namespace recomp::menu_look

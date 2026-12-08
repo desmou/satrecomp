@@ -273,6 +273,9 @@ public:
     void SetFont(const MenuFont *font) {
         m_font = font;
     }
+    const MenuFont *Font() const {
+        return m_font;
+    }
     bool Tabbed() const {
         return !m_config.tabs.empty();
     }
