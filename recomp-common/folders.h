@@ -14,7 +14,11 @@
 
 #include <cstdlib>
 #include <filesystem>
+#include <algorithm>
+#include <set>
 #include <string>
+#include <system_error>
+#include <vector>
 
 namespace recomp {
 
@@ -73,6 +77,55 @@ inline std::string FolderName(const std::string &name, bool windows = kWindowsNa
         folder.pop_back();
     }
     return folder.empty() ? "_" : folder;
+}
+
+// A folder the player chose to look in for their files (a collection's ROM sets, say), with the folders in it: the
+// folder first, then the folders in it, a level at a time, each level by name (CPS2, CPS2 HACKS, then what is in
+// those), down to `depth` levels below it and no more than `limit` folders in all (one chosen too high up, a whole
+// drive, stays quick). Hidden folders (a name starting with a dot) and an app bundle's insides are left out; a
+// folder reached twice (a link back up) is listed once. Nothing is read but the folders' names.
+inline std::vector<std::filesystem::path> FoldersWithin(const std::filesystem::path &folder, int depth = 3, size_t limit = 500) {
+    std::vector<std::filesystem::path> list;
+    std::set<std::filesystem::path> seen;
+    std::error_code error;
+    if (!std::filesystem::is_directory(folder, error)) {
+        return list;
+    }
+    auto first_time = [&](const std::filesystem::path &one) {
+        std::error_code ignored;
+        const std::filesystem::path real = std::filesystem::weakly_canonical(one, ignored);
+        return seen.insert(ignored ? one : real).second;
+    };
+    first_time(folder);
+    list.push_back(folder);
+    size_t level_start = 0;
+    for (int level = 0; level < depth && list.size() < limit; level++) {
+        const size_t level_end = list.size();
+        for (size_t at = level_start; at < level_end && list.size() < limit; at++) {
+            std::vector<std::filesystem::path> within;
+            std::filesystem::directory_iterator each(list[at], std::filesystem::directory_options::skip_permission_denied, error);
+            for (; !error && each != std::filesystem::directory_iterator(); each.increment(error)) {
+                const auto name = each->path().filename().native();  // (char, or wchar_t on Windows)
+                std::error_code ignored;
+                if (name.empty() || name[0] == '.' || each->path().extension() == ".app" || !each->is_directory(ignored)) {
+                    continue;
+                }
+                within.push_back(each->path());
+            }
+            error.clear();
+            std::sort(within.begin(), within.end());
+            for (const std::filesystem::path &one : within) {
+                if (list.size() >= limit) {
+                    break;
+                }
+                if (first_time(one)) {
+                    list.push_back(one);
+                }
+            }
+        }
+        level_start = level_end;
+    }
+    return list;
 }
 
 }  // namespace recomp
