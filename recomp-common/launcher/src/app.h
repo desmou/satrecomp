@@ -350,7 +350,8 @@ private:
     void feature_row(float width, const FeatureRow& feature, Set set, Offered offered, SetOffered set_offered);
     template <typename Set, typename Offered, typename SetOffered>
     void feature_list(float width, const std::vector<FeatureRow>& rows, const char* none, Set set, Offered offered, SetOffered set_offered,
-                      bool whole = true);
+                      bool whole = true, bool search_here = true);
+    void feature_search_box(float width);
     void file_card(size_t which, float width);
     // The versions of a game's file to choose from (FileCheck::versions): the one chosen, and choosing one ("": none)
     static std::string file_version_key(const Slot& one) { return std::string(one.about->file_key) + "_version"; }

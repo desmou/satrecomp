@@ -29,13 +29,12 @@ constexpr const char *kBorderlessChoices[] = {"Full screen", "Borderless window"
 // The feature's description: `keys` is how the port goes full screen while playing ("F11 and Alt+Enter"), `arcade`
 // whether it has an arcade monitor's full screen resolutions
 inline std::string BorderlessDescription(const char *keys = "F11 and Alt+Enter", bool arcade = false) {
-    std::string text = "Full screen: the game takes the screen over. Borderless window: a window with no edges as large as the "
-                       "screen, in its place, for what needs the game in a window: HDR made by the graphics card (NVIDIA RTX HDR), "
-                       "overlays and recorders, switching to other windows at once. The launcher's Full screen";
+    std::string text = "Full screen takes the screen over. Borderless window fills it with an edgeless window, for overlays, "
+                       "recorders and RTX HDR. Used by the launcher's Full screen";
     text += keys && *keys ? std::string(", ") + keys : std::string();
-    text += " go to whichever is chosen.";
+    text += ".";
     if (arcade) {
-        text += " Not with the Arcade monitor's full screen resolutions, which always take the screen over.";
+        text += " The Arcade monitor's modes always take the screen over.";
     }
     return text;
 }
