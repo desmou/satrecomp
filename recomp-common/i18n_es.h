@@ -204,6 +204,9 @@ inline constexpr Entry kSpanish[] = {
     {"With a name, the matches you host are listed in the lobby under it. Without one, they're joined only by their code.", "Con un nombre, las partidas que creas aparecen con él en el lobby. Sin nombre, solo se unen a ellas con su código."},
     {"No game to host yet", "Aún no hay juego para crear partida"},
     {"Choose a game's ROM set on its page first.", "Primero elige el conjunto de ROMs de un juego en su página."},
+    {"{} is already hosting a match. A computer hosts one match at a time (a second one is never reached), so close it first. To play while you wait for someone, host one game with Arcade while waiting on.", "{} ya tiene una partida creada. Un ordenador crea una partida a la vez (a una segunda nadie llega), así que ciérralo primero. Para jugar mientras esperas a alguien, crea una partida en un solo juego con Arcade mientras esperas activado."},
+    {"{} is in an online match: close it first.", "{} está en una partida en línea: ciérralo primero."},
+    {"You're hosting a match in {}. It's listed above for others to join, under your name.", "Tienes una partida creada en {}. Aparece arriba para que otros se unan, con tu nombre."},
     {"In the game chosen. It's listed above for others to join, under your name.", "En el juego elegido. Aparece arriba para que otros se unan, con tu nombre."},
     {"IN A MATCH", "EN UNA PARTIDA"},
     {"INVITATIONS", "INVITACIONES"},
@@ -679,6 +682,14 @@ inline constexpr Entry kSpanish[] = {
     {"Skipped {1}: that button is {2}.", "{1} saltado: ese botón es {2}."},
     {"That controller plays for nobody: choose its player on the launcher's Controllers page.", "Ese mando no es de ningún jugador: elige su jugador en la página Mandos del lanzador."},
     {"Coin", "Moneda"},
+    // (the launcher: whose a setting is)
+    {"THIS GAME ONLY", "SOLO ESTE JUEGO"},
+    {"EVERY GAME", "TODOS LOS JUEGOS"},
+    {"Changes all {} games.", "Cambia los {} juegos."},
+    {"More in Settings", "Más en Ajustes"},
+    {"For every game", "Para todos los juegos"},
+    {"Everything on this page is shared by all {} games. A game's own settings are in the THIS GAME ONLY box beside it in the Library, and in its in-game menu.", "Todo lo de esta página es común a los {} juegos. Los ajustes propios de un juego están en el recuadro SOLO ESTE JUEGO a su lado en la Biblioteca, y en su menú del juego."},
+    {"Training, cheats, stages, the modes and every other option are in the game's own menu while playing (Esc, or the menu button on a gamepad), and what you change there is kept for this game.", "Entrenamiento, trucos, escenarios, los modos y todas las demás opciones están en el menú del propio juego mientras juegas (Esc, o el botón de menú del mando), y lo que cambies allí se guarda para este juego."},
 };
 
 } // namespace recomp::i18n

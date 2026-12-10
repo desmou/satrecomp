@@ -121,6 +121,10 @@ private:
         std::vector<int> values_before;  // its features' values when it was started (a collection's: what its menu changed)
         GameProcess game;                // its program, while it runs (a collection's games can run at once)
         bool was_running = false;
+        // Started to host a match (Online), or to play one it joined: one online match at a time on a machine (a
+        // second host would share the first one's UDP port, and nobody could connect to it)
+        enum class Online { None, Hosting, Joined } online_run = Online::None;
+        bool online_refused = false;  // (play_error says why a match could not be hosted or joined: the Online page shows it)
         std::string play_error;          // why it did not start, or ""
         std::filesystem::path stopped_log;  // its last run stopped with an error: that run's log, kept, or ""
         std::string stopped_reason;      // and what the log says stopped it ("recomp stop: <this>"), or ""
@@ -274,6 +278,9 @@ private:
     void look_beside();
     // (full_screen: the game full screen whatever its Display switch says: the Start up card's game)
     void play(size_t which, const std::vector<std::string>& extra = {}, bool full_screen = false);
+    // Another game of the collection hosting a match, or playing one it joined, while it runs; or nullptr
+    const Slot* online_elsewhere(size_t which) const;
+    std::string online_busy(const Slot& other) const;  // why a match can't be hosted or joined while `other` runs
     // A collection's: every game's file looked for in a folder (on a thread), or a file or folder given to
     // whichever game takes it
     void find_in(const std::string& path);
@@ -578,6 +585,7 @@ private:
         Uint64 looked = 0;
     };
     std::map<std::string, Picture> pictures_;
+    std::string pictures_choice() const;  // ([games] pictures, else the collection's default_pictures)
     bool title_pictures() const;
     bool cover_pictures() const;  // (Filter & Sort > Pictures > Cover: tall tiles, covers.h)
     int cover_choice(const std::string& id) const;  // (the game's cover chosen in its pane, from 0)

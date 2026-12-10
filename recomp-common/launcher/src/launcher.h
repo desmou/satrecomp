@@ -431,6 +431,9 @@ struct Collection {
     // has Pictures, Last screen or Title screen, and with Title screen a game's tile shows it where it is there (whole,
     // its pixels' shape from the side-art.txt beside it). nullptr: no such choice.
     const char *title_picture = nullptr;
+    // The Pictures choice when launcher.ini has no [games] pictures key at all ("cover", "title"); a player who chose
+    // Last screen has the key set to empty and keeps it. nullptr: Last screen, as always.
+    const char *default_pictures = nullptr;
     // Covers (covers.h): where the games' covers are downloaded from for the player, a game's CollectionGame::cover_name
     // and ".png" after it ("https://raw.githubusercontent.com/libretro-thumbnails/MAME/master/Named_Boxarts/"), and what
     // the Tools tab's Covers card calls that place ("the libretro project's arcade flyers"). nullptr: the player's own alone.

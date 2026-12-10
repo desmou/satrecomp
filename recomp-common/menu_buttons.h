@@ -65,4 +65,16 @@ inline MenuButtons MenuButtonsFromEnvironment() {
     return ParseMenuButtons(std::getenv("RECOMP_MENU_BUTTON"), DefaultMenuButtons());
 }
 
+// Whether a gamepad's shoulder buttons (LB, RB) change the menus' tabs: on unless the player switched it off on the
+// launcher's Controllers page ([launcher] menu_tabs = 0), as on an arcade cabinet whose encoder gives two of the
+// game's buttons as LB and RB. The launcher tells the games in RECOMP_MENU_TABS ("0" off, anything else on); the
+// keyboard's Q and E always change tab.
+inline bool ParseMenuTabButtons(const char *value) {
+    return !(value && std::strcmp(value, "0") == 0);
+}
+
+inline bool MenuTabButtonsFromEnvironment() {
+    return ParseMenuTabButtons(std::getenv("RECOMP_MENU_TABS"));
+}
+
 } // namespace recomp
