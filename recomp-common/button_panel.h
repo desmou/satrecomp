@@ -55,6 +55,14 @@ struct ButtonStep {
     int slot = 0;
 };
 
+// How the buttons are laid out: `rows` rows of `columns`, slot 0 first in the top row, left to right (the default, two
+// rows of three, is a six-button stick's; one row of four is a Neo Geo control panel's A B C D). The panel's buttons
+// share the width of three, so more columns make narrower buttons, not a wider card.
+struct PanelLayout {
+    int columns = 3;
+    int rows = 2;
+};
+
 // An input: a gamepad's button or trigger (button, axis as the port's PadInput) or a key
 struct PanelInput {
     int button = -1;
@@ -79,10 +87,11 @@ public:
     enum class Stage { Pick, Buttons, Test };
 
     // `steps`: the buttons in the order asked, then Start and Coin (any can be left out), and, for a keyboard, the four
-    // directions (PanelPlace Up..Right, asked first). `players`: how many the game has. `playerOf`: whose a gamepad is
+    // directions (PanelPlace Up..Right, asked first). `layout`: where the buttons' slots are. `players`: how many the game has. `playerOf`: whose a gamepad is
     // (0 to 3; -1 nobody's). `current`: what an action is now for a player, on a gamepad (true) or the keyboard.
     void Start(std::vector<ButtonStep> steps, int players, std::function<int(SDL_JoystickID)> playerOf,
-               std::function<PanelInput(int player, bool gamepad, int action)> current) {
+               std::function<PanelInput(int player, bool gamepad, int action)> current, PanelLayout layout = {}) {
+        m_layout = {std::clamp(layout.columns, 1, 6), std::clamp(layout.rows, 1, 3)};
         m_steps = std::move(steps);
         m_players = std::clamp(players, 1, 4);
         m_playerOf = std::move(playerOf);
@@ -413,6 +422,7 @@ private:
     int m_player = 0;
     bool m_gamepad = false;
     SDL_JoystickID m_pad = 0;
+    PanelLayout m_layout;
     std::vector<PanelInput> m_now, m_was;
     std::vector<bool> m_taken;
     PanelInput m_held; // (pressed last, until let go: a press, not a hold, is taken)
@@ -707,11 +717,13 @@ inline void ButtonSetup::Draw(uint32_t *pixels, int width, int height, uint64_t 
     // (and, trying them, while held); one set in this setup shows its letters in the accent colour; one still to come is
     // dim.
     const float key = crt ? 20 * u : 64 * u, gap = crt ? 3 * u : 10 * u, wide = crt ? 26 * u : 84 * u;
+    const int cols = m_layout.columns, rows = m_layout.rows, slots = cols * rows;
     const float crossW = 3 * key + 2 * gap, buttonsW = 3 * wide + 2 * gap, between = crt ? 18 * u : 70 * u;
     const float groupW = crossW + between + buttonsW;
     const float gx = std::round(px + (pw - groupW) / 2), gy = std::round(y);
     const float bx0 = gx + crossW + between;
-    const float rowsTop = gy + (crossW - (2 * key + gap)) / 2; // (the buttons' rows level with the cross's middle)
+    const float rowsTop = gy + (crossW - (rows * key + (rows - 1) * gap)) / 2; // (the buttons' rows level with the cross's middle)
+    const float slotW = cols == 3 ? wide : (buttonsW - (cols - 1) * gap) / cols; // (as wide together as three)
     const float pillH = crt ? 11 * u : 34 * u, pillW = crt ? 34 * u : 110 * u;
     const float pillY = gy + crossW + (crt ? 5 * u : 18 * u);
 
@@ -724,7 +736,7 @@ inline void ButtonSetup::Draw(uint32_t *pixels, int width, int height, uint64_t 
         case PanelPlace::Down: spot = {gx + key + gap, gy + 2 * (key + gap), key, key}; return true;
         case PanelPlace::Left: spot = {gx, gy + key + gap, key, key}; return true;
         case PanelPlace::Right: spot = {gx + 2 * (key + gap), gy + key + gap, key, key}; return true;
-        case PanelPlace::Button: spot = {bx0 + (slot % 3) * (wide + gap), rowsTop + (slot / 3) * (key + gap), wide, key}; return true;
+        case PanelPlace::Button: spot = {bx0 + (slot % cols) * (slotW + gap), rowsTop + (slot / cols) * (key + gap), slotW, key}; return true;
         case PanelPlace::Coin: spot = {std::round(px + pw / 2 - gap / 2 - pillW), pillY, pillW, pillH}; return true;
         case PanelPlace::Start: spot = {std::round(px + pw / 2 + gap / 2), pillY, pillW, pillH}; return true;
         }
@@ -776,14 +788,14 @@ inline void ButtonSetup::Draw(uint32_t *pixels, int width, int height, uint64_t 
         }
     };
     // (every place first, plain: a game with fewer buttons still shows the panel whole, the ones it lacks blank)
-    bool shown[7][6] = {};
+    bool shown[7][18] = {};
     for (size_t i = 0; i < m_steps.size(); i++) {
         const ButtonStep &step = m_steps[i];
         Spot k{};
         if (!spotOf(step.place, step.slot, k)) {
             continue;
         }
-        shown[static_cast<int>(step.place)][step.place == PanelPlace::Button ? std::clamp(step.slot, 0, 5) : 0] = true;
+        shown[static_cast<int>(step.place)][step.place == PanelPlace::Button ? std::clamp(step.slot, 0, slots - 1) : 0] = true;
         const bool now = m_stage == Stage::Buttons && static_cast<int>(i) == m_step;
         const bool held = m_stage == Stage::Test && (Way(step.place) ? LeverHeld(step.place) : Held(i));
         const bool set = m_stage != Stage::Pick && i < m_taken.size() && m_taken[i];
@@ -816,7 +828,7 @@ inline void ButtonSetup::Draw(uint32_t *pixels, int width, int height, uint64_t 
         spotOf(way, 0, k);
         drawKey(k, m_stage == Stage::Test && LeverHeld(way) ? Lit::Held : Lit::Plain, way, "", "", -1);
     }
-    for (int slot = 0; slot < 6; slot++) {
+    for (int slot = 0; slot < slots; slot++) {
         if (!shown[static_cast<int>(PanelPlace::Button)][slot]) {
             Spot k{};
             spotOf(PanelPlace::Button, slot, k);

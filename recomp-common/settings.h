@@ -36,6 +36,8 @@ public:
     bool save() const;
     // "" when the key is not there
     std::string get(const std::string &section, const std::string &key) const;
+    // whether the key is there at all (set to "" is there; never set is not)
+    bool has(const std::string &section, const std::string &key) const;
     void set(const std::string &section, const std::string &key, const std::string &value);
     const std::filesystem::path &path() const { return path_; }
 

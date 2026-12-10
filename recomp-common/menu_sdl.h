@@ -73,6 +73,8 @@ struct MenuChord {
 // MenuRepeat::Step each frame, and what it returns to Menu::Buttons. A port adds its game's own directions if it
 // likes (the player's keys for up and down, say).
 inline unsigned MenuHeld(const bool *keys, SDL_Gamepad *const *pads, int count) {
+    // (the shoulder buttons change tab unless the player switched them off: RECOMP_MENU_TABS, menu_buttons.h)
+    static const bool shoulderTabs = MenuTabButtonsFromEnvironment();
     unsigned held = 0;
     if (keys) {
         held |= keys[SDL_SCANCODE_UP] ? kMenuUp : 0;
@@ -102,8 +104,8 @@ inline unsigned MenuHeld(const bool *keys, SDL_Gamepad *const *pads, int count) 
         held |= SDL_GetGamepadButton(pad, SDL_GAMEPAD_BUTTON_DPAD_RIGHT) || x > kTilt ? kMenuRight : 0;
         held |= SDL_GetGamepadButton(pad, SDL_GAMEPAD_BUTTON_SOUTH) ? kMenuConfirm : 0;
         held |= SDL_GetGamepadButton(pad, SDL_GAMEPAD_BUTTON_EAST) ? kMenuBack : 0;
-        held |= SDL_GetGamepadButton(pad, SDL_GAMEPAD_BUTTON_LEFT_SHOULDER) ? kMenuTabPrev : 0;
-        held |= SDL_GetGamepadButton(pad, SDL_GAMEPAD_BUTTON_RIGHT_SHOULDER) ? kMenuTabNext : 0;
+        held |= shoulderTabs && SDL_GetGamepadButton(pad, SDL_GAMEPAD_BUTTON_LEFT_SHOULDER) ? kMenuTabPrev : 0;
+        held |= shoulderTabs && SDL_GetGamepadButton(pad, SDL_GAMEPAD_BUTTON_RIGHT_SHOULDER) ? kMenuTabNext : 0;
         held |= SDL_GetGamepadButton(pad, SDL_GAMEPAD_BUTTON_WEST) ? kMenuDefault : 0;
         held |= SDL_GetGamepadButton(pad, SDL_GAMEPAD_BUTTON_NORTH) ? kMenuHotkey : 0;
     }

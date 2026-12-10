@@ -245,6 +245,19 @@ std::string Ini::get(const std::string &section, const std::string &key) const {
     return "";
 }
 
+bool Ini::has(const std::string &section, const std::string &key) const {
+    std::string current;
+    for (const std::string &line : lines_) {
+        std::string name, k, v;
+        if (SectionLine(line, name)) {
+            current = name;
+        } else if (current == section && KeyLine(line, k, v) && k == key) {
+            return true;
+        }
+    }
+    return false;
+}
+
 void Ini::set(const std::string &section, const std::string &key, const std::string &value) {
     std::string current;
     size_t sectionEnd = std::string::npos; // where to put a new key of a section that is there
