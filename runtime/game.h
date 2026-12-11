@@ -135,6 +135,9 @@ struct Game {
     // How many dots (of a picture 320 or 352 across) at each side of such a frame show black all the same: a
     // scene the game's sources fill less far than the picture is wide. Not given: none.
     int (*wideBlank)() = nullptr;
+    // The game's sources' widescreen is not finished: the menu says so ("Widescreen (experimental)", and its
+    // description that parts of the game may be drawn wrongly).
+    bool wideExperimental = false;
     void (*frame)() = nullptr;                                     // after every frame the game ran
     void (*state)(Archive &ar) = nullptr;                          // the game sources' own state, for save states
     // A training session is on (the game's own idea of one): the training aids (kFeatureTraining) work only

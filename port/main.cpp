@@ -115,9 +115,16 @@ static void RegisterPortFeatures() {
                              "Shows the game a frame or two further on than it is, so that what you press is seen sooner (input lag "
                              "taken away). The game runs exactly as without it; it takes two or three times the processor.",
                              0, {"Off", "1 frame", "2 frames"}});
-    game.features.push_back({"widescreen", "Display", "Widescreen",
-                             "16:9: fights show more at the sides. The launcher's switch changes with it. Needs high resolution.",
-                             satrecomp::kFeatureFirstPage});
+    if (game.wideExperimental) {
+        game.features.push_back({"widescreen", "Display", "Widescreen (experimental)",
+                                 "16:9, with more of the stage at the sides. Experimental: parts of the game are drawn wrongly or "
+                                 "not in the middle with it. The launcher's switch changes with it.",
+                                 satrecomp::kFeatureFirstPage});
+    } else {
+        game.features.push_back({"widescreen", "Display", "Widescreen",
+                                 "16:9: fights show more at the sides. The launcher's switch changes with it. Needs high resolution.",
+                                 satrecomp::kFeatureFirstPage});
+    }
     // (the Display page: how the picture is fitted to the window, video/gpu.h SetFit; the first choice of each
     // is how the port always drew it)
     game.features.push_back({"display_scaling", "Display", "Scaling",
