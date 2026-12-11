@@ -386,15 +386,20 @@ how the port always drew it):
   Without a shader nothing is read back and nothing changes.
 - **Smooth motion** (`smooth_motion`; GPU renderer, no shader; only for a game whose sources set
   `Game::smoothMotion`): for a screen of 120 Hz or more, one to three pictures in between each two of the game's
-  frames, with what has moved put part of the way back (docs/VIDEO.md, In-between pictures). The game runs as
-  ever; the pictures of a frame go up before the frame's own, so what is seen is up to a frame's time later.
+  frames, with what has moved put part of the way back, and what moves at a steady speed shown between dots so
+  that every picture is an even step (docs/VIDEO.md, In-between pictures). The game runs as ever; the pictures
+  of a frame go up before the frame's own, so the frame is seen half its time later.
   Where the screen's rate is the game's times the pictures of a frame, within a hundredth (120 Hz for one in
-  between), each picture waits for its refresh and the screen sets the pace: the game runs as much faster or
-  slower as the rates differ (0.3% at 120 Hz) and the sound with it. On another screen the pictures go up by the
-  clock, evenly apart, and tear or not as that screen has it. A readout or the menu on the picture, a pause and
-  a speed other than full leave them out. `SATRECOMP_PRESENT_LOG=1` says every 600 pictures how far apart they
-  went up, `SATRECOMP_SCREEN_RATE=N` takes the screen's rate as given, and `SATRECOMP_MOTION_LOG=1` says each
-  frame what was found to have moved.
+  between), the screen sets the pace: the game runs as much faster or slower as the rates differ (0.4% at
+  120 Hz) and the sound with it. On Windows each picture goes up at the refresh the compositor tells of
+  (`DwmFlush`), so none waits behind another; where there is no such call, or its refreshes are not that
+  screen's, the pictures wait in the GPU's queue, which holds about four, each as many refreshes late. On a
+  screen of another rate the pictures go up by the clock, evenly apart, and tear or not as that screen has it.
+  A readout or the menu on the picture, a pause and a speed other than full leave the in-between pictures out.
+  For tests: `SATRECOMP_PRESENT_LOG=1` says every 600 pictures how far apart they went up;
+  `SATRECOMP_PRESENT_BURST=1` puts twelve up running, once, and says how long each took (those that took no
+  time found the queue empty); `SATRECOMP_NO_REFRESH_WAIT=1` uses the queue on Windows too;
+  `SATRECOMP_SCREEN_RATE=N` takes the screen's rate as given.
 
 `SATRECOMP_WINDOW_KEYS` takes `FEATURE=name=value` too (as the menu would set it), and `SHOT=` of a shaded window
 is what the preset drew. With `SATRECOMP_TOUCH_MOUSE=1` the left mouse button is a finger (the touch controls are

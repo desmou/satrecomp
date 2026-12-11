@@ -18,9 +18,11 @@ layout(set = 2, binding = 8) uniform sampler2D back;     // per row: back screen
 layout(set = 2, binding = 9) uniform usampler2D vram2;   // VDP2 video memory, 1024 bytes a row
 layout(set = 2, binding = 10) uniform sampler2D floorLines; // the rotation screen, per line: [0] where its first
                                                             // and last dots look in the map, [1].x what the line is
-// For an in-between picture: the scroll screens as they were in the frame before, and per row how far what
-// each shows there has moved since (dots right and down: [0] RBG0 and NBG0, [1] NBG1 and NBG2, [2] NBG3).
-// (The rotation screen is not moved: a shader has 16 samplers at most, and these are the 16.)
+// In-between pictures: the scroll screens as they were in the frame before, and per row how each has moved.
+// `motion` has 8 texels a row: for NBG0..NBG3 (x, y: how far what the row shows has moved since the frame
+// before as it is shown; z, w: how far in the screen's pictures, whole dots), then for each (x, y: how far from
+// its picture's place the row is shown, less than a dot). Dots right and down; all 0 without in-between
+// pictures. (The rotation screen is not moved: a shader has 16 samplers at most, and these are the 16.)
 layout(set = 2, binding = 11) uniform sampler2D nbg0Before;
 layout(set = 2, binding = 12) uniform sampler2D nbg1Before;
 layout(set = 2, binding = 13) uniform sampler2D nbg2Before;
@@ -38,8 +40,8 @@ layout(set = 3, binding = 0, std140) uniform FragmentUniforms {
     ivec4 floorSize;     // the rotation screen: lines of a field, dots a line, flags, priority
     ivec4 floorMore;     // its colour offset, the extra bits of its character numbers and palettes, memory access
     uvec4 floorPlanes[4]; // the addresses of the 4x4 planes of its map
-    vec4 between;         // an in-between picture: x how much of the way from the frame before is still to go,
-                          // y how much is done (both 0: the frame's own picture)
+    vec4 between;         // x: how much of the way from the frame before is still to go (0: the frame's own
+                          // picture), y: how much is done
 };
 
 layout(location = 0) out vec4 out_color;
@@ -167,25 +169,23 @@ vec4 floorLayer(vec2 at) {
     return vec4(texelFetch(colors, ivec2(int(index & 2047u), 0), 0).rgb, float(priority) / 255.0);
 }
 
-// A layer's pixel. In an in-between picture the layer is shown with the rest of its way still to go: what is
-// at `at` then is, in the layer as it is now, that much further on. Where that is beyond the layer's image
-// (what the movement has since taken out of the picture), it is in the image of the frame before, as much
-// back as the way done.
-vec4 layerPixel(sampler2D now, sampler2D before, int index, vec2 at, ivec2 cell) {
-    if (between.x <= 0.0) {
-        return texelFetch(now, cell, 0);
-    }
-    vec4 row = texelFetch(motion, ivec2(index >> 1, cell.y), 0);
-    vec2 moved = (index & 1) == 0 ? row.xy : row.zw;
-    if (moved == vec2(0.0)) {
+// A scroll screen's pixel. The screen is shown a little off where its picture has it (the part of a dot that
+// a steady speed gives it), and in an in-between picture the rest of its way to go further back; what is at
+// `at` is that far the other way in the picture. Where that is beyond the picture (what the movement has since
+// taken out of it), it is in the picture of the frame before, the screen's whole movement further.
+vec4 layerPixel(sampler2D now, sampler2D before, int screen, vec2 at, ivec2 cell) {
+    vec4 moved = texelFetch(motion, ivec2(screen, cell.y), 0);
+    vec2 shift = texelFetch(motion, ivec2(4 + screen, cell.y), 0).xy - moved.xy * between.x;
+    if (shift == vec2(0.0)) {
         return texelFetch(now, cell, 0);
     }
     ivec2 last = ivec2(size.xy) - 1;
-    ivec2 there = ivec2(floor(at * size.xy + moved * between.x));
+    vec2 from = at * size.xy - shift;
+    ivec2 there = ivec2(floor(from));
     if (there == clamp(there, ivec2(0), last)) {
         return texelFetch(now, there, 0);
     }
-    return texelFetch(before, clamp(ivec2(floor(at * size.xy - moved * between.y)), ivec2(0), last), 0);
+    return texelFetch(before, clamp(ivec2(floor(from - moved.zw)), ivec2(0), last), 0);
 }
 
 vec3 pixel(vec2 at) {
@@ -251,16 +251,16 @@ vec3 pixel(vec2 at) {
     }
     layerPriority = int(layer.a * 255.0 + 0.5);
     if (layerPriority > topPriority) { top = 1; topPriority = layerPriority; color = layer.rgb; }
-    layer = layerPixel(nbg0, nbg0Before, 1, at, cell);
+    layer = layerPixel(nbg0, nbg0Before, 0, at, cell);
     layerPriority = int(layer.a * 255.0 + 0.5);
     if (layerPriority > topPriority) { top = 2; topPriority = layerPriority; color = layer.rgb; }
-    layer = layerPixel(nbg1, nbg1Before, 2, at, cell);
+    layer = layerPixel(nbg1, nbg1Before, 1, at, cell);
     layerPriority = int(layer.a * 255.0 + 0.5);
     if (layerPriority > topPriority) { top = 3; topPriority = layerPriority; color = layer.rgb; }
-    layer = layerPixel(nbg2, nbg2Before, 3, at, cell);
+    layer = layerPixel(nbg2, nbg2Before, 2, at, cell);
     layerPriority = int(layer.a * 255.0 + 0.5);
     if (layerPriority > topPriority) { top = 4; topPriority = layerPriority; color = layer.rgb; }
-    layer = layerPixel(nbg3, nbg3Before, 4, at, cell);
+    layer = layerPixel(nbg3, nbg3Before, 3, at, cell);
     layerPriority = int(layer.a * 255.0 + 0.5);
     if (layerPriority > topPriority) { top = 5; topPriority = layerPriority; color = layer.rgb; }
 

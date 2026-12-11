@@ -188,7 +188,7 @@ bool Gpu::Init(SDL_GPUDevice *device) {
     m_back = Texture(SDL_GPU_TEXTUREFORMAT_R8G8B8A8_UNORM, 1, 512, false);
     m_vram2 = Texture(SDL_GPU_TEXTUREFORMAT_R8_UINT, kVramWidth, kVramHeight, false);
     m_floorLines = Texture(SDL_GPU_TEXTUREFORMAT_R32G32B32A32_FLOAT, 2, 512, false);
-    m_motion = Texture(SDL_GPU_TEXTUREFORMAT_R32G32B32A32_FLOAT, 3, 512, false);
+    m_motion = Texture(SDL_GPU_TEXTUREFORMAT_R32G32B32A32_FLOAT, 8, 512, false);
     return m_nearest && m_vram && m_colors && m_back && m_vram2 && m_floorLines && m_motion;
 }
 
@@ -491,7 +491,7 @@ void Gpu::Draw(const Frame &frame) {
     const uint32_t colorsAt = reserve(2048 * 4);
     const uint32_t vram2At = reserve(vramBytes);
     const uint32_t floorAt = reserve(512 * 8 * sizeof(float));
-    const uint32_t motionAt = reserve(512 * 12 * sizeof(float));
+    const uint32_t motionAt = reserve(512 * 32 * sizeof(float));
     if (offset > m_transferCapacity) {
         if (m_transfer) {
             SDL_ReleaseGPUTransferBuffer(m_device, m_transfer);
@@ -525,8 +525,8 @@ void Gpu::Draw(const Frame &frame) {
         for (const Quad &original : frame.quads) {
             Quad quad = original;
             for (auto &corner : quad.corner) {
-                corner[0] -= toGo * quad.motion[0];
-                corner[1] -= toGo * quad.motion[1];
+                corner[0] += quad.offset[0] - toGo * quad.motion[0];
+                corner[1] += quad.offset[1] - toGo * quad.motion[1];
             }
             float x0 = quad.corner[0][0], x1 = x0, y0 = quad.corner[0][1], y1 = y0;
             for (int i = 1; i < 4; i++) {
@@ -573,10 +573,16 @@ void Gpu::Draw(const Frame &frame) {
     memcpy(bytes + vram2At, frame.floor.vram, vramBytes);
     memcpy(bytes + floorAt, frame.floor.lines, 512 * 8 * sizeof(float));
     {
+        // (per row 8 texels: for NBG0..NBG3 the movement as shown and in whole dots, then for each how far
+        // from its picture's place it is shown)
         auto *rows = reinterpret_cast<float *>(bytes + motionAt);
-        std::fill_n(rows, 512 * 12, 0.0f);
+        std::fill_n(rows, 512 * 32, 0.0f);
         for (uint32_t row = 0; tween && row < std::min<uint32_t>(frame.height, 512); row++) {
-            memcpy(rows + row * 12, frame.layerMotion + row * 10, 10 * sizeof(float));
+            for (uint32_t screen = 0; screen < 4; screen++) {
+                const float *from = frame.layerMotion + static_cast<size_t>(row) * 30 + (screen + 1) * 6;
+                memcpy(rows + row * 32 + screen * 4, from, 4 * sizeof(float));
+                memcpy(rows + row * 32 + (4 + screen) * 4, from + 4, 2 * sizeof(float));
+            }
         }
     }
     SDL_UnmapGPUTransferBuffer(m_device, m_transfer);
@@ -617,7 +623,7 @@ void Gpu::Draw(const Frame &frame) {
         uploadTexture(pass, m_colors, colorsAt, 2048, 1);
         uploadTexture(pass, m_vram2, vram2At, kVramWidth, kVramHeight);
         uploadTexture(pass, m_floorLines, floorAt, 2, 512);
-        uploadTexture(pass, m_motion, motionAt, 3, 512);
+        uploadTexture(pass, m_motion, motionAt, 8, 512);
         SDL_EndGPUCopyPass(pass);
     }
 
@@ -714,7 +720,7 @@ void Gpu::Draw(const Frame &frame) {
             const bool own = picture == m_betweenMade;
             const float done = own ? 1.0f : static_cast<float>(picture + 1) / static_cast<float>(between + 1);
             uniforms.between[0] = 1.0f - done;
-            uniforms.between[1] = own ? 0.0f : done;
+            uniforms.between[1] = done;
             SDL_GPUTexture *sprites = !own && swapped && picture < m_betweenShown ? m_betweenSprites[picture][0] : m_sprites[0];
             // (the scroll screens of the frame before: NBG0..NBG3)
             SDL_GPUTexture *const *before = m_layersBefore[0] ? m_layersBefore : m_layers;

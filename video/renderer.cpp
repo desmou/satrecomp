@@ -806,7 +806,7 @@ void Renderer::GpuEndFrame() {
 // The rows as they are now are the next frame's "before".
 void Renderer::LayerMotion() {
     const uint32 width = LineWidth(), height = std::min<uint32>(m_height, 512);
-    m_layerMotion.assign(static_cast<size_t>(m_height) * 10, 0.0f);
+    m_layerMotion.assign(static_cast<size_t>(m_height) * 30, 0.0f);
     for (uint32 layer = 0; layer < 4; layer++) {
         const std::vector<uint32> &image = m_layerImage[layer + 1];
         std::vector<uint32> &imageBefore = m_layerImageBefore[layer];
@@ -817,6 +817,7 @@ void Renderer::LayerMotion() {
             sint32 dx, dy;
             std::vector<uint16> rows;
             float motion[2];
+            bool known; // (the motion is one found, not one given up on)
         };
         std::vector<Lot> lots;
         std::vector<sint16> lotOf(height, -1);
@@ -835,7 +836,7 @@ void Renderer::LayerMotion() {
                 if (lots.size() == 64) {
                     continue; // (more kinds of rows than is worth going into: these have not moved)
                 }
-                lots.push_back({dx, dy, {}, {0, 0}});
+                lots.push_back({dx, dy, {}, {0, 0}, false});
             }
             lots[lot].rows.push_back(static_cast<uint16>(row));
             lotOf[row] = static_cast<sint16>(lot);
@@ -849,6 +850,7 @@ void Renderer::LayerMotion() {
                 if (near) {
                     lot.motion[0] = dx;
                     lot.motion[1] = dy;
+                    lot.known = true;
                 }
                 continue;
             }
@@ -899,12 +901,58 @@ void Renderer::LayerMotion() {
             if (best >= 0.5f) {
                 lot.motion[0] = bestX;
                 lot.motion[1] = bestY;
+                lot.known = true;
             }
         }
+        // Each row's movement goes to its last ones, and where those show a steady speed the row is shown on
+        // the line of that speed (steady.h; rows that have moved alike are worked out once). A movement that is
+        // not known, or not of whole dots (the game scrolls by parts of a dot itself), starts the row anew.
+        const RowHistory *worked = nullptr;
+        float workedOffset[2] = {};
         for (uint32 row = 0; row < height; row++) {
-            if (lotOf[row] >= 0) {
-                m_layerMotion[row * 10 + (layer + 1) * 2] = lots[lotOf[row]].motion[0];
-                m_layerMotion[row * 10 + (layer + 1) * 2 + 1] = lots[lotOf[row]].motion[1];
+            RowHistory &history = m_rowHistory[layer * 512 + row];
+            const Lot *lot = lotOf[row] >= 0 && lots[lotOf[row]].known ? &lots[lotOf[row]] : nullptr;
+            const float was[2] = {history.offset[0], history.offset[1]};
+            float moved[2] = {0, 0}, offset[2] = {0, 0};
+            if (lot) {
+                moved[0] = lot->motion[0];
+                moved[1] = lot->motion[1];
+            }
+            if (!lot || moved[0] != std::round(moved[0]) || moved[1] != std::round(moved[1])) {
+                history.count = 0;
+            } else {
+                const uint32 kept = std::min<uint32>(history.count, kSteadyMost - 2);
+                memmove(history.dx + 1, history.dx, kept);
+                memmove(history.dy + 1, history.dy, kept);
+                history.dx[0] = static_cast<sint8>(moved[0]);
+                history.dy[0] = static_cast<sint8>(moved[1]);
+                history.count = static_cast<uint8>(kept + 1);
+                if (worked && worked->count == history.count && !memcmp(worked->dx, history.dx, history.count) &&
+                    !memcmp(worked->dy, history.dy, history.count)) {
+                    offset[0] = workedOffset[0];
+                    offset[1] = workedOffset[1];
+                } else {
+                    SteadySample xs[kSteadyMost], ys[kSteadyMost];
+                    xs[0] = ys[0] = {0, 0};
+                    for (uint32 i = 0; i < history.count; i++) {
+                        xs[i + 1] = {xs[i].place - history.dx[i], static_cast<int32_t>(i + 1)};
+                        ys[i + 1] = {ys[i].place - history.dy[i], static_cast<int32_t>(i + 1)};
+                    }
+                    offset[0] = workedOffset[0] = SteadyOffset(xs, history.count + 1);
+                    offset[1] = workedOffset[1] = SteadyOffset(ys, history.count + 1);
+                    worked = &history;
+                }
+            }
+            history.offset[0] = offset[0];
+            history.offset[1] = offset[1];
+            float *out = &m_layerMotion[static_cast<size_t>(row) * 30 + (layer + 1) * 6];
+            if (lot) {
+                out[0] = moved[0] + offset[0] - was[0];
+                out[1] = moved[1] + offset[1] - was[1];
+                out[2] = moved[0];
+                out[3] = moved[1];
+                out[4] = offset[0];
+                out[5] = offset[1];
             }
         }
         imageBefore = image;
@@ -913,18 +961,17 @@ void Renderer::LayerMotion() {
     for (RowStart &start : m_rowStart) {
         start.on = false;
     }
-    // (SATRECOMP_MOTION_LOG=1: what was found to have moved, every frame: the scroll screens at three rows,
-    // and of the VDP1's quads how many are of named things, and how many of those have moved, by how much)
+    // (SATRECOMP_MOTION_LOG=1: what was found to have moved, every frame. The scroll screens at the middle row:
+    // the movement in whole dots, and as shown. Of the VDP1's quads: how many, how many things named, how many
+    // quads moved and by how much as shown, and how many are of no named thing, with the box round those.)
     static const bool log = getenv("SATRECOMP_MOTION_LOG") != nullptr;
     if (log) {
         std::string line;
         char text[96];
         for (uint32 layer = 1; layer <= 4; layer++) {
-            for (uint32 row : {m_height / 8, m_height / 2, m_height - m_height / 8}) {
-                snprintf(text, sizeof(text), " %g,%g", m_layerMotion[row * 10 + layer * 2], m_layerMotion[row * 10 + layer * 2 + 1]);
-                line += text;
-            }
-            line += layer < 4 ? " |" : "";
+            const float *row = &m_layerMotion[static_cast<size_t>(m_height / 2) * 30 + layer * 6];
+            snprintf(text, sizeof(text), " %g,%g shown %.3f,%.3f%s", row[2], row[3], row[0], row[1], layer < 4 ? " |" : "");
+            line += text;
         }
         size_t moved = 0;
         float least[2] = {0, 0}, most[2] = {0, 0};
@@ -935,9 +982,16 @@ void Renderer::LayerMotion() {
                 most[i] = std::max(most[i], quad.motion[i]);
             }
         }
-        fprintf(stderr, "motion: NBG0..3%s; %zu quads, %zu things named, %zu quads moved (x %g to %g, y %g to %g)\n", line.c_str(),
-                m_frame.quads.size(), m_named.size(), moved, least[0], most[0], least[1], most[1]);
+        fprintf(stderr, "motion: NBG0..3%s; %zu quads, %zu things named, %zu quads moved (x %g to %g, y %g to %g), %u of no thing", line.c_str(),
+                m_frame.quads.size(), m_seen.size(), moved, least[0], most[0], least[1], most[1], m_unnamed);
+        if (m_unnamed) {
+            fprintf(stderr, " (%g,%g to %g,%g)", m_unnamedBox[0], m_unnamedBox[1], m_unnamedBox[2], m_unnamedBox[3]);
+        }
+        fprintf(stderr, "\n");
     }
+    m_unnamed = 0;
+    m_unnamedBox[0] = m_unnamedBox[1] = 1e9f;
+    m_unnamedBox[2] = m_unnamedBox[3] = -1e9f;
 }
 
 // A GPU backend's VDP1 framebuffer (the one on display, at the original resolution) against the reference's

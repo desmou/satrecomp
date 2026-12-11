@@ -163,11 +163,21 @@ Nothing is guessed from the pictures themselves: what has moved, and how far, is
   picture has a pair of framebuffers of its own that get every erase, swap and drawing the VDP1's pair gets,
   the quads that much of their motion back (`Quad::motion`). Things without a name stay where they are, so a
   game must name what moves with its backgrounds before it offers the feature (`Game::smoothMotion`).
-- Positions are whole dots in the frames, so a speed of a dot and a half a frame (steps of 1 and 2) becomes
-  steps of a half, a half, one and one: finer, not even. Sub-dot places would have to come from the game.
+- **Steady speeds** (`video/steady.h`). A game's places are whole dots, so a speed of a dot and a half a frame
+  comes as steps of 1 and 2, and halving them gives a half, a half, one and one: finer, not even. But the last
+  places of a thing say what steady speed it has, if it has one: any two of them bound it, and where the last
+  few (up to 17) agree, the simplest fraction they allow is taken. The thing is then shown on the line of that
+  speed that reaches its whole-dot places from behind: less than a dot from where the game has it, in the
+  frame's own picture too (`Quad::offset`; the third pair of a row's floats in `Frame::layerMotion`), and going
+  three quarters of a dot in every picture. This is done alike for each row of a scroll screen and for each
+  named thing, so a thing that stands on a scrolling ground gets the ground's line (once it has been drawn a
+  few frames). Where the places allow no steady speed (a start, a stop, a jump, a shake) everything is shown
+  where the game has it. A game that scrolls by parts of a dot itself is left alone.
 - A frame in which the VDP1 did not swap (the game took two frames over one) has no sprite movement to show;
   its in-between pictures move the scroll screens only.
 
-Checking: `--shot-every N:PREFIX` writes a frame's in-between pictures beside it (`..._b1.png`, ...); a scroll
-of 2 dots must show 1 in each of two halves at any `--output` size, and a sprite fixed to the ground must stay
-on it.
+Checking: `--shot-every N:PREFIX` writes a frame's in-between pictures beside it (`..._b1.png`, ...). At an
+`--output` of 8 pixels a dot, a ground that scrolls a dot and a half a frame must be 6 pixels on in every
+picture, in-between or not, and a sprite fixed to it must stay on it. `SATRECOMP_MOTION_LOG=1` says each frame
+how far each scroll screen moved in whole dots and as shown, and how many quads are of no named thing (`=2`
+lists them: what a game has still to name, if it moves with a background).

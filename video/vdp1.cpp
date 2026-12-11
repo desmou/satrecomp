@@ -13,6 +13,8 @@
 
 #include <algorithm>
 #include <cmath>
+#include <cstdio>
+#include <cstdlib>
 
 namespace satrecomp::video {
 
@@ -168,6 +170,23 @@ void Renderer::Vdp1FinishQuad(Quad &quad, const Command &cmd, uint16 flags, cons
     }
     quad.motion[0] = m_motion[0];
     quad.motion[1] = m_motion[1];
+    quad.offset[0] = m_offset[0];
+    quad.offset[1] = m_offset[1];
+    if (m_between && !m_originNamed) {
+        // (SATRECOMP_MOTION_LOG=2: each quad that is of no named thing)
+        static const bool list = getenv("SATRECOMP_MOTION_LOG") && atoi(getenv("SATRECOMP_MOTION_LOG")) >= 2;
+        if (list) {
+            fprintf(stderr, "motion: of no thing: command %05X, %ux%u at %g,%g to %g,%g\n", static_cast<unsigned>(cmd.address), quad.width, quad.height,
+                    quad.corner[0][0], quad.corner[0][1], quad.corner[2][0], quad.corner[2][1]);
+        }
+        m_unnamed++;
+        for (int i = 0; i < 4; i++) {
+            m_unnamedBox[0] = std::min(m_unnamedBox[0], quad.corner[i][0]);
+            m_unnamedBox[1] = std::min(m_unnamedBox[1], quad.corner[i][1]);
+            m_unnamedBox[2] = std::max(m_unnamedBox[2], quad.corner[i][0]);
+            m_unnamedBox[3] = std::max(m_unnamedBox[3], quad.corner[i][1]);
+        }
+    }
     if ((mode & 3) == 1 || (mode & 3) == 3 || (mode & 0x8000)) {
         m_gpuNotDone++; // (drawn as if it replaced what is there)
     }
@@ -197,35 +216,67 @@ void Renderer::Vdp1Command(const Command &cmd) {
     case 10: // local coordinates
         ctx.localCoordX = Coordinate(cmd.words[6]);
         ctx.localCoordY = Coordinate(cmd.words[7]);
-        // In-between pictures: a named thing (renderer.h, SetBetween) has moved as its origin has since the
-        // command table before (the nth of a name there is the nth of it here)
+        // In-between pictures: a named thing (renderer.h, SetBetween) is followed from one command table to
+        // the next by its origin (the nth of a name in one is the nth in the next). A thing not in the table
+        // before, but in the one before that, is one drawn every other frame, to flicker.
         m_motion[0] = m_motion[1] = 0;
+        m_offset[0] = m_offset[1] = 0;
+        m_originNamed = false;
         if (m_between && (cmd.words[14] >> 8) == kMotionMark) {
             const uint32 name = (static_cast<uint32>(cmd.words[14] & 0xFF) << 16) | cmd.words[15];
-            size_t nth = 0;
-            for (const Named &named : m_named) {
-                nth += named.name == name;
+            uint32 nth = 0;
+            for (uint32 seen : m_seen) {
+                nth += seen == name;
             }
-            // (a thing not in the table before, but in the one before that, is one drawn every other frame, to
-            // flicker: it has moved half as far a frame as it has since)
-            bool found = false;
-            for (int back = 1; back <= 2 && !found; back++) {
-                size_t which = nth;
-                for (const Named &before : back == 1 ? m_namedBefore : m_namedBefore2) {
-                    if (before.name != name || which-- != 0) {
-                        continue;
-                    }
-                    const float dx = static_cast<float>(ctx.localCoordX - before.x) / static_cast<float>(back);
-                    const float dy = static_cast<float>(ctx.localCoordY - before.y) / static_cast<float>(back);
-                    if (std::fabs(dx) <= kMotionMost && std::fabs(dy) <= kMotionMost) {
-                        m_motion[0] = dx;
-                        m_motion[1] = dy;
-                    }
-                    found = true;
+            m_seen.push_back(name);
+            m_originNamed = true;
+            Track *track = nullptr;
+            for (Track &known : m_tracks) {
+                if (known.name == name && known.nth == nth) {
+                    track = &known;
                     break;
                 }
             }
-            m_named.push_back({name, ctx.localCoordX, ctx.localCoordY});
+            if (!track) {
+                m_tracks.emplace_back();
+                track = &m_tracks.back();
+                track->name = name;
+                track->nth = nth;
+            }
+            const sint32 place[2] = {ctx.localCoordX, ctx.localCoordY};
+            const uint32 gap = m_draw - track->draw;
+            const sint32 far = kMotionMost * static_cast<sint32>(gap);
+            const bool goesOn = track->count && gap >= 1 && gap <= 2 && std::abs(place[0] - track->x[0]) <= far && std::abs(place[1] - track->y[0]) <= far;
+            if (!goesOn) {
+                track->count = 0; // (another thing, or the same put somewhere else)
+            }
+            const uint32 kept = std::min<uint32>(track->count, kSteadyMost - 1);
+            for (uint32 i = kept; i > 0; i--) {
+                track->x[i] = track->x[i - 1];
+                track->y[i] = track->y[i - 1];
+                track->draws[i] = track->draws[i - 1];
+            }
+            track->x[0] = place[0];
+            track->y[0] = place[1];
+            track->draws[0] = m_draw;
+            // (where its origins show a steady speed, it is shown on the line of that speed: steady.h)
+            SteadySample xs[kSteadyMost], ys[kSteadyMost];
+            uint32 count = 0;
+            for (; count <= kept && m_draw - track->draws[count] < kSteadyMost; count++) {
+                xs[count] = {track->x[count], static_cast<int32_t>(m_draw - track->draws[count])};
+                ys[count] = {track->y[count], static_cast<int32_t>(m_draw - track->draws[count])};
+            }
+            track->count = count;
+            m_offset[0] = SteadyOffset(xs, count);
+            m_offset[1] = SteadyOffset(ys, count);
+            for (int i = 0; i < 2; i++) {
+                const float shown = static_cast<float>(place[i]) + m_offset[i];
+                if (goesOn) {
+                    m_motion[i] = (shown - track->shown[i]) / static_cast<float>(gap);
+                }
+                track->shown[i] = shown;
+            }
+            track->draw = m_draw;
         }
         return;
     default: break;
@@ -365,6 +416,7 @@ void Renderer::Vdp1Erase() {
     quad.lines = 1;
     quad.gouraud[0] = quad.gouraud[1] = quad.gouraud[2] = quad.gouraud[3] = 0;
     quad.motion[0] = quad.motion[1] = 0;
+    quad.offset[0] = quad.offset[1] = 0;
 }
 
 void Renderer::Vdp1Swap() {
@@ -373,10 +425,13 @@ void Renderer::Vdp1Swap() {
 
 void Renderer::Vdp1BeginDraw() {
     m_drawFirstQuad = static_cast<uint32>(m_frame.quads.size());
-    m_namedBefore2.swap(m_namedBefore);
-    m_namedBefore.swap(m_named);
-    m_named.clear();
+    // (in-between pictures: another command table; things not in the last two are no longer followed)
+    m_draw++;
+    m_seen.clear();
+    std::erase_if(m_tracks, [this](const Track &track) { return m_draw - track.draw > 2; });
     m_motion[0] = m_motion[1] = 0;
+    m_offset[0] = m_offset[1] = 0;
+    m_originNamed = false;
 }
 
 // The command table has been gone through: the frame's quads, with video memory as it is now (the characters,

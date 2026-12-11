@@ -10,6 +10,7 @@
 
 #include "base.h"
 #include "frame.h"
+#include "steady.h"
 #include "regs.h"
 
 #include <functional>
@@ -115,6 +116,9 @@ public:
     //    the next local coordinates command, is the thing of that name. The same name in two command tables
     //    running is the same thing, moved as its origin has (if by no more than kMotionMost: further is a
     //    thing put somewhere else). Commands without a name have not moved.
+    // Places are whole dots, so a steady speed of a dot and a half a frame comes as steps of one and two. Where
+    // the last places of a scroll screen's row or of a named thing show a steady speed, it is shown on the line
+    // of that speed (steady.h): less than a dot from where the game has it, in the frame's own picture too.
     void SetBetween(uint32 pictures) {
         m_between = pictures;
     }
@@ -262,16 +266,33 @@ private:
     std::vector<uint8> m_vram2Image;   // VDP2 video memory as it was at the end of the frame
     bool m_bothFields = true; // of an interlaced picture, draw the other field's lines too every frame
     void GpuEndFrame();
-    // In-between pictures: the named things of the command table being gone through and of the two before, each
-    // with its origin; the motion of the one being drawn from now; and per row where each scroll screen's line
-    // started in its map (11.8 fixed point) in this frame and the one before (on: the screen was drawn there)
+    // In-between pictures. The named things of the VDP1's last drawings, each with its last origins (the nth of
+    // a name in one command table is the nth of it in the next); how the one being drawn from now is shown; and
+    // per row where each scroll screen's line started in its map (11.8 fixed point) in this frame and the one
+    // before (on: the screen was drawn there), and its last movements.
     uint32 m_between = 0;
-    struct Named {
-        uint32 name;
-        sint32 x, y;
+    struct Track {
+        uint32 name = 0, nth = 0;
+        uint32 draw = 0;                                 // the drawing it was last in
+        uint32 count = 0;                                // origins held
+        sint32 x[kSteadyMost] = {}, y[kSteadyMost] = {}; // newest first
+        uint32 draws[kSteadyMost] = {};                  // the drawings they were in
+        float shown[2] = {};                             // where it was shown in the last
     };
-    std::vector<Named> m_named, m_namedBefore, m_namedBefore2;
-    float m_motion[2] = {};
+    std::vector<Track> m_tracks;
+    std::vector<uint32> m_seen; // the names of the command table being gone through
+    uint32 m_draw = 0;          // drawings counted
+    float m_motion[2] = {}, m_offset[2] = {};
+    bool m_originNamed = false;
+    // (for SATRECOMP_MOTION_LOG: the quads of this frame that are of no named thing, and the box round them)
+    uint32 m_unnamed = 0;
+    float m_unnamedBox[4] = {1e9f, 1e9f, -1e9f, -1e9f};
+    struct RowHistory {
+        sint8 dx[kSteadyMost - 1] = {}, dy[kSteadyMost - 1] = {}; // whole-dot movements, newest first
+        uint8 count = 0;
+        float offset[2] = {}; // how far from its picture's place the row was shown the frame before
+    };
+    std::vector<RowHistory> m_rowHistory = std::vector<RowHistory>(4 * 512);
     struct RowStart {
         uint32 x = 0, y = 0;
         bool on = false;

@@ -34,6 +34,19 @@ namespace port {
 
 namespace {
 
+// Waits for the screen's next refresh, where the system has a way to (Windows: its compositor's, DwmFlush in
+// dwmapi.dll, looked up when first wanted). False where it has none, or it did not wait.
+bool WaitForRefresh() {
+#ifdef _WIN32
+    typedef long(__stdcall * Flush)(void);
+    static SDL_SharedObject *library = SDL_LoadObject("dwmapi.dll");
+    static const Flush flush = library ? reinterpret_cast<Flush>(SDL_LoadFunction(library, "DwmFlush")) : nullptr;
+    return flush && flush() >= 0;
+#else
+    return false;
+#endif
+}
+
     struct Audio {
         SDL_AudioStream *stream = nullptr;
         std::vector<int16_t> pending; // samples produced during the current frame
@@ -915,6 +928,35 @@ int RunWindowed(Port &port) {
         const double smoothRate = (smooth + 1) * 1e9 / frameNs;
         const bool smoothSync = smooth && !port.opt.unthrottled && std::fabs(screenRate - smoothRate) < smoothRate / 100;
         setVsync(syncScreen || smoothSync);
+        // (in time with the screen, a picture goes up at each refresh the system tells of (WaitForRefresh): then
+        // none waits behind another, and each is seen a refresh or two after it is made. That is so while the
+        // refreshes told of are the screen's: of every 240, at least half as far apart as its rate says,
+        // within 15% (a frame that took long is some further apart). Where they are not (another screen's,
+        // or no way to wait for one) the pictures wait for the screen in the GPU's queue instead, which
+        // holds several, each as many refreshes late: the end of this loop.)
+        static bool byRefresh = false;
+        static uint64_t refreshAt = 0, refreshes = 0, refreshesRight = 0;
+        static const bool noRefresh = getenv("SATRECOMP_NO_REFRESH_WAIT") != nullptr; // (for tests: the queue)
+        const auto nextRefresh = [&] {
+            if (!WaitForRefresh()) {
+                byRefresh = false;
+                return;
+            }
+            const uint64_t now = SDL_GetTicksNS();
+            if (refreshAt) {
+                refreshesRight += std::fabs(static_cast<double>(now - refreshAt) * screenRate / 1e9 - 1) < 0.15;
+                if (++refreshes == 240) {
+                    if (refreshesRight < 120) {
+                        fprintf(stderr, "smooth motion: the refreshes told of are not the screen's (%u of 240 as far apart as %.2f Hz): "
+                                        "the pictures wait in the queue\n",
+                                static_cast<unsigned>(refreshesRight), screenRate);
+                        byRefresh = false;
+                    }
+                    refreshes = refreshesRight = 0;
+                }
+            }
+            refreshAt = now;
+        };
         {
             static bool synced = false;
             static double ratio = 1;
@@ -925,6 +967,8 @@ int RunWindowed(Port &port) {
             }
             if (smoothSync != synced) {
                 synced = smoothSync;
+                byRefresh = smoothSync && !noRefresh;
+                refreshAt = refreshes = refreshesRight = 0;
                 SDL_SetGPUAllowedFramesInFlight(port.gpuDevice, smoothSync ? 1 : 2); // (no pictures queued up: sooner seen)
                 fprintf(stderr, smoothSync ? "smooth motion: %u pictures a frame, in time with the screen (%.2f Hz; the game at %.2f%% of its speed)\n"
                                            : "smooth motion: not in time with the screen\n",
@@ -1445,10 +1489,33 @@ int RunWindowed(Port &port) {
                         lastUp = now;
                     }
                 };
+                // (SATRECOMP_PRESENT_BURST=1, a test: once, 600 frames into being in time with the screen, the
+                // picture goes up twelve times running. Those that take no time found room in the GPU's queue:
+                // the fewer, the more pictures were waiting there, each a refresh late. =2: after a tenth of a
+                // second with nothing going up, which empties the queue: how many it holds.)
+                static const int burst = getenv("SATRECOMP_PRESENT_BURST") ? atoi(getenv("SATRECOMP_PRESENT_BURST")) : 0;
+                static int burstIn = 600;
+                if (burst && smoothSync && burstIn > 0 && --burstIn == 0) {
+                    if (burst >= 2) {
+                        SDL_Delay(100);
+                    }
+                    std::string took;
+                    for (int i = 0; i < 12; i++) {
+                        const uint64_t before = SDL_GetTicksNS();
+                        port.gpu->Present(window, -1);
+                        char text[32];
+                        snprintf(text, sizeof(text), " %.1f", static_cast<double>(SDL_GetTicksNS() - before) / 1e6);
+                        took += text;
+                    }
+                    fprintf(stderr, "pictures: twelve running took (ms):%s\n", took.c_str());
+                }
                 if (smoothSync) {
                     // (in time with the screen: a picture each refresh, in-between ones or, where there are none,
                     // the frame's own again)
                     for (uint32_t i = 0; i <= smooth; i++) {
+                        if (byRefresh) {
+                            nextRefresh();
+                        }
                         up(i < betweens ? static_cast<int>(i) : -1);
                     }
                 } else if (smoothNow) {
@@ -1535,11 +1602,13 @@ int RunWindowed(Port &port) {
         if (syncScreen && !port.opt.unthrottled) {
             // (synced to the screen: the picture just shown waited for its refresh; the frame delay waits before the next)
             nextFrame = arcade.Shown();
+        } else if (smoothSync && byRefresh) {
+            nextFrame = SDL_GetTicksNS(); // (each picture waited for its refresh)
         } else if (smoothSync) {
-            // (smooth motion in time with the screen: a picture waits for its refresh once as many are waiting
-            // as the GPU lets wait, and from then on the screen sets the pace. Until then, and where none
+            // (smooth motion in time with the screen, with no refresh to wait for: a picture waits in the GPU's
+            // queue once that is full, and from then on the screen sets the pace. Until then, and where none
             // ever waits (a window that is not seen), the clock does: half a hundredth faster than the
-            // screen, so that the pictures do come to wait.)
+            // screen, so that the queue does fill.)
             nextFrame += static_cast<uint64_t>((smooth + 1) * 1e9 / screenRate * 0.995);
             const uint64_t now = SDL_GetTicksNS();
             if (now < nextFrame) {
