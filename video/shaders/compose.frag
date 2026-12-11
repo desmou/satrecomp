@@ -18,6 +18,14 @@ layout(set = 2, binding = 8) uniform sampler2D back;     // per row: back screen
 layout(set = 2, binding = 9) uniform usampler2D vram2;   // VDP2 video memory, 1024 bytes a row
 layout(set = 2, binding = 10) uniform sampler2D floorLines; // the rotation screen, per line: [0] where its first
                                                             // and last dots look in the map, [1].x what the line is
+// For an in-between picture: the scroll screens as they were in the frame before, and per row how far what
+// each shows there has moved since (dots right and down: [0] RBG0 and NBG0, [1] NBG1 and NBG2, [2] NBG3).
+// (The rotation screen is not moved: a shader has 16 samplers at most, and these are the 16.)
+layout(set = 2, binding = 11) uniform sampler2D nbg0Before;
+layout(set = 2, binding = 12) uniform sampler2D nbg1Before;
+layout(set = 2, binding = 13) uniform sampler2D nbg2Before;
+layout(set = 2, binding = 14) uniform sampler2D nbg3Before;
+layout(set = 2, binding = 15) uniform sampler2D motion;
 
 layout(set = 3, binding = 0, std140) uniform FragmentUniforms {
     vec4 size;      // xy: the VDP2 picture's size; zw: the sprite target's size
@@ -30,6 +38,8 @@ layout(set = 3, binding = 0, std140) uniform FragmentUniforms {
     ivec4 floorSize;     // the rotation screen: lines of a field, dots a line, flags, priority
     ivec4 floorMore;     // its colour offset, the extra bits of its character numbers and palettes, memory access
     uvec4 floorPlanes[4]; // the addresses of the 4x4 planes of its map
+    vec4 between;         // an in-between picture: x how much of the way from the frame before is still to go,
+                          // y how much is done (both 0: the frame's own picture)
 };
 
 layout(location = 0) out vec4 out_color;
@@ -157,6 +167,27 @@ vec4 floorLayer(vec2 at) {
     return vec4(texelFetch(colors, ivec2(int(index & 2047u), 0), 0).rgb, float(priority) / 255.0);
 }
 
+// A layer's pixel. In an in-between picture the layer is shown with the rest of its way still to go: what is
+// at `at` then is, in the layer as it is now, that much further on. Where that is beyond the layer's image
+// (what the movement has since taken out of the picture), it is in the image of the frame before, as much
+// back as the way done.
+vec4 layerPixel(sampler2D now, sampler2D before, int index, vec2 at, ivec2 cell) {
+    if (between.x <= 0.0) {
+        return texelFetch(now, cell, 0);
+    }
+    vec4 row = texelFetch(motion, ivec2(index >> 1, cell.y), 0);
+    vec2 moved = (index & 1) == 0 ? row.xy : row.zw;
+    if (moved == vec2(0.0)) {
+        return texelFetch(now, cell, 0);
+    }
+    ivec2 last = ivec2(size.xy) - 1;
+    ivec2 there = ivec2(floor(at * size.xy + moved * between.x));
+    if (there == clamp(there, ivec2(0), last)) {
+        return texelFetch(now, there, 0);
+    }
+    return texelFetch(before, clamp(ivec2(floor(at * size.xy - moved * between.y)), ivec2(0), last), 0);
+}
+
 vec3 pixel(vec2 at) {
     ivec2 cell = clamp(ivec2(floor(at * size.xy)), ivec2(0), ivec2(size.xy) - 1);
     if (cell.x < misc.z || cell.x >= int(size.x) - misc.z) {
@@ -220,16 +251,16 @@ vec3 pixel(vec2 at) {
     }
     layerPriority = int(layer.a * 255.0 + 0.5);
     if (layerPriority > topPriority) { top = 1; topPriority = layerPriority; color = layer.rgb; }
-    layer = texelFetch(nbg0, cell, 0);
+    layer = layerPixel(nbg0, nbg0Before, 1, at, cell);
     layerPriority = int(layer.a * 255.0 + 0.5);
     if (layerPriority > topPriority) { top = 2; topPriority = layerPriority; color = layer.rgb; }
-    layer = texelFetch(nbg1, cell, 0);
+    layer = layerPixel(nbg1, nbg1Before, 2, at, cell);
     layerPriority = int(layer.a * 255.0 + 0.5);
     if (layerPriority > topPriority) { top = 3; topPriority = layerPriority; color = layer.rgb; }
-    layer = texelFetch(nbg2, cell, 0);
+    layer = layerPixel(nbg2, nbg2Before, 3, at, cell);
     layerPriority = int(layer.a * 255.0 + 0.5);
     if (layerPriority > topPriority) { top = 4; topPriority = layerPriority; color = layer.rgb; }
-    layer = texelFetch(nbg3, cell, 0);
+    layer = layerPixel(nbg3, nbg3Before, 4, at, cell);
     layerPriority = int(layer.a * 255.0 + 0.5);
     if (layerPriority > topPriority) { top = 5; topPriority = layerPriority; color = layer.rgb; }
 

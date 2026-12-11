@@ -91,8 +91,16 @@ public:
     SDL_FRect Fit(int width, int height) const;
     // Sizes the output for the next frame as Present will show it in a window of that size (SetFit, SetNative)
     void SizeFor(int width, int height);
-    // Shows the picture in a window, as SetFit says
-    void Present(SDL_Window *window);
+    // Shows the picture in a window, as SetFit says. `between`: one of the in-between pictures of the frame drawn
+    // last in its place (0 the first, up to Betweens() less one; they come before the frame's own picture).
+    void Present(SDL_Window *window, int between = -1);
+    // In-between pictures (Frame::between): how many there are of the frame drawn last. None while a readout
+    // shows (it is blended onto the frame's own picture only), nor of a frame with nothing to go by before it.
+    uint32_t Betweens() const {
+        return m_hudShown || (m_overlayShown && m_overlay) ? 0 : m_betweenMade;
+    }
+    // One's pixels (RGBA), for tests
+    bool ReadBetween(uint32_t index, std::vector<uint32_t> &pixels);
     // A picture to show in place of the one drawn (the game's with a menu over it, while the game stands
     // still): 32-bit pixels, red in the low byte. ClearOverlay: the drawn picture again.
     void SetOverlay(const uint32_t *pixels, uint32_t width, uint32_t height);
@@ -157,6 +165,22 @@ private:
     SDL_GPUTexture *m_vram2 = nullptr, *m_floorLines = nullptr; // for the rotation screen drawn here
     SDL_GPUTexture *m_layers[5] = {};
     SDL_GPUTexture *m_output = nullptr;
+    // In-between pictures. For each, a pair of framebuffers that get all of the VDP1's work the real pair gets,
+    // its quads that much of their motion back, and an output; the layers of the frame before (and whether
+    // m_layers holds a frame's, to become them); how far each layer has moved, per row.
+    static constexpr uint32_t kMostBetween = 3;
+    SDL_GPUTexture *m_betweenSprites[kMostBetween][2] = {};
+    SDL_GPUTexture *m_betweenOutput[kMostBetween] = {};
+    SDL_GPUTexture *m_layersBefore[5] = {};
+    SDL_GPUTexture *m_motion = nullptr;
+    bool m_layersHeld = false;
+    // (how many of the pairs hold what the VDP1's own pair does: in the framebuffer drawn to, in the one on display)
+    uint32_t m_betweenBack = 0, m_betweenShown = 0;
+    uint32_t m_betweenMade = 0; // in-between pictures of the frame drawn last
+    // (KeepSprites)
+    SDL_GPUTexture *m_keptBetween[kMostBetween][2] = {};
+    bool m_keptBetweenHeld[kMostBetween] = {};
+    uint32_t m_keptBetweenBack = 0, m_keptBetweenShown = 0;
     SDL_GPUBuffer *m_vertices = nullptr;
     SDL_GPUTransferBuffer *m_transfer = nullptr, *m_download = nullptr;
     uint32_t m_vertexCapacity = 0, m_transferCapacity = 0, m_downloadCapacity = 0;

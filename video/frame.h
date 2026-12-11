@@ -22,6 +22,8 @@ struct Quad {
     uint16_t flags; // kQuad...
     uint16_t lines; // how many lines the hardware draws it in (the longer of its edges A-D and B-C, in pixels)
     uint16_t gouraud[4];
+    // In-between pictures (Frame::between): how far it has moved since the frame before, in pixels right and down
+    float motion[2];
 };
 enum : uint16_t {
     kQuadFlat = 1,
@@ -82,6 +84,14 @@ struct Frame {
     uint8_t spritePriorities[8] = {};
     bool shadow[7] = {}; // which layers take sprite shadows: sprites (unused), RBG0, NBG0..3, back
     int16_t colorOffset[7][3] = {}; // added to the colour (0..255 a channel) of the layer shown: sprites, RBG0, NBG0..3, back
+
+    // In-between pictures, for a screen that shows more pictures a second than the game makes: besides the
+    // frame's own picture a backend makes this many more, each a step of the way from the frame before to this
+    // one, with what has moved (a quad: Quad::motion; a layer: below) that much of its way back. 0: none.
+    uint32_t between = 0;
+    // Per row of the picture 10 floats: how far what the row shows of RBG0 and NBG0..NBG3 has moved since the
+    // frame before, in dots right and down (nullptr: nothing has)
+    const float *layerMotion = nullptr;
 };
 
 } // namespace satrecomp::video

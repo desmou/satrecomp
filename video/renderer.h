@@ -105,6 +105,21 @@ public:
     void SetWideScene(bool on) {
         m_wideScene = on;
     }
+    // In-between pictures (GPU only; Frame::between): how many a backend is to make of each frame, for a screen
+    // that shows more pictures a second than the game makes. What has moved between two frames is told here:
+    //  - a scroll screen, row by row, by where each row starts in its map in the two frames;
+    //  - the VDP1's commands, by a mark the game's sources leave. The hardware reads nothing of a local
+    //    coordinates command but its two coordinates, and a game writes its commands into memory of its own
+    //    first: a local coordinates command whose last two words (CMDGRDA and the word after it) hold
+    //    kMotionMark in their top byte and a name in the other three says that what is drawn from it, until
+    //    the next local coordinates command, is the thing of that name. The same name in two command tables
+    //    running is the same thing, moved as its origin has (if by no more than kMotionMost: further is a
+    //    thing put somewhere else). Commands without a name have not moved.
+    void SetBetween(uint32 pictures) {
+        m_between = pictures;
+    }
+    static constexpr uint32 kMotionMark = 0x7E;
+    static constexpr int kMotionMost = 32;
     void SetGpuFloor(bool on) {
         m_gpuFloor = on;
     }
@@ -247,6 +262,24 @@ private:
     std::vector<uint8> m_vram2Image;   // VDP2 video memory as it was at the end of the frame
     bool m_bothFields = true; // of an interlaced picture, draw the other field's lines too every frame
     void GpuEndFrame();
+    // In-between pictures: the named things of the command table being gone through and of the two before, each
+    // with its origin; the motion of the one being drawn from now; and per row where each scroll screen's line
+    // started in its map (11.8 fixed point) in this frame and the one before (on: the screen was drawn there)
+    uint32 m_between = 0;
+    struct Named {
+        uint32 name;
+        sint32 x, y;
+    };
+    std::vector<Named> m_named, m_namedBefore, m_namedBefore2;
+    float m_motion[2] = {};
+    struct RowStart {
+        uint32 x = 0, y = 0;
+        bool on = false;
+    };
+    std::vector<RowStart> m_rowStart = std::vector<RowStart>(4 * 512), m_rowStartBefore = std::vector<RowStart>(4 * 512);
+    std::vector<float> m_layerMotion;
+    std::vector<uint32> m_layerImageBefore[4]; // NBG0..NBG3 as the frame before had them (m_layerImage[1..4])
+    void LayerMotion();
 
     void ComposeLine(uint32 y);
     // The sprite layer's line: what the VDP2 makes of the VDP1 framebuffer's pixels (colour, priority, shadow).

@@ -106,6 +106,8 @@ struct PictureOut {
 
 struct Game {
     std::vector<Feature> features;
+    // The sources name what the VDP1 draws (MotionName, below): the port offers Smooth motion
+    bool smoothMotion = false;
     // The disc's music, for a custom soundtrack (port/soundtrack.h); none: its files go by the tracks' numbers alone
     std::vector<Song> songs;
     std::vector<SongDisc> songDiscs;
@@ -166,6 +168,17 @@ int FeatureSetting(const char *name);
 void ResetFeatures();
 // The game's sources mark features of theirs as training aids (kFeatureTraining), by name
 void TrainingAids(std::initializer_list<const char *> names);
+// Smooth motion (the port's "smooth_motion" feature: pictures in between the game's own, video/renderer.h
+// SetBetween): the game's sources say what of the VDP1's work is the same thing from one frame to the next, by
+// writing a name into the last two words (four bytes, at 0x1C) of the local coordinates command it is drawn
+// from, where the hardware reads nothing. MotionName(id) is that long for a thing of that number (24 bits:
+// an object's address will do). Written only while the feature is on, it leaves the game's memory as it is
+// without.
+constexpr uint32_t MotionName(uint32_t id) {
+    return 0x7E000000u | (id & 0x00FFFFFFu);
+}
+// (Game::smoothMotion says the sources do so: without it the port does not offer the feature, for a background
+// moved in between with sprites that are not shakes one against the other.)
 // Run-ahead (the port's "run_ahead" feature) is running frames that will be taken back: the game's sources
 // skip what must happen once (writing a file, keeping what is not part of their save state)
 bool RunningAhead();

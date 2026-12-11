@@ -5,6 +5,7 @@
 #include "../runtime/state.h"
 
 #include <algorithm>
+#include <cmath>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
@@ -681,6 +682,16 @@ void Renderer::GpuRow(uint32 row, uint32 y, bool otherField) {
             m_layerLines[layer]++;
             NormalLine(layer - 2);
         }
+        if (layer >= 2 && m_between) {
+            // (in-between pictures: where the row starts in the screen's map, for how far it has moved since
+            // the frame before; a row drawn zoomed is left as not moved)
+            const Scroll &scroll = m_scroll[layer - 2];
+            const BGParams &bg = regs2.bgParams[layer - 1];
+            RowStart &start = m_rowStart[(layer - 2) * 512 + row];
+            start.x = scroll.fracX + bg.scrollAmountH;
+            start.y = scroll.fracY + bg.scrollAmountV;
+            start.on = scroll.incH == 0x100;
+        }
         const LayerLine &mine = m_layer[layer];
         for (uint32 x = 0; x < width; x++) {
             line[x] = (mine.color[x] & 0xFFFFFF) | (static_cast<uint32>(mine.priority[x]) << 24);
@@ -769,12 +780,164 @@ void Renderer::GpuEndFrame() {
             frame.colorOffset[i][1] = on ? static_cast<int16_t>(bit::sign_extend<9>(offset.g)) : 0;
             frame.colorOffset[i][2] = on ? static_cast<int16_t>(bit::sign_extend<9>(offset.b)) : 0;
         }
+        frame.between = m_between;
+        frame.layerMotion = nullptr;
+        if (m_between) {
+            LayerMotion();
+            frame.layerMotion = m_layerMotion.data();
+        }
         m_onGpuFrame(frame);
     }
     frame.events.clear();
     frame.quads.clear();
     frame.vram.clear();
     frame.resetSprites = false;
+}
+
+// In-between pictures: how far each row of each scroll screen has moved since the frame before.
+//
+// Its map has moved under the picture by the difference of where the row starts in it (a map goes round every
+// 2048 dots at most: the shorter way), so what the row shows has moved the other way. But a game may keep a
+// small map and write it anew as it scrolls: every 8 or 16 dots the map is written one cell on and the scroll
+// set a cell back, and then the difference says 14 dots one way when the picture went 2 the other. So the
+// screen's own picture has the last word: where the difference does not carry the frame before's picture onto
+// this one's, the movements a few cells either side of it are tried, and the one that does is taken. Where
+// none does (the picture is another one), and for a movement further than kMotionMost, nothing has moved.
+// The rows as they are now are the next frame's "before".
+void Renderer::LayerMotion() {
+    const uint32 width = LineWidth(), height = std::min<uint32>(m_height, 512);
+    m_layerMotion.assign(static_cast<size_t>(m_height) * 10, 0.0f);
+    for (uint32 layer = 0; layer < 4; layer++) {
+        const std::vector<uint32> &image = m_layerImage[layer + 1];
+        std::vector<uint32> &imageBefore = m_layerImageBefore[layer];
+        const bool pictures = image.size() == static_cast<size_t>(width) * m_height && imageBefore.size() == image.size();
+        // The rows by their difference: each lot of rows with one difference is a piece of picture that has
+        // moved as one (a screen without line scroll: one lot)
+        struct Lot {
+            sint32 dx, dy;
+            std::vector<uint16> rows;
+            float motion[2];
+        };
+        std::vector<Lot> lots;
+        std::vector<sint16> lotOf(height, -1);
+        for (uint32 row = 0; row < height; row++) {
+            const RowStart &now = m_rowStart[layer * 512 + row];
+            const RowStart &before = m_rowStartBefore[layer * 512 + row];
+            if (!now.on || !before.on) {
+                continue;
+            }
+            const sint32 dx = bit::sign_extend<19>(now.x - before.x), dy = bit::sign_extend<19>(now.y - before.y);
+            size_t lot = 0;
+            while (lot < lots.size() && (lots[lot].dx != dx || lots[lot].dy != dy)) {
+                lot++;
+            }
+            if (lot == lots.size()) {
+                if (lots.size() == 64) {
+                    continue; // (more kinds of rows than is worth going into: these have not moved)
+                }
+                lots.push_back({dx, dy, {}, {0, 0}});
+            }
+            lots[lot].rows.push_back(static_cast<uint16>(row));
+            lotOf[row] = static_cast<sint16>(lot);
+        }
+        for (size_t index = 0; index < lots.size(); index++) {
+            Lot &lot = lots[index];
+            const float dx = -static_cast<float>(lot.dx) / 256.0f, dy = -static_cast<float>(lot.dy) / 256.0f;
+            const bool near = std::fabs(dx) <= kMotionMost && std::fabs(dy) <= kMotionMost;
+            if (!pictures || index >= 8) {
+                // (nothing to check it by, or too many lots to check each: the difference, if it is a movement)
+                if (near) {
+                    lot.motion[0] = dx;
+                    lot.motion[1] = dy;
+                }
+                continue;
+            }
+            // How much of the lot's picture (some of its rows) a movement carries over from the frame before:
+            // the dots that are as the dot they came from was, of those that came from inside the picture
+            const auto carried = [&](float mx, float my) {
+                const sint32 sx = static_cast<sint32>(std::lround(mx)), sy = static_cast<sint32>(std::lround(my));
+                const size_t step = std::max<size_t>(lot.rows.size() / 8, 1);
+                uint32 same = 0, all = 0;
+                for (size_t i = step / 2; i < lot.rows.size(); i += step) {
+                    const sint32 y = lot.rows[i], fromY = y - sy;
+                    if (fromY < 0 || fromY >= static_cast<sint32>(height)) {
+                        continue;
+                    }
+                    const uint32 *now = &image[static_cast<size_t>(y) * width];
+                    const uint32 *before = &imageBefore[static_cast<size_t>(fromY) * width];
+                    const sint32 first = std::max(sx, 0), last = static_cast<sint32>(width) + std::min(sx, 0);
+                    for (sint32 x = first; x < last; x++) {
+                        same += now[x] == before[x - sx];
+                    }
+                    all += static_cast<uint32>(std::max(last - first, 0));
+                }
+                return all ? static_cast<float>(same) / static_cast<float>(all) : -1.0f;
+            };
+            // (a difference of less than half a cell that carries the picture is the movement; a larger one is
+            // tried against the others even so, for a picture that repeats every cell or two is carried as
+            // well by the difference as by the movement)
+            float best = near ? carried(dx, dy) : -1.0f;
+            float bestX = dx, bestY = dy;
+            if (best < 0.98f || std::fabs(dx) >= 4 || std::fabs(dy) >= 4) {
+                for (int j = -4; j <= 4; j++) {
+                    for (int i = -4; i <= 4; i++) {
+                        const float mx = dx + static_cast<float>(i * 8), my = dy + static_cast<float>(j * 8);
+                        if ((i == 0 && j == 0) || std::fabs(mx) > kMotionMost || std::fabs(my) > kMotionMost) {
+                            continue;
+                        }
+                        // (of two that carry it as well, the smaller movement)
+                        const float score = carried(mx, my);
+                        if (score > best + 0.002f ||
+                            (score > best - 0.002f && score >= 0 && std::fabs(mx) + std::fabs(my) < std::fabs(bestX) + std::fabs(bestY))) {
+                            best = score;
+                            bestX = mx;
+                            bestY = my;
+                        }
+                    }
+                }
+            }
+            if (best >= 0.5f) {
+                lot.motion[0] = bestX;
+                lot.motion[1] = bestY;
+            }
+        }
+        for (uint32 row = 0; row < height; row++) {
+            if (lotOf[row] >= 0) {
+                m_layerMotion[row * 10 + (layer + 1) * 2] = lots[lotOf[row]].motion[0];
+                m_layerMotion[row * 10 + (layer + 1) * 2 + 1] = lots[lotOf[row]].motion[1];
+            }
+        }
+        imageBefore = image;
+    }
+    m_rowStartBefore.swap(m_rowStart);
+    for (RowStart &start : m_rowStart) {
+        start.on = false;
+    }
+    // (SATRECOMP_MOTION_LOG=1: what was found to have moved, every frame: the scroll screens at three rows,
+    // and of the VDP1's quads how many are of named things, and how many of those have moved, by how much)
+    static const bool log = getenv("SATRECOMP_MOTION_LOG") != nullptr;
+    if (log) {
+        std::string line;
+        char text[96];
+        for (uint32 layer = 1; layer <= 4; layer++) {
+            for (uint32 row : {m_height / 8, m_height / 2, m_height - m_height / 8}) {
+                snprintf(text, sizeof(text), " %g,%g", m_layerMotion[row * 10 + layer * 2], m_layerMotion[row * 10 + layer * 2 + 1]);
+                line += text;
+            }
+            line += layer < 4 ? " |" : "";
+        }
+        size_t moved = 0;
+        float least[2] = {0, 0}, most[2] = {0, 0};
+        for (const Quad &quad : m_frame.quads) {
+            moved += quad.motion[0] != 0 || quad.motion[1] != 0;
+            for (int i = 0; i < 2; i++) {
+                least[i] = std::min(least[i], quad.motion[i]);
+                most[i] = std::max(most[i], quad.motion[i]);
+            }
+        }
+        fprintf(stderr, "motion: NBG0..3%s; %zu quads, %zu things named, %zu quads moved (x %g to %g, y %g to %g)\n", line.c_str(),
+                m_frame.quads.size(), m_named.size(), moved, least[0], most[0], least[1], most[1]);
+    }
 }
 
 // A GPU backend's VDP1 framebuffer (the one on display, at the original resolution) against the reference's

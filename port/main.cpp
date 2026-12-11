@@ -105,6 +105,8 @@ bool Movie::Save(const std::string &path) const {
     return true;
 }
 
+static_assert(satrecomp::MotionName(0) >> 24 == satrecomp::video::Renderer::kMotionMark);
+
 // The port's own features, beside the game's: in the launcher's list (but for widescreen, whose switch is the
 // launcher's own) and the menu, as the game's are
 static void RegisterPortFeatures() {
@@ -127,6 +129,17 @@ static void RegisterPortFeatures() {
                              "4:3: as a television showed it (16:9 in widescreen). Square pixels: each pixel as wide as it "
                              "is tall, a little wider. Fill: the whole window or screen, stretched to it.",
                              0, {"4:3", "Square pixels", "Fill"}});
+    // (in-between pictures: video/renderer.h SetBetween; shown by port/frontend_sdl.cpp. For a game whose sources
+    // name what its sprites are: runtime/game.h, MotionName.)
+    if (game.smoothMotion) {
+        game.features.push_back({"smooth_motion", "Display", "Smooth motion",
+                                 "For a screen of 120 Hz or more: pictures in between the game's own 60 a second, with what moves "
+                                 "put part of the way back in them, so that scrolling goes in steps half (a third, a quarter) as "
+                                 "large. The game itself runs as ever. Where the screen's rate is that many, the pictures keep "
+                                 "time with the screen (the game a fraction of a percent faster or slower for it). Needs high "
+                                 "resolution; a readout or the menu on the picture stops it while it shows.",
+                                 0, {"Off", "120 a second", "180 a second", "240 a second"}});
+    }
     // (display_shader: Port::ShaderPreset, shading.h; the presets are in shaders/ beside the program, kShaderPresets,
     // made with librashader by tools/librashader.sh)
     game.features.push_back({"display_shader", "Display", "Shader",
@@ -247,6 +260,7 @@ void Port::SetWideSplitsOn() {
         videoRenderer->SetWideSplitsOn(!satrecomp::TheGame().wideSplitsOn || satrecomp::TheGame().wideSplitsOn());
         videoRenderer->SetPillarbox(satrecomp::TheGame().pillarbox && satrecomp::TheGame().pillarbox());
         videoRenderer->SetWideScene(satrecomp::TheGame().wideScene && satrecomp::TheGame().wideScene());
+        videoRenderer->SetBetween(gpu ? static_cast<uint32_t>(std::max(satrecomp::FeatureValue("smooth_motion"), 0)) : 0);
     }
 }
 
@@ -680,7 +694,8 @@ bool Port::Init() {
         videoRenderer->SetMode(Mode::Software, onFrame);
         // (no widescreen in software: its row would do nothing)
         auto &features = satrecomp::TheGame().features;
-        features.erase(std::remove_if(features.begin(), features.end(), [](const satrecomp::Feature &f) { return !strcmp(f.name, "widescreen"); }),
+        features.erase(std::remove_if(features.begin(), features.end(),
+                                      [](const satrecomp::Feature &f) { return !strcmp(f.name, "widescreen") || !strcmp(f.name, "smooth_motion"); }),
                        features.end());
     }
 
@@ -940,6 +955,12 @@ void Port::RunFrame() {
         char path[1024];
         snprintf(path, sizeof(path), "%s%06llu.png", opt.shotPrefix.c_str(), static_cast<unsigned long long>(frame));
         SaveShot(path);
+        // (the frame's in-between pictures, which come before it: ..._b1.png, ...)
+        std::vector<uint32_t> between;
+        for (uint32_t i = 0; gpu && i < gpu->Betweens() && gpu->ReadBetween(i, between); i++) {
+            snprintf(path, sizeof(path), "%s%06llu_b%u.png", opt.shotPrefix.c_str(), static_cast<unsigned long long>(frame), i + 1);
+            WritePng(path, between.data(), gpu->OutputWidth(), gpu->OutputHeight());
+        }
     }
     if (hashFile) {
         fprintf(hashFile, "%llu %016llx\n", static_cast<unsigned long long>(frame),

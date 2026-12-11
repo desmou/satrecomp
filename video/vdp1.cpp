@@ -166,6 +166,8 @@ void Renderer::Vdp1FinishQuad(Quad &quad, const Command &cmd, uint16 flags, cons
     for (int i = 0; i < 4; i++) {
         quad.gouraud[i] = gouraud ? gouraud[i] : 0;
     }
+    quad.motion[0] = m_motion[0];
+    quad.motion[1] = m_motion[1];
     if ((mode & 3) == 1 || (mode & 3) == 3 || (mode & 0x8000)) {
         m_gpuNotDone++; // (drawn as if it replaced what is there)
     }
@@ -195,6 +197,36 @@ void Renderer::Vdp1Command(const Command &cmd) {
     case 10: // local coordinates
         ctx.localCoordX = Coordinate(cmd.words[6]);
         ctx.localCoordY = Coordinate(cmd.words[7]);
+        // In-between pictures: a named thing (renderer.h, SetBetween) has moved as its origin has since the
+        // command table before (the nth of a name there is the nth of it here)
+        m_motion[0] = m_motion[1] = 0;
+        if (m_between && (cmd.words[14] >> 8) == kMotionMark) {
+            const uint32 name = (static_cast<uint32>(cmd.words[14] & 0xFF) << 16) | cmd.words[15];
+            size_t nth = 0;
+            for (const Named &named : m_named) {
+                nth += named.name == name;
+            }
+            // (a thing not in the table before, but in the one before that, is one drawn every other frame, to
+            // flicker: it has moved half as far a frame as it has since)
+            bool found = false;
+            for (int back = 1; back <= 2 && !found; back++) {
+                size_t which = nth;
+                for (const Named &before : back == 1 ? m_namedBefore : m_namedBefore2) {
+                    if (before.name != name || which-- != 0) {
+                        continue;
+                    }
+                    const float dx = static_cast<float>(ctx.localCoordX - before.x) / static_cast<float>(back);
+                    const float dy = static_cast<float>(ctx.localCoordY - before.y) / static_cast<float>(back);
+                    if (std::fabs(dx) <= kMotionMost && std::fabs(dy) <= kMotionMost) {
+                        m_motion[0] = dx;
+                        m_motion[1] = dy;
+                    }
+                    found = true;
+                    break;
+                }
+            }
+            m_named.push_back({name, ctx.localCoordX, ctx.localCoordY});
+        }
         return;
     default: break;
     }
@@ -332,6 +364,7 @@ void Renderer::Vdp1Erase() {
     quad.flags = kQuadFlat | kQuadErase;
     quad.lines = 1;
     quad.gouraud[0] = quad.gouraud[1] = quad.gouraud[2] = quad.gouraud[3] = 0;
+    quad.motion[0] = quad.motion[1] = 0;
 }
 
 void Renderer::Vdp1Swap() {
@@ -340,6 +373,10 @@ void Renderer::Vdp1Swap() {
 
 void Renderer::Vdp1BeginDraw() {
     m_drawFirstQuad = static_cast<uint32>(m_frame.quads.size());
+    m_namedBefore2.swap(m_namedBefore);
+    m_namedBefore.swap(m_named);
+    m_named.clear();
+    m_motion[0] = m_motion[1] = 0;
 }
 
 // The command table has been gone through: the frame's quads, with video memory as it is now (the characters,
