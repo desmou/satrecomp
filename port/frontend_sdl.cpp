@@ -332,11 +332,16 @@ int RunWindowed(Port &port) {
     };
     // How the picture waits for the screen: not at all, the frames paced here (the GPU's presenting at once, or the
     // newest frame at the next refresh where the display has no presenting at once, as Android's often has not); synced
-    // to the screen on the CRT, a frame each refresh (ArcadeScreen::Paced)
+    // to the screen on the CRT, a frame each refresh (ArcadeScreen::Paced). With VSync on (display_vsync, the launcher's),
+    // the newest frame at the next refresh where the display can (mailbox): no tearing, and still paced here.
     bool vsyncOn = false;
     auto presentMode = [&](bool vsync) {
         if (vsync || !port.gpu) {
             return SDL_GPU_PRESENTMODE_VSYNC;
+        }
+        if (satrecomp::FeatureValue("display_vsync") == 1 &&
+            SDL_WindowSupportsGPUPresentMode(port.gpuDevice, window, SDL_GPU_PRESENTMODE_MAILBOX)) {
+            return SDL_GPU_PRESENTMODE_MAILBOX;
         }
         return SDL_WindowSupportsGPUPresentMode(port.gpuDevice, window, SDL_GPU_PRESENTMODE_IMMEDIATE) ? SDL_GPU_PRESENTMODE_IMMEDIATE
                : SDL_WindowSupportsGPUPresentMode(port.gpuDevice, window, SDL_GPU_PRESENTMODE_MAILBOX) ? SDL_GPU_PRESENTMODE_MAILBOX

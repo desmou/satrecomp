@@ -136,6 +136,13 @@ static void RegisterPortFeatures() {
                              "4:3: as a television showed it (16:9 in widescreen). Square pixels: each pixel as wide as it "
                              "is tall, a little wider. Fill: the whole window or screen, stretched to it.",
                              0, {"4:3", "Square pixels", "Fill"}});
+    // (display_vsync: frontend_sdl.cpp, presentMode. The frames are paced by the port either way; On only keeps a
+    // picture from being shown part-way through the screen's refresh. Set on the launcher only: menu.cpp)
+    game.features.push_back({"display_vsync", "Display", "VSync",
+                             "Off: each picture is shown as soon as it is made, which can tear on some screens. On: each "
+                             "picture waits for the screen's next refresh, with no tearing (the newest picture is shown, so "
+                             "the game keeps its speed). With the GPU renderer; set on the launcher.",
+                             0, {"Off", "On"}});
     // (in-between pictures: video/renderer.h SetBetween; shown by port/frontend_sdl.cpp. For a game whose sources
     // name what its sprites are: runtime/game.h, MotionName.)
     if (game.smoothMotion) {
@@ -1556,7 +1563,8 @@ static std::string LauncherFeatureList() {
     // (what the launcher shows, all else being the in-game menu's alone: what has to be set before the game starts,
     // recomp-common settings.h's kFeatureLauncher: launcher/src/description.cpp)
     for (recomp::FeatureInfo &f : list) {
-        if (f.name == "window_size" || f.name == "display_borderless" || f.name == "crt_output" || f.name == "crt_display") {
+        if (f.name == "window_size" || f.name == "display_borderless" || f.name == "display_vsync" || f.name == "crt_output" ||
+            f.name == "crt_display") {
             f.flags |= recomp::kFeatureLauncher;
         }
     }

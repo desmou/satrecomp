@@ -374,6 +374,10 @@ how the port always drew it):
 - **Picture shape** (`display_shape`): 4:3 (16:9 in widescreen), square pixels (352 x 224 is 11:7), or the whole
   window.
 - **Window size** (`window_size`): 3x 240 lines, or 2x to 6x (`--scale` still wins).
+- **VSync** (`display_vsync`; GPU renderer; on the launcher only): Off, each picture shown at once (it can tear);
+  On, the newest picture at the screen's next refresh (mailbox), where the display offers that. The port paces the
+  frames either way, so the game's speed does not change. Synced to the screen on a CRT and with smooth motion's own
+  rate whatever this says.
 - **Shader** (`display_shader`): the picture through one of RetroArch's slang presets, by
   [librashader](https://github.com/SnowflakePowered/librashader) (`port/shading.h`, the same code as cps2recomp's).
   librashader is a library beside the game (`librashader.dylib` in a macOS app's Frameworks, `.so` and `.dll`
