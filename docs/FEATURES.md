@@ -175,6 +175,12 @@ in its header) and `extra_disc_name` let the launcher find it beside the player'
 a folder in it), say so under the disc, and start the game with it. Only read, like the first. Fighting
 Vipers takes Pepsiman from its Japanese release this way.
 
+**Data of the game's own sources in place of the disc's.** A game that reads through the CD drive (satrecomp's
+own machine) can give the drive other bytes for a file than the disc has, of the same size, by
+`SetDiscSectorFilter` (`runtime/lift.h`): it is handed every data sector the drive reads, by frame address, and may
+rewrite it. The game then loads that data by its own file loading, timing and all. Mega Man 8 puts its scenes'
+voices from the player's Japanese disc into its sound banks this way.
+
 **A custom soundtrack.** The port's feature `custom_soundtrack` (the menu's Sound page; on in the Enhanced
 preset), for a game whose sources name its music (`Game::songs`: each audio track's name, as `vf2_akira`): the
 player's own music plays in place of the disc's tracks (`port/soundtrack.h`). It comes from a folder (the

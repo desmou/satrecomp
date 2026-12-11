@@ -97,6 +97,13 @@ std::vector<std::string> DiscFileNames(bool extra = false);
 using DiscSectorReader = std::function<bool(uint32_t frameAddress, uint8_t *out)>;
 void SetDiscSectorReader(DiscSectorReader reader);
 bool ReadDiscSector(uint32_t frameAddress, uint8_t *out);
+// A game's sources may give the CD drive other data than the disc's: a file of their own in place of one on the
+// disc, of the same size (a language's voices, say). Called with each sector ReadDiscSector reads, by its frame
+// address, before anyone sees it: it may rewrite the 2048 bytes. (Only for satrecomp's own machine, whose drive
+// reads through ReadDiscSector. The filter may itself call ReadDiscSector: the sectors it reads then are not
+// filtered.)
+using DiscSectorFilter = std::function<void(uint32_t frameAddress, uint8_t *data)>;
+void SetDiscSectorFilter(DiscSectorFilter filter);
 // The buttons a player holds right now (Saturn control pad layout, 1 = pressed; player 0 or 1).
 using PadReader = std::function<uint16_t(int player)>;
 void SetPadReader(PadReader reader);

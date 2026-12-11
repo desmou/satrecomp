@@ -226,6 +226,8 @@ namespace {
     DiscFileReader g_extraDiscFileReader;
     DiscFileLister g_discFileLister;
     DiscSectorReader g_discSectorReader;
+    DiscSectorFilter g_discSectorFilter;
+    bool g_inDiscSectorFilter = false;
     PadReader g_padReader;
 
     // How long a free-running CPU waits at a sync point
@@ -1707,7 +1709,18 @@ void SetDiscSectorReader(DiscSectorReader reader) {
     g_discSectorReader = std::move(reader);
 }
 bool ReadDiscSector(uint32_t frameAddress, uint8_t *out) {
-    return g_discSectorReader && g_discSectorReader(frameAddress, out);
+    if (!g_discSectorReader || !g_discSectorReader(frameAddress, out)) {
+        return false;
+    }
+    if (g_discSectorFilter && !g_inDiscSectorFilter) {
+        g_inDiscSectorFilter = true;
+        g_discSectorFilter(frameAddress, out);
+        g_inDiscSectorFilter = false;
+    }
+    return true;
+}
+void SetDiscSectorFilter(DiscSectorFilter filter) {
+    g_discSectorFilter = std::move(filter);
 }
 void SetPadReader(PadReader reader) {
     g_padReader = std::move(reader);

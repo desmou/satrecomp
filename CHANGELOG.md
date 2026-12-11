@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- **A filter on the data the CD drive reads** (`SetDiscSectorFilter`, `runtime/lift.h`; docs/FEATURES.md): a game's
+  sources may rewrite each data sector as the drive reads it, so a file of theirs, of the same size, is loaded in place
+  of the disc's.
 - **Widescreen for a game without a 3D floor** (docs/VIDEO.md): `Game::wideScene` says, frame by frame, that a screen
   of scroll screens and sprites alone is to be shown beyond the hardware's picture (the game's sources fill what the
   sides show); the margins are in proportion for a picture 320 across (54 dots a side at 16:9, not 59); and a polygon
