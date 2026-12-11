@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- **Widescreen for a game without a 3D floor** (docs/VIDEO.md): `Game::wideScene` says, frame by frame, that a screen
+  of scroll screens and sprites alone is to be shown beyond the hardware's picture (the game's sources fill what the
+  sides show); the margins are in proportion for a picture 320 across (54 dots a side at 16:9, not 59); and a polygon
+  drawn across the whole of the hardware's picture goes across the wider one, as the erase does.
 - **Vertical cell scroll** (`video/layers.cpp`, `video/regs.cpp`; docs/VIDEO.md): NBG0 and NBG1 with a vertical
   position per cell (8 dots) along the line, from the table in VRAM, on cell and bitmap screens. Which of the table's
   entries are a screen's comes from the reads of the table in the VRAM access cycle. Mega Man 8's movies, which keep

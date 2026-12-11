@@ -100,6 +100,11 @@ public:
     void SetPillarbox(bool on) {
         m_pillarbox = on;
     }
+    // Whether the frame about to be drawn is shown beyond the hardware's picture though it has no 3D floor (the
+    // game says, frame by frame: Game::wideScene): a screen whose sides the game's sources fill
+    void SetWideScene(bool on) {
+        m_wideScene = on;
+    }
     void SetGpuFloor(bool on) {
         m_gpuFloor = on;
     }
@@ -283,14 +288,19 @@ private:
     std::vector<uint8> m_window[5] = {std::vector<uint8>(kMaxLine), std::vector<uint8>(kMaxLine), std::vector<uint8>(kMaxLine),
                                       std::vector<uint8>(kMaxLine), std::vector<uint8>(kMaxLine)}; // RBG0, NBG0..3: 1 = cut out
     std::vector<uint8> m_rotWindow = std::vector<uint8>(kMaxLine), m_spriteWindow = std::vector<uint8>(kMaxLine);
-    // Widescreen: extra VDP1 pixels per side; in VDP2 dots (twice as many in the high resolution modes); the
-    // width of a layer's line with them
+    // Widescreen: extra VDP1 pixels per side, as given for a picture 352 across (m_wideExtra) and as they are
+    // for this one (a picture 320 across has wider pixels, so fewer of them make the same margin); in VDP2 dots
+    // (twice as many in the high resolution modes); the width of a layer's line with them
     uint32 m_wideExtra = 0;
+    uint32 WideExtra() const {
+        const uint32 across = m_width > 352 ? m_width >> 1 : m_width;
+        return across == 0 || across == 352 ? m_wideExtra : (m_wideExtra * across + 176) / 352;
+    }
     uint32 WideDots() const {
-        return m_gpu ? m_wideExtra << (m_width > 352 ? 1 : 0) : 0;
+        return m_gpu ? WideExtra() << (m_width > 352 ? 1 : 0) : 0;
     }
     uint32 RotationWideDots() const { // (a dot of the rotation screen is as wide as one of the VDP1's)
-        return m_gpu ? m_wideExtra : 0;
+        return m_gpu ? WideExtra() : 0;
     }
     uint32 LineWidth() const {
         return m_width + 2 * WideDots();
@@ -298,6 +308,7 @@ private:
     std::vector<WideSplit> m_wideSplits;
     bool m_wideSplitsOn = true;
     bool m_pillarbox = false;
+    bool m_wideScene = false;
     void SplitLine(uint32 layer, uint32 row, uint32 *line) const;
     void WidenWindow(std::vector<uint8> &line) const;
     void WidenQuad(Quad &quad) const;

@@ -25,7 +25,7 @@ namespace {
 void Renderer::Vdp1AddQuad(const Command &cmd, const int corners[4][2], uint16 flags, const uint16 *gouraud) {
     const auto &ctx = m_ctx;
     // Nothing if the whole quad is off one side of the drawing area
-    const int extra = static_cast<int>(m_wideExtra);
+    const int extra = static_cast<int>(WideExtra());
     const int maxX = ctx.sysClipH, maxY = ctx.sysClipV;
     bool left = true, right = true, above = true, below = true;
     for (int i = 0; i < 4; i++) {
@@ -86,7 +86,7 @@ void Renderer::DoubleInterlaceQuad(Quad &quad) const {
 // Widescreen: the drawing area has more columns on both sides. Everything moves right by that much, and
 // clipping at the hardware picture's left or right edge becomes clipping at the wider area's.
 void Renderer::WidenQuad(Quad &quad) const {
-    const float extra = static_cast<float>(m_wideExtra);
+    const float extra = static_cast<float>(WideExtra());
     if (extra == 0) {
         return;
     }
@@ -265,6 +265,23 @@ void Renderer::Vdp1Command(const Command &cmd) {
         Vdp1AddQuad(cmd, c, flips, shaded ? gouraud : nullptr);
         break;
     case 4: // polygon: four points filled with one colour
+        // (widescreen: one that goes across the whole of the hardware's picture, every corner at or beyond a side
+        // of it, goes across the wider one: a game clearing part of the framebuffer so, where the erase does not
+        // reach in time, or covering the picture with a colour)
+        if (const int extra = static_cast<int>(WideExtra())) {
+            const int last = static_cast<int>(m_width > 352 ? m_width >> 1 : m_width) - 1;
+            bool atLeft = false, atRight = false, between = false;
+            for (int i = 0; i < 4; i++) {
+                atLeft = atLeft || c[i][0] <= 0;
+                atRight = atRight || c[i][0] >= last;
+                between = between || (c[i][0] > 0 && c[i][0] < last);
+            }
+            if (atLeft && atRight && !between) {
+                for (int i = 0; i < 4; i++) {
+                    c[i][0] += c[i][0] <= 0 ? -extra : extra;
+                }
+            }
+        }
         Vdp1AddQuad(cmd, c, kQuadFlat, shaded ? gouraud : nullptr);
         break;
     case 5:
@@ -299,7 +316,7 @@ void Renderer::Vdp1Erase() {
     event.quadCount = 1;
     Quad &quad = m_frame.quads.emplace_back();
     // (widescreen: an erase that covers the hardware's picture covers the wider one)
-    const float wide = x1 == 0 && x3 >= static_cast<float>(m_width > 352 ? m_width >> 1 : m_width) ? 2.0f * m_wideExtra : 0.0f;
+    const float wide = x1 == 0 && x3 >= static_cast<float>(m_width > 352 ? m_width >> 1 : m_width) ? 2.0f * WideExtra() : 0.0f;
     const float rect[4][2] = {{x1, y1}, {x3 + wide, y1}, {x3 + wide, y3}, {x1, y3}};
     for (int i = 0; i < 4; i++) {
         quad.corner[i][0] = rect[i][0];

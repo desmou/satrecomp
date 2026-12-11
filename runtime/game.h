@@ -125,6 +125,11 @@ struct Game {
     // sides even where the game draws its 3D floor (a scene framed by its own borders, with whatever the scroll
     // screens hold beyond them). Not given: never.
     bool (*pillarbox)() = nullptr;
+    // Whether the frame about to run is a screen with no 3D floor that the game's sources draw wider than the
+    // hardware's picture when the picture is wider (PictureAspect): it is then shown beyond the hardware's edges
+    // in widescreen as a scene with the floor is, where otherwise it would have black at the sides. For a game
+    // of scroll screens and sprites alone, whose sources fill what the sides show. Not given: never.
+    bool (*wideScene)() = nullptr;
     void (*frame)() = nullptr;                                     // after every frame the game ran
     void (*state)(Archive &ar) = nullptr;                          // the game sources' own state, for save states
     // A training session is on (the game's own idea of one): the training aids (kFeatureTraining) work only

@@ -822,7 +822,7 @@ bool Renderer::FloorLine(float out[8]) {
     }
     // (widescreen: the line goes on at the same step beyond both ends)
     const uint32 dots = m_width > 352 ? m_width >> 1 : m_width;
-    const double more = m_gpu && dots > 1 ? static_cast<double>(m_wideExtra) / (dots - 1) : 0.0;
+    const double more = m_gpu && dots > 1 ? static_cast<double>(WideExtra()) / (dots - 1) : 0.0;
     const double stepX = (rot.to[0] - rot.from[0]) * more, stepY = (rot.to[1] - rot.from[1]) * more;
     out[0] = static_cast<float>(rot.from[0] - stepX);
     out[1] = static_cast<float>(rot.from[1] - stepY);

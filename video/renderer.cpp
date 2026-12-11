@@ -724,11 +724,12 @@ void Renderer::GpuEndFrame() {
         const bool exclusive = (regs2.TVMD.HRESOn & 0b100) != 0;
         const bool doubleWidth = !regs1.hdtvEnable && !regs1.pixel8Bits && (regs2.TVMD.HRESOn & 0b110) == 0b010;
         const bool interlaced = regs2.TVMD.IsInterlaced() && !m_exclusive;
-        frame.spriteWidth = (m_width >> (doubleWidth || exclusive ? 1 : 0)) + 2 * m_wideExtra;
+        frame.spriteWidth = (m_width >> (doubleWidth || exclusive ? 1 : 0)) + 2 * WideExtra();
         frame.spriteHeight = m_height >> (interlaced ? 1 : 0);
         frame.width = LineWidth();
-        // (only a scene with the 3D floor is shown beyond the hardware's picture, and not one the game keeps to it)
-        frame.blankSides = m_regs2.layerEnabled[1] && !m_pillarbox ? 0 : WideDots();
+        // (only a scene with the 3D floor, or one the game says is wide, is shown beyond the hardware's picture, and
+        // not one the game keeps to it)
+        frame.blankSides = (m_regs2.layerEnabled[1] || m_wideScene) && !m_pillarbox ? 0 : WideDots();
         frame.height = m_height;
         frame.interlaced = interlaced;
         for (uint32 i = 0; i < 5; i++) {
@@ -758,7 +759,7 @@ void Renderer::GpuEndFrame() {
         m_vram2Image.assign(m_mem.vram2, m_mem.vram2 + 0x80000);
         frame.floor.lines = m_floorLines.data();
         frame.floor.lineCount = frame.spriteHeight;
-        frame.floor.dots = (m_width > 352 ? m_width >> 1 : m_width) + 2 * m_wideExtra;
+        frame.floor.dots = (m_width > 352 ? m_width >> 1 : m_width) + 2 * WideExtra();
         frame.floor.vram = m_vram2Image.data();
         FloorSettings(frame);
         for (uint32 i = 0; i < 7; i++) {

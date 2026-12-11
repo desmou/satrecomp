@@ -359,7 +359,8 @@ apply (`Game::wideSplitsOn`): the same rows of the same layer hold other screens
 select, its training display), which the splits would cut apart. A screen with a 3D floor that is laid out for
 4:3 alone (a scene in a frame of the game's own, with what the scroll screens hold beyond it) keeps to the
 hardware's picture, black at the sides, when the game says so frame by frame (`Game::pillarbox`; Fighting Vipers'
-staff roll).
+staff roll). The other way round, a screen with no 3D floor is shown wide when the game says so frame by frame
+(`Game::wideScene`): for a game whose sources fill what the sides then show.
 
 ## The Display page
 

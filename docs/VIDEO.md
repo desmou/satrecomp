@@ -111,7 +111,8 @@ Counted and reported at exit when a game asks for it.
 
 `--widescreen` (16:9; `--aspect W:H` for another shape; the launcher's "Widescreen" switch), with the GPU
 renderer only. The picture keeps its height and shows more at both sides: for 16:9, 59 more of the VDP1's
-pixels each side (470 instead of 352).
+pixels each side (470 instead of 352). A picture 320 across has wider pixels, so fewer of them make the same
+margin: 54 each side (428 instead of 320; `Renderer::WideExtra`).
 
 Nothing in the game had to change for the view itself. Its 3D code (the vertex transform at 0x0602331C and
 the polygon list builders around 0x060230B4) culls by depth and facing only, not by the screen's left and
@@ -126,7 +127,14 @@ the game sends beyond the old edges simply shows:
   it from the map or it is drawn here dot by dot (a floor with one character repeated outside its map, say);
   a coefficient given for each dot stays beyond the ends as it is at them.
 - A scene without the floor (menus, the opening movie, score tables) is not meant to be seen beyond the
-  hardware's picture: it is shown as it is, with black at the sides.
+  hardware's picture: it is shown as it is, with black at the sides. Unless the game says the frame is wide
+  (`Game::wideScene`): a game of scroll screens and sprites alone, whose sources fill what the sides show
+  (Mega Man 8 draws more columns of its stages' maps), is then shown beyond the edges like a scene with the
+  floor.
+- A polygon that goes across the whole of the hardware's picture (every corner at or beyond its left or right
+  edge) goes across the wider one. Games clear part of the framebuffer this way where the erase does not reach
+  in time (Mega Man 8: the erase takes the top 110 lines, a polygon of colour 0 the rest), and cover the
+  picture with a colour.
 
 Known limits: the gauges and timer stay where they are (in the middle 4:3); anything the game itself would
 leave out because it is off the 4:3 picture would be missing at the sides (none seen so far); the software
