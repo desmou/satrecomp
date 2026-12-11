@@ -1523,7 +1523,7 @@ int RunWindowed(Port &port) {
                     static uint64_t lead = 0;
                     const uint64_t step = static_cast<uint64_t>(frameNs) / (smooth + 1);
                     const uint64_t worked = SDL_GetTicksNS() - std::min(nextFrame, SDL_GetTicksNS());
-                    lead = std::min(std::max(lead - lead / 256, worked + 300'000ull), step);
+                    lead = std::min(std::max(lead - lead / 256, worked + uint64_t{300'000}), step);
                     uint64_t at = nextFrame + lead;
                     for (uint32_t i = 0; i <= smooth; i++, at += step) {
                         if (i < smooth && i >= betweens) {
