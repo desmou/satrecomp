@@ -27,6 +27,7 @@ void Renderer::Reset(bool hard) {
     m_regs2 = {};
     m_regs2.TVSTAT.ODD = odd;
     m_regs2.Decode(m_raw2);
+    m_calc.Decode(m_raw2);
     m_regs1 = {};
     m_ctx = {};
     m_displayFB = 1;
@@ -61,6 +62,7 @@ void Renderer::Serialize(Archive &ar) {
         ar.Pod(rot.KA);
     }
     if (!ar.Saving()) {
+        m_calc.Decode(m_raw2);
         // (a GPU backend's copy of the VDP1's framebuffers is of before: it starts them empty)
         m_commands.clear();
         m_frame.events.clear();
@@ -86,6 +88,7 @@ void Renderer::WriteVdp2Reg(uint32 address, uint16 value) {
     const uint32 index = (address & 0x1FE) >> 1;
     m_raw2[index] = value;
     m_regs2.Decode(m_raw2);
+    m_calc.Decode(m_raw2);
     if (index == 0x000 / 2) {
         // (a display turned off takes effect at once, one turned on with the next frame)
         m_regs2.displayEnabledLatch = m_regs2.displayEnabledLatch && m_regs2.TVMD.DISP;
@@ -254,14 +257,17 @@ namespace {
     // How each of the 16 sprite data formats packs colour, priority and the shadow/window bit into a
     // framebuffer value: number of colour bits, priority field (lowest bit, number of bits), whether bit 15
     // is the shadow/window bit
+    // ... and the bits that choose the colour calculation ratio (lowest bit, number of bits)
     struct SpriteFormat {
         uint8 colorBits, priorityShift, priorityBits;
         bool shadowBit;
+        uint8 calcShift, calcBits;
     };
     constexpr SpriteFormat kSpriteFormats[16] = {
-        {11, 14, 2, false}, {11, 13, 3, false}, {11, 14, 1, true}, {11, 13, 2, true}, {10, 13, 2, true}, {11, 12, 3, true},
-        {10, 12, 3, true},  {9, 12, 3, true},   {7, 7, 1, false},  {6, 7, 1, false},  {6, 6, 2, false},  {6, 0, 0, false},
-        {8, 7, 1, false},   {8, 7, 1, false},   {8, 6, 2, false},  {8, 0, 0, false},
+        {11, 14, 2, false, 11, 3}, {11, 13, 3, false, 11, 2}, {11, 14, 1, true, 11, 3}, {11, 13, 2, true, 11, 2},
+        {10, 13, 2, true, 10, 3},  {11, 12, 3, true, 11, 1},  {10, 12, 3, true, 10, 2}, {9, 12, 3, true, 9, 3},
+        {7, 7, 1, false, 0, 0},    {6, 7, 1, false, 6, 1},    {6, 6, 2, false, 0, 0},   {6, 0, 0, false, 6, 2},
+        {8, 7, 1, false, 0, 0},    {8, 7, 1, false, 6, 1},    {8, 6, 2, false, 0, 0},   {8, 0, 0, false, 6, 2},
     };
 } // namespace
 
@@ -280,6 +286,7 @@ bool Renderer::SpriteLine(uint32 y) {
     m_sprite.priority.resize(width);
     m_sprite.special.resize(width);
     m_sprite.shadowOrWindow.resize(width);
+    m_sprite.calc.resize(width);
 
     // The framebuffer is narrower than a high resolution picture (each pixel shows twice), or twice as wide
     // as a normal one when it holds 8-bit pixels
@@ -301,6 +308,8 @@ bool Renderer::SpriteLine(uint32 y) {
         const uint32 offset = (x << readShift) + y * regs1.fbSizeH;
         uint32 color = 0;
         uint8 priority = 0, special = transparent, sow = 0;
+        uint32 calcIndex = 0;
+        bool msb = false;
         const uint16 word = static_cast<uint16>((fb[(offset * 2) & 0x3FFFE] << 8) | fb[((offset * 2) & 0x3FFFE) + 1]);
         if (window[xx]) {
             // (outside the sprite window: nothing)
@@ -310,6 +319,7 @@ bool Renderer::SpriteLine(uint32 y) {
             color = ConvertRGB555to888(Color555{word}).u32;
             priority = params.priorities[0];
             special = normal;
+            msb = true;
         } else if (params.mixedFormat && (word & 0x8000)) {
             // (an RGB value that stands for no pixel)
         } else {
@@ -332,6 +342,8 @@ bool Renderer::SpriteLine(uint32 y) {
                 special = transparent;
             } else {
                 const uint32 index = params.colorDataOffset + colorData;
+                calcIndex = (raw >> format.calcShift) & ((1u << format.calcBits) - 1);
+                msb = ColorMsb(index);
                 if (colorMode == 2) {
                     color = CramLong((index * 4) & 0xFFC);
                 } else {
@@ -340,7 +352,18 @@ bool Renderer::SpriteLine(uint32 y) {
                 priority = special == transparent && !sow ? 0 : params.priorities[priorityIndex];
             }
         }
+        // Colour calculation: the pixel's ratio, and whether it is mixed with what is below when on top
+        uint8 calc = m_calc.spriteRatios[calcIndex];
+        if (params.colorCalcEnable && special == normal) {
+            const bool on = m_calc.spriteCondition == 0   ? priority <= m_calc.spriteValue
+                            : m_calc.spriteCondition == 1 ? priority == m_calc.spriteValue
+                            : m_calc.spriteCondition == 2 ? priority >= m_calc.spriteValue
+                                                             : msb;
+            calc |= on ? 0x80 : 0;
+            m_calcPixels[0] += on;
+        }
         for (uint32 i = 0; i <= (doubleWidth ? 1u : 0u); i++) {
+            m_sprite.calc[xx + i] = calc;
             m_sprite.color[xx + i] = color;
             m_sprite.priority[xx + i] = priority;
             m_sprite.special[xx + i] = special;
@@ -370,8 +393,10 @@ bool Renderer::SpriteLine(uint32 y) {
 
 // One line of the picture from the layers' lines: for every pixel, the layer with the highest priority that
 // has a pixel there (priority 0: none); between equals, sprites before RBG0 before NBG0..NBG3; the back screen
-// where there is none. Then sprite shadows. Lines that need colour calculation or colour offset are left to
-// the reference for now.
+// where there is none. A pixel that asks for colour calculation is mixed with the one below it (the layer
+// next in that order). Then sprite shadows and colour offset. Lines that ask for the parts of colour
+// calculation not done here (a third screen, the line colour screen, blur, its window) are left to the
+// reference, or drawn without them.
 void Renderer::ComposeLine(uint32 y) {
     const Vdp2Regs &regs2 = m_regs2;
     const Vdp2Regs &state2 = m_regs2;
@@ -383,10 +408,12 @@ void Renderer::ComposeLine(uint32 y) {
     uint32 *out = &m_framebuffer[y * width];
     m_lines++;
 
-    bool supported = !regs2.spriteParams.colorCalcEnable && !regs2.backScreenParams.colorCalcEnable;
+    bool anyCalc = regs2.spriteParams.colorCalcEnable;
     for (uint32 i = 0; i < 5; i++) {
-        supported = supported && !regs2.bgParams[i].colorCalcEnable;
+        anyCalc = anyCalc || regs2.bgParams[i].colorCalcEnable;
     }
+    const ColorCalcRegs &calcParams = m_calc;
+    const bool supported = !anyCalc || !(calcParams.extended || calcParams.lineColor || calcParams.gradation || calcParams.window);
     if (!supported) {
         if (m_check) {
             std::copy_n(&m_ref->Picture()[y * width], width, out);
@@ -408,6 +435,7 @@ void Renderer::ComposeLine(uint32 y) {
         m_sprite.priority.resize(width);
         m_sprite.special.resize(width);
         m_sprite.shadowOrWindow.resize(width);
+        m_sprite.calc.assign(width, 0);
         m_ref->LayerLine(kSprites, width, m_sprite.color.data(), m_sprite.priority.data());
         m_ref->SpriteLine(width, m_sprite.special.data(), m_sprite.shadowOrWindow.data());
         m_spriteLinesLeftToReference++;
@@ -446,8 +474,8 @@ void Renderer::ComposeLine(uint32 y) {
     const bool spriteWindow = regs2.spriteParams.useSpriteWindow;
     const auto normal = static_cast<uint8>(SpriteSpecial::Normal);
     for (uint32 x = 0; x < width; x++) {
-        uint32 top = kBack;
-        uint32 topPriority = 0;
+        uint32 top = kBack, second = kBack;
+        uint32 topPriority = 0, secondPriority = 0;
         if (state2.layerEnabled[kSprites] && m_sprite.special[x] == normal) {
             // (a shadow pixel is not shown itself: it darkens what is below)
             top = m_sprite.priority[x] ? static_cast<uint32>(kSprites) : top;
@@ -459,11 +487,40 @@ void Renderer::ComposeLine(uint32 y) {
             }
             const uint8 priority = layers[layer].priority[x];
             if (priority > topPriority) { // (earlier layers win ties)
+                second = top;
+                secondPriority = topPriority;
                 top = layer;
                 topPriority = priority;
+            } else if (priority > secondPriority) {
+                second = layer;
+                secondPriority = priority;
             }
         }
-        Color888 color = top == kBack ? back : top == kSprites ? Color888{.u32 = m_sprite.color[x]} : Color888{.u32 = layers[top].color[x]};
+        auto colorOf = [&](uint32 layer) {
+            return layer == kBack ? back : layer == kSprites ? Color888{.u32 = m_sprite.color[x]} : Color888{.u32 = layers[layer].color[x]};
+        };
+        Color888 color = colorOf(top);
+
+        // Colour calculation: the pixel on top mixed with the one below it
+        const bool calc = top == kSprites ? (m_sprite.calc[x] & 0x80) != 0 : top != kBack && (color.u32 & kCalcBit) != 0;
+        if (calc) {
+            // (with the line colour screen's, where the screen on top has that put in below it)
+            const bool lineColor = top != kBack && calcParams.lineColorInsert[top];
+            const Color888 below = lineColor ? Color888{.u32 = m_lineColor} : colorOf(second);
+            if (calcParams.additive) {
+                color.u32 = std::min<uint32>(color.r + below.r, 255) | (std::min<uint32>(color.g + below.g, 255) << 8) |
+                            (std::min<uint32>(color.b + below.b, 255) << 16);
+            } else {
+                const uint32 of = calcParams.secondScreenRatio ? second : top;
+                const uint32 ratio = calcParams.secondScreenRatio && lineColor ? calcParams.lineColorRatio
+                                     : of == kSprites                          ? m_sprite.calc[x] & 0x1Fu
+                                     : of == kBack                             ? calcParams.backRatio
+                                                                               : m_calc.screens[of - kRBG0].ratio;
+                const uint32 upper = 31 - ratio, lower = ratio + 1;
+                color.u32 = ((color.r * upper + below.r * lower) >> 5) | (((color.g * upper + below.g * lower) >> 5) << 8) |
+                            (((color.b * upper + below.b * lower) >> 5) << 16);
+            }
+        }
 
         // Sprite shadow: a shadow pixel of the sprite layer halves the brightness of the layer shown, if
         // that layer takes shadows
@@ -536,6 +593,15 @@ void Renderer::Report() const {
         fprintf(stderr, "video: %llu frames, the VDP1 drew %llu times\n", static_cast<unsigned long long>(m_frames),
                 static_cast<unsigned long long>(m_drawings));
     }
+    {
+        static const char *const kLayer[6] = {"sprites", "RBG0", "NBG0", "NBG1", "NBG2", "NBG3"};
+        for (uint32 i = 0; i < 6; i++) {
+            if (m_calcPixels[i]) {
+                fprintf(stderr, "video: %s: %llu pixels that asked to be mixed with what is below (colour calculation)\n", kLayer[i],
+                        static_cast<unsigned long long>(m_calcPixels[i]));
+            }
+        }
+    }
     if (m_gpu) {
         if (m_gpuPixels) {
             auto percent = [&](uint64_t n) { return 100.0 * static_cast<double>(n) / static_cast<double>(m_gpuPixels); };
@@ -552,7 +618,7 @@ void Renderer::Report() const {
     if (!m_check) {
         // (nothing to compare with: only what was drawn without something it asked for)
         static const char *const kWhat[7] = {"sprites (framebuffer rotation)", "RBG0", "NBG0", "NBG1", "NBG2", "NBG3",
-                                             "composition (colour calculation)"};
+                                             "composition (colour calculation with a third screen, the line colour screen, blur or a window)"};
         for (uint32 i = 0; i < 7; i++) {
             if (m_approximateLines[i]) {
                 fprintf(stderr, "video: %s: %llu lines drawn without something they ask for\n", kWhat[i],
@@ -614,7 +680,7 @@ void Renderer::GpuLine(uint32 y) {
         }
         m_spriteWindowImage.assign(pixels, 0);
     }
-    m_backImage.resize(512);
+    m_backImage.resize(512 * 2); // (a row: the back screen's colour, the line colour screen's)
     m_lines++;
     if (regs2.TVMD.IsInterlaced() && !m_exclusive) {
         const uint32 row = (y << 1) | regs2.TVSTAT.ODD;
@@ -640,10 +706,11 @@ void Renderer::GpuRow(uint32 row, uint32 y, bool otherField) {
     }
     if (!regs2.TVMD.DISP) {
         // (display off: the border colour, or black)
-        m_backImage[row] = regs2.borderColorModeLatch ? (m_backColor & 0xFFFFFF) : 0;
+        m_backImage[row * 2] = regs2.borderColorModeLatch ? (m_backColor & 0xFFFFFF) : 0;
         return;
     }
-    m_backImage[row] = m_backColor | 0xFF000000;
+    m_backImage[row * 2] = m_backColor | 0xFF000000;
+    m_backImage[row * 2 + 1] = m_lineColor | 0xFF000000;
 
     SpriteWindowLine(row);
     std::copy_n(m_spriteWindow.begin(), width, m_spriteWindowImage.begin() + static_cast<size_t>(row) * width);
@@ -693,8 +760,16 @@ void Renderer::GpuRow(uint32 row, uint32 y, bool otherField) {
             start.on = scroll.incH == 0x100;
         }
         const LayerLine &mine = m_layer[layer];
+        uint32 mixed = 0;
         for (uint32 x = 0; x < width; x++) {
-            line[x] = (mine.color[x] & 0xFFFFFF) | (static_cast<uint32>(mine.priority[x]) << 24);
+            // (bit 31: the pixel is mixed with what is below it)
+            const uint32 priority = mine.priority[x];
+            const uint32 calc = priority ? (mine.color[x] & kCalcBit) << 7 : 0;
+            line[x] = (mine.color[x] & 0xFFFFFF) | (priority << 24) | calc;
+            mixed += calc >> 31;
+        }
+        if (!otherField) {
+            m_calcPixels[layer] += mixed;
         }
         if (layer >= 2 && WideDots()) {
             SplitLine(layer - 2, row, line);
@@ -740,7 +815,9 @@ void Renderer::GpuEndFrame() {
         frame.width = LineWidth();
         // (only a scene with the 3D floor, or one the game says is wide, is shown beyond the hardware's picture, and
         // not one the game keeps to it)
-        frame.blankSides = (m_regs2.layerEnabled[1] || m_wideScene) && !m_pillarbox ? 0 : WideDots();
+        frame.blankSides = (m_regs2.layerEnabled[1] || m_wideScene) && !m_pillarbox
+                               ? std::min(m_wideScene ? m_wideBlank << (m_width > 352 ? 1 : 0) : 0u, WideDots())
+                               : WideDots();
         frame.height = m_height;
         frame.interlaced = interlaced;
         for (uint32 i = 0; i < 5; i++) {
@@ -766,6 +843,22 @@ void Renderer::GpuEndFrame() {
             frame.shadow[i + 1] = regs2.bgParams[i].shadowEnable;
         }
         frame.shadow[6] = regs2.backScreenParams.shadowEnable;
+        frame.calc.additive = m_calc.additive;
+        frame.calc.secondScreenRatio = m_calc.secondScreenRatio;
+        frame.calc.sprites = params.colorCalcEnable;
+        frame.calc.spriteCondition = m_calc.spriteCondition;
+        frame.calc.spriteValue = m_calc.spriteValue;
+        for (uint32 i = 0; i < 8; i++) {
+            frame.calc.spriteRatios[i] = m_calc.spriteRatios[i];
+        }
+        for (uint32 i = 0; i < 5; i++) {
+            frame.calc.ratios[i + 1] = m_calc.screens[i].ratio;
+        }
+        frame.calc.ratios[6] = m_calc.backRatio;
+        frame.calc.lineColorRatio = m_calc.lineColorRatio;
+        for (uint32 i = 0; i < 6; i++) {
+            frame.calc.lineColor[i] = m_calc.lineColorInsert[i];
+        }
         m_floorLines.resize(512 * 8);
         m_vram2Image.assign(m_mem.vram2, m_mem.vram2 + 0x80000);
         frame.floor.lines = m_floorLines.data();

@@ -106,6 +106,10 @@ public:
     void SetWideScene(bool on) {
         m_wideScene = on;
     }
+    // ... and how many dots at each side of it show black all the same (Game::wideBlank)
+    void SetWideBlank(uint32 dots) {
+        m_wideBlank = dots;
+    }
     // In-between pictures (GPU only; Frame::between): how many a backend is to make of each frame, for a screen
     // that shows more pictures a second than the game makes. What has moved between two frames is told here:
     //  - a scroll screen, row by row, by where each row starts in its map in the two frames;
@@ -185,6 +189,10 @@ public:
 private:
     Memory m_mem;
     uint16 m_raw2[0x100] = {}; // the VDP2's registers as written
+    ColorCalcRegs m_calc;      // ... and what they say of colour calculation
+    const ColorCalcRegs::Screen &CalcOf(const BGParams &bg) const {
+        return m_calc.screens[static_cast<size_t>(&bg - m_regs2.bgParams.data())];
+    }
     Vdp1Regs m_regs1;
     Vdp2Regs m_regs2;
     Vdp1Context m_ctx;
@@ -309,6 +317,8 @@ private:
 
     // --- scroll screens (layers.cpp) ---
     static constexpr uint32 kMaxLine = 704 + 2 * 256;
+    // (in a layer line's colour: the pixel is mixed with what is below it, colour calculation)
+    static constexpr uint32 kCalcBit = 1u << 24;
     struct LayerLine {
         std::vector<uint32> color = std::vector<uint32>(kMaxLine);
         std::vector<uint8> priority = std::vector<uint8>(kMaxLine); // 0: no pixel
@@ -319,7 +329,7 @@ private:
     struct Char { // a pattern name
         uint16 number = 0;
         uint8 palette = 0;
-        bool specialPriority = false, flipH = false, flipV = false;
+        bool specialPriority = false, specialColorCalc = false, flipH = false, flipV = false;
     };
     struct Fetcher { // the pattern name being shown and the one read after it
         Char current, next;
@@ -363,12 +373,13 @@ private:
     bool m_wideSplitsOn = true;
     bool m_pillarbox = false;
     bool m_wideScene = false;
+    uint32 m_wideBlank = 0;
     void SplitLine(uint32 layer, uint32 row, uint32 *line) const;
     void WidenWindow(std::vector<uint8> &line) const;
     void WidenQuad(Quad &quad) const;
     void DoubleInterlaceQuad(Quad &quad) const;
     uint32 m_width = 320, m_height = 224;
-    uint32 m_backColor = 0;
+    uint32 m_backColor = 0, m_lineColor = 0;
     uint64_t m_layerPixelsDifferent[6] = {}, m_layerLinesLeftToReference[6] = {}, m_layerLines[6] = {};
     uint64_t m_approximateLines[7] = {}; // sprites, RBG0, NBG0..3, composition: lines that asked for something not done here
 
@@ -381,9 +392,17 @@ private:
     void SpriteWindowLine(uint32 row);
     void WindowLines(uint32 row);
     uint32 Color(uint32 index) const;
-    void Colors(uint32 *out) const; // colour RAM as 2048 colours
+    // The highest bit of a colour in colour RAM (colour calculation can go by it)
+    bool ColorMsb(uint32 index) const {
+        const uint32 mode = m_regs2.vramControl.colorRAMMode;
+        if (mode >= 2) {
+            return (CramLong((index * 4) & 0xFFC) >> 31) != 0;
+        }
+        return (CramWord((index * 2) & (mode == 0 ? 0x7FE : 0xFFE)) >> 15) != 0;
+    }
+    void Colors(uint32 *out) const; // colour RAM as 2048 colours (alpha: full if the colour's highest bit is set, else half)
     void Dot(const BGParams &bg, bool bitmap, uint32 base, uint32 pitch, uint32 dotX, uint32 dotY, uint32 palette,
-             bool specialPriority, uint32 &color, uint8 &priority);
+             bool specialPriority, bool specialColorCalc, uint32 &color, uint8 &priority);
     Char OneWordChar(const BGParams &bg, uint16 word) const;
     void MapPixel(const BGParams &bg, bool rot, std::span<const uint32> planes, uint32 pageShiftH, uint32 pageShiftV,
                   uint32 x, uint32 y, Fetcher &fetcher, uint32 &color, uint8 &priority);
@@ -402,7 +421,9 @@ private:
         std::vector<uint8> priority;       // 0: no pixel
         std::vector<uint8> special;        // SpriteSpecial
         std::vector<uint8> shadowOrWindow; // the sprite data's shadow / window bit
+        std::vector<uint8> calc;           // colour calculation: the pixel's ratio; 0x80 if it is mixed when on top
     } m_sprite;
+    uint64_t m_calcPixels[6] = {}; // sprites, RBG0, NBG0..3: pixels that asked to be mixed with what is below
     uint64_t m_spritePixelsDifferent = 0, m_spriteLinesLeftToReference = 0;
     unsigned m_debugLeft = 12;
 

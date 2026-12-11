@@ -17,7 +17,8 @@ namespace {
         LSTA0U = 0xA0 / 2, LSTA1U = 0xA4 / 2, LCTAU = 0xA8 / 2, BKTAU = 0xAC / 2, RPMD = 0xB0 / 2, KTCTL = 0xB4 / 2, KTAOF = 0xB6 / 2,
         OVPNRA = 0xB8 / 2, RPTAU = 0xBC / 2, WPSX0 = 0xC0 / 2, WCTLA = 0xD0 / 2, WCTLB = 0xD2 / 2, WCTLC = 0xD4 / 2, WCTLD = 0xD6 / 2,
         LWTA0U = 0xD8 / 2, SPCTL = 0xE0 / 2, SDCTL = 0xE2 / 2, CRAOFA = 0xE4 / 2, CRAOFB = 0xE6 / 2, LNCLEN = 0xE8 / 2, SFPRMD = 0xEA / 2,
-        CCCTL = 0xEC / 2, PRISA = 0xF0 / 2, PRINA = 0xF8 / 2, PRINB = 0xFA / 2, PRIR = 0xFC / 2, CLOFEN = 0x110 / 2, CLOFSL = 0x112 / 2,
+        CCCTL = 0xEC / 2, SFCCMD = 0xEE / 2, CCRSA = 0x100 / 2, CCRNA = 0x108 / 2, CCRNB = 0x10A / 2, CCRR = 0x10C / 2,
+        CCRLB = 0x10E / 2, PRISA = 0xF0 / 2, PRINA = 0xF8 / 2, PRINB = 0xFA / 2, PRIR = 0xFC / 2, CLOFEN = 0x110 / 2, CLOFSL = 0x112 / 2,
         COAR = 0x114 / 2,
     };
 
@@ -54,6 +55,43 @@ namespace {
         bg.twoWordChar = !Bit(value, 15);
     }
 } // namespace
+
+void ColorCalcRegs::Decode(const uint16 *raw) {
+    static constexpr uint32 kScreenOfBit[5] = {1, 2, 3, 4, 0}; // register bit n is for this screen
+    for (uint32 n = 0; n < 5; n++) {
+        screens[kScreenOfBit[n]].mode = static_cast<uint8>(Bits(raw[SFCCMD], n * 2, n * 2 + 1));
+    }
+    for (uint32 n = 0; n < 4; n++) {
+        screens[n + 1].characterBit = Bit(raw[PNCN0 + n], 8);
+    }
+    screens[0].characterBit = Bit(raw[PNCR], 8);
+    screens[1].bitmapBit = Bit(raw[BMPNA], 4);
+    screens[2].bitmapBit = Bit(raw[BMPNA], 12);
+    screens[0].bitmapBit = Bit(raw[BMPNB], 4);
+    screens[1].ratio = static_cast<uint8>(Bits(raw[CCRNA], 0, 4));
+    screens[2].ratio = static_cast<uint8>(Bits(raw[CCRNA], 8, 12));
+    screens[3].ratio = static_cast<uint8>(Bits(raw[CCRNB], 0, 4));
+    screens[4].ratio = static_cast<uint8>(Bits(raw[CCRNB], 8, 12));
+    screens[0].ratio = static_cast<uint8>(Bits(raw[CCRR], 0, 4));
+    spriteCondition = static_cast<uint8>(Bits(raw[SPCTL], 12, 13));
+    spriteValue = static_cast<uint8>(Bits(raw[SPCTL], 8, 10));
+    for (uint32 n = 0; n < 4; n++) {
+        spriteRatios[n * 2] = static_cast<uint8>(Bits(raw[CCRSA + n], 0, 4));
+        spriteRatios[n * 2 + 1] = static_cast<uint8>(Bits(raw[CCRSA + n], 8, 12));
+    }
+    backRatio = static_cast<uint8>(Bits(raw[CCRLB], 8, 12));
+    additive = Bit(raw[CCCTL], 8);
+    secondScreenRatio = Bit(raw[CCCTL], 9);
+    extended = Bit(raw[CCCTL], 10);
+    gradation = Bit(raw[CCCTL], 15);
+    lineColor = Bit(raw[CCCTL], 5) && (raw[LNCLEN] & 0x3F) != 0;
+    static constexpr uint32 kLayerOfBit[6] = {2, 3, 4, 5, 1, 0}; // NBG0..3, RBG0, sprites
+    for (uint32 n = 0; n < 6; n++) {
+        lineColorInsert[kLayerOfBit[n]] = Bit(raw[LNCLEN], n);
+    }
+    lineColorRatio = static_cast<uint8>(Bits(raw[CCRLB], 0, 4));
+    window = (raw[WCTLD] & 0x2A00) != 0;
+}
 
 void Vdp2Regs::Decode(const uint16 *raw) {
     // Display mode

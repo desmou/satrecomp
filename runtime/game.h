@@ -132,6 +132,9 @@ struct Game {
     // in widescreen as a scene with the floor is, where otherwise it would have black at the sides. For a game
     // of scroll screens and sprites alone, whose sources fill what the sides show. Not given: never.
     bool (*wideScene)() = nullptr;
+    // How many dots (of a picture 320 or 352 across) at each side of such a frame show black all the same: a
+    // scene the game's sources fill less far than the picture is wide. Not given: none.
+    int (*wideBlank)() = nullptr;
     void (*frame)() = nullptr;                                     // after every frame the game ran
     void (*state)(Archive &ar) = nullptr;                          // the game sources' own state, for save states
     // A training session is on (the game's own idea of one): the training aids (kFeatureTraining) work only

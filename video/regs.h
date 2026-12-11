@@ -155,6 +155,37 @@ private:
     void AccessCycle(const uint16 *raw);
 };
 
+// Colour calculation: a pixel of the screen on top, if that screen has it enabled there, is mixed with the one
+// below it. Made from the raw registers like Vdp2Regs, and kept apart from it (a saved state holds that one as
+// it is).
+struct ColorCalcRegs {
+    // A scroll screen ([0] RBG0, [1..4] NBG0..NBG3), with BGParams::colorCalcEnable: which of its dots are mixed
+    // (0 all, 1 those of characters that say so, 2 of those the dots whose colour is a special function code,
+    // 3 those whose colour has its highest bit set), in what ratio (r: 31 - r parts of 32 this screen's), and
+    // what a one word pattern name or a bitmap says in place of a character
+    struct Screen {
+        uint8 mode = 0, ratio = 0;
+        bool characterBit = false, bitmapBit = false;
+    };
+    std::array<Screen, 5> screens;
+    // Sprites, with SpriteParams::colorCalcEnable: pixels whose priority is at most (0), exactly (1) or at least
+    // (2) spriteValue, or whose colour has its highest bit set (3); the ratio is one of eight, by bits of the pixel
+    uint8 spriteCondition = 0, spriteValue = 0;
+    std::array<uint8, 8> spriteRatios{};
+    bool additive = false;          // the two are added, instead of mixed in a ratio
+    bool secondScreenRatio = false; // the ratio is the lower screen's
+    uint8 backRatio = 0;            // the back screen's ratio (for when it is the lower one)
+    // The line colour screen (a colour per line): where a screen that has it put in is on top, its pixel is
+    // mixed with that colour instead of with the pixel below ([0] sprites, [1] RBG0, [2..5] NBG0..NBG3)
+    std::array<bool, 6> lineColorInsert{};
+    uint8 lineColorRatio = 0;
+    // Not done yet: a third screen mixed in (extended, or the line colour screen mixed on with what is
+    // below), blur (gradation), a window that switches it off
+    bool extended = false, lineColor = false, gradation = false, window = false;
+
+    void Decode(const uint16 *raw);
+};
+
 struct Vdp1Regs {
     bool vblankErase = false, hdtvEnable = false, fbRotEnable = false, pixel8Bits = false;
     bool fbSwapTrigger = false, fbSwapMode = false, dblInterlaceDrawLine = false, dblInterlaceEnable = false, evenOddCoordSelect = false;

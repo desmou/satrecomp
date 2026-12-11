@@ -71,8 +71,15 @@ Fighting Vipers, 15,000 frames of menus and fights:
 
 Counted and reported at exit when a game asks for it.
 
-- VDP2: colour calculation (transparency between layers), the line colour screen,
-  mosaic, RBG1, framebuffer rotation. Lines are drawn without the effect.
+- VDP2: mosaic, RBG1, framebuffer rotation. Lines are drawn without the effect.
+- Colour calculation (transparency between layers) is done from what the manual says of it and from one
+  game's use (Mega Man 8: scroll screens per character, by ratio and by adding; sprites by priority, added
+  to the line colour screen), not checked against the reference yet. A pixel that asks for it is mixed with
+  the one below it, or with the line colour screen's colour where the screen on top has that put in. Not
+  done: a third screen mixed in (extended colour calculation, or the line colour screen mixed on with
+  what is below it), blur (gradation), the colour calculation window; the ratios and the mode are a
+  frame's on the GPU, not a line's. `--video-stats` counts the pixels that ask to be mixed (scroll screens
+  with `--video gpu`, sprites with `--video software`).
 - Vertical cell scroll (NBG0 and NBG1) is drawn from what the manual says of it and from one game's use
   (Mega Man 8's movies: a bitmap of 16.7 million colours, with line scroll, and two reads of the table
   per cell in the VRAM access cycle, whose table has the value in the second of every two entries). So:

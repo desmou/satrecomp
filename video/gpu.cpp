@@ -30,6 +30,10 @@ namespace {
         int32_t floorMore[4];   // colour offset, more character number bits, more palette bits, access
         uint32_t floorPlanes[16];
         float between[4];       // of the way from the frame before: to go, done
+        int32_t calc[4];        // colour calculation: flags, the sprites' condition and value, the back screen's ratio
+        int32_t calcLayers[4];  // the ratios of NBG0..NBG3
+        int32_t calcSprite[8];  // ... and the sprites' eight
+        int32_t calcMore[4];    // RBG0's ratio
     };
 
     constexpr uint32_t kVramWidth = 1024, kVramHeight = 512;
@@ -185,7 +189,7 @@ bool Gpu::Init(SDL_GPUDevice *device) {
 
     m_vram = Texture(SDL_GPU_TEXTUREFORMAT_R8_UINT, kVramWidth, kVramHeight, false);
     m_colors = Texture(SDL_GPU_TEXTUREFORMAT_R8G8B8A8_UNORM, 2048, 1, false);
-    m_back = Texture(SDL_GPU_TEXTUREFORMAT_R8G8B8A8_UNORM, 1, 512, false);
+    m_back = Texture(SDL_GPU_TEXTUREFORMAT_R8G8B8A8_UNORM, 2, 512, false);
     m_vram2 = Texture(SDL_GPU_TEXTUREFORMAT_R8_UINT, kVramWidth, kVramHeight, false);
     m_floorLines = Texture(SDL_GPU_TEXTUREFORMAT_R32G32B32A32_FLOAT, 2, 512, false);
     m_motion = Texture(SDL_GPU_TEXTUREFORMAT_R32G32B32A32_FLOAT, 8, 512, false);
@@ -487,7 +491,7 @@ void Gpu::Draw(const Frame &frame) {
         at = reserve(layerBytes);
     }
     const uint32_t windowAt = reserve(frame.width * frame.height);
-    const uint32_t backAt = reserve(512 * 4);
+    const uint32_t backAt = reserve(512 * 2 * 4);
     const uint32_t colorsAt = reserve(2048 * 4);
     const uint32_t vram2At = reserve(vramBytes);
     const uint32_t floorAt = reserve(512 * 8 * sizeof(float));
@@ -568,7 +572,7 @@ void Gpu::Draw(const Frame &frame) {
     for (uint32_t i = 0; i < frame.width * frame.height; i++) {
         bytes[windowAt + i] = frame.spriteWindow[i] ? 255 : 0;
     }
-    memcpy(bytes + backAt, frame.back, backRows * 4);
+    memcpy(bytes + backAt, frame.back, backRows * 2 * 4);
     memcpy(bytes + colorsAt, frame.colors, 2048 * 4);
     memcpy(bytes + vram2At, frame.floor.vram, vramBytes);
     memcpy(bytes + floorAt, frame.floor.lines, 512 * 8 * sizeof(float));
@@ -619,7 +623,7 @@ void Gpu::Draw(const Frame &frame) {
             uploadTexture(pass, m_layers[i], layerAt[i], frame.width, frame.height);
         }
         uploadTexture(pass, m_window, windowAt, frame.width, frame.height);
-        uploadTexture(pass, m_back, backAt, 1, 512);
+        uploadTexture(pass, m_back, backAt, 2, 512);
         uploadTexture(pass, m_colors, colorsAt, 2048, 1);
         uploadTexture(pass, m_vram2, vram2At, kVramWidth, kVramHeight);
         uploadTexture(pass, m_floorLines, floorAt, 2, 512);
@@ -700,7 +704,23 @@ void Gpu::Draw(const Frame &frame) {
         uniforms.floor[1] = static_cast<int32_t>(floor.dots);
         uniforms.floor[2] = (floor.fourCell ? 1 : 0) | (floor.twoWord ? 2 : 0) | (floor.extended ? 4 : 0) | (floor.colors256 ? 8 : 0) |
                             (floor.transparency ? 16 : 0) | (floor.priorityPerCharacter ? 32 : 0) | (floor.specialPriority ? 64 : 0) |
-                            (floor.over << 8) | (floor.pageShiftH << 12) | (floor.pageShiftV << 13);
+                            (floor.over << 8) | (floor.pageShiftH << 12) | (floor.pageShiftV << 13) | (floor.calcAll ? 1 << 16 : 0) |
+                            (floor.calcPerCharacter ? 1 << 17 : 0) | (floor.specialColorCalc ? 1 << 18 : 0);
+        uniforms.calc[0] = (frame.calc.additive ? 1 : 0) | (frame.calc.secondScreenRatio ? 2 : 0) | (frame.calc.sprites ? 4 : 0);
+        uniforms.calc[1] = frame.calc.spriteCondition;
+        uniforms.calc[2] = frame.calc.spriteValue;
+        uniforms.calc[3] = frame.calc.ratios[6];
+        for (int i = 0; i < 4; i++) {
+            uniforms.calcLayers[i] = frame.calc.ratios[2 + i];
+        }
+        for (int i = 0; i < 8; i++) {
+            uniforms.calcSprite[i] = frame.calc.spriteRatios[i];
+        }
+        uniforms.calcMore[0] = frame.calc.ratios[1];
+        for (int i = 0; i < 6; i++) {
+            uniforms.calcMore[1] |= frame.calc.lineColor[i] ? 1 << i : 0;
+        }
+        uniforms.calcMore[2] = frame.calc.lineColorRatio;
         uniforms.floor[3] = floor.priority;
         uniforms.floorMore[0] = static_cast<int32_t>(floor.colorOffset);
         uniforms.floorMore[1] = static_cast<int32_t>(floor.moreNumber);

@@ -29,7 +29,7 @@ SV_INLINE uint32 Renderer::Color(uint32 index) const {
 
 void Renderer::Colors(uint32 *out) const {
     for (uint32 i = 0; i < 2048; i++) {
-        out[i] = Color(i) | 0xFF000000;
+        out[i] = (Color(i) & 0xFFFFFF) | (ColorMsb(i) ? 0xFF000000 : 0x7F000000);
     }
 }
 
@@ -81,6 +81,12 @@ void Renderer::LayersPrepareLine(uint32 y) {
         const LineBackScreenParams &params = regs2.backScreenParams;
         const uint32 address = params.baseAddress + (params.perLine ? y * 2 : 0);
         m_backColor = ConvertRGB555to888(Color555{.u16 = Vram2Word(address)}).u32;
+    }
+    // ... and the line colour screen's: a colour of colour RAM
+    {
+        const LineBackScreenParams &params = regs2.lineScreenParams;
+        const uint32 address = params.baseAddress + (params.perLine ? y * 2 : 0);
+        m_lineColor = Color(Vram2Word(address) & 0x7FF) & 0xFFFFFF;
     }
 
     // Line scroll (NBG0 and NBG1): a table in VRAM with a horizontal position, a vertical position and a
@@ -243,7 +249,7 @@ void Renderer::WindowLines(uint32 row) {
 
 // One dot of character or bitmap data at `base`: its colour and priority (0: no pixel)
 SV_INLINE void Renderer::Dot(const BGParams &bg, bool bitmap, uint32 base, uint32 pitch, uint32 dotX, uint32 dotY,
-                                uint32 palette, bool specialPriority, uint32 &color, uint8 &priority) {
+                                uint32 palette, bool specialPriority, bool specialColorCalc, uint32 &color, uint8 &priority) {
     const Vdp2Regs &regs2 = m_regs2;
     const auto &vram = m_mem.vram2;
     const uint32 offset = dotX + dotY * pitch;
@@ -266,7 +272,7 @@ SV_INLINE void Renderer::Dot(const BGParams &bg, bool bitmap, uint32 base, uint3
         }
     };
 
-    uint32 colorData = 0;
+    uint32 colorData = 0, colorIndex = 0;
     bool palettePixel = true;
     switch (bg.colorFormat) {
     case ColorFormat::Palette16: {
@@ -276,7 +282,8 @@ SV_INLINE void Renderer::Dot(const BGParams &bg, bool bitmap, uint32 base, uint3
             return;
         }
         colorData = dot;
-        color = Color(bg.cramOffset + (palette | dot));
+        colorIndex = bg.cramOffset + (palette | dot);
+        color = Color(colorIndex);
         break;
     }
     case ColorFormat::Palette256: {
@@ -286,7 +293,8 @@ SV_INLINE void Renderer::Dot(const BGParams &bg, bool bitmap, uint32 base, uint3
             return;
         }
         colorData = dot;
-        color = Color(bg.cramOffset + ((palette & 0x700) | dot));
+        colorIndex = bg.cramOffset + ((palette & 0x700) | dot);
+        color = Color(colorIndex);
         break;
     }
     case ColorFormat::Palette2048: {
@@ -296,7 +304,8 @@ SV_INLINE void Renderer::Dot(const BGParams &bg, bool bitmap, uint32 base, uint3
             return;
         }
         colorData = dot;
-        color = Color(bg.cramOffset + (dot & 0x7FF));
+        colorIndex = bg.cramOffset + (dot & 0x7FF);
+        color = Color(colorIndex);
         break;
     }
     case ColorFormat::RGB555: {
@@ -331,6 +340,23 @@ SV_INLINE void Renderer::Dot(const BGParams &bg, bool bitmap, uint32 base, uint3
             priority |= static_cast<uint8>(regs2.specialFunctionCodes[bg.specialFunctionSelect].colorMatches[(colorData >> 1) & 7]);
         }
     }
+
+    // Colour calculation: whether the dot is mixed with what is below it. All of a screen that has it on, or
+    // the characters that say so, or of those the dots of certain colours, or the colours with their highest
+    // bit set.
+    bool calc = bg.colorCalcEnable;
+    if (calc) {
+        switch (CalcOf(bg).mode) {
+        case 0: break;
+        case 1: calc = specialColorCalc; break;
+        case 2:
+            calc = specialColorCalc && palettePixel &&
+                   regs2.specialFunctionCodes[bg.specialFunctionSelect].colorMatches[(colorData >> 1) & 7];
+            break;
+        default: calc = !palettePixel || ColorMsb(colorIndex); break;
+        }
+    }
+    color = (color & 0xFFFFFF) | (calc ? kCalcBit : 0);
 }
 
 // A one word pattern name: the character number, palette and flips are packed in 16 bits in one of eight
@@ -351,6 +377,7 @@ SV_INLINE Renderer::Char Renderer::OneWordChar(const BGParams &bg, uint16 word) 
     ch.palette = large ? ((word >> 12) & 7) << 4 : (((word >> 12) & 0xF) | bg.supplScrollPalNum);
     ch.palette &= 0x7F;
     ch.specialPriority = bg.supplScrollSpecialPriority;
+    ch.specialColorCalc = CalcOf(bg).characterBit;
     ch.flipH = !ext && (word & 0x400);
     ch.flipV = !ext && (word & 0x800);
     return ch;
@@ -384,6 +411,7 @@ SV_INLINE void Renderer::MapPixel(const BGParams &bg, bool rot, std::span<const 
                 const uint32 name = Vram2Long(address);
                 ch.number = name & 0x7FFF;
                 ch.palette = (name >> 16) & 0x7F;
+                ch.specialColorCalc = (name >> 28) & 1;
                 ch.specialPriority = (name >> 29) & 1;
                 ch.flipH = (name >> 30) & 1;
                 ch.flipV = (name >> 31) & 1;
@@ -424,8 +452,8 @@ SV_INLINE void Renderer::CellPixel(const BGParams &bg, const Char &ch, uint32 do
     case ColorFormat::RGB555: cell <<= 2; break;
     default: cell <<= 3; break;
     }
-    Dot(bg, false, (ch.number + cell) << 5, 8, dotX, dotY, static_cast<uint32>(ch.palette) << 4, ch.specialPriority, color,
-        priority);
+    Dot(bg, false, (ch.number + cell) << 5, 8, dotX, dotY, static_cast<uint32>(ch.palette) << 4, ch.specialPriority,
+        ch.specialColorCalc, color, priority);
 }
 
 // ---------------------------------------------------------------------------------------------------------
@@ -482,7 +510,7 @@ bool Renderer::NormalLine(uint32 index, sint32 offsetY) {
                 continue;
             }
             Dot(bg, true, bg.bitmapBaseAddress, bg.bitmapSizeH, (fracX >> 8) & (bg.bitmapSizeH - 1), dotY, bg.supplBitmapPalNum,
-                bg.supplBitmapSpecialPriority, out.color[x], out.priority[x]);
+                bg.supplBitmapSpecialPriority, CalcOf(bg).bitmapBit, out.color[x], out.priority[x]);
         }
         return true;
     }
@@ -509,6 +537,9 @@ bool Renderer::NormalLine(uint32 index, sint32 offsetY) {
         uint32 palette = 0;
         uint8 priority = 0;
         bool perDot = false;
+        // (colour calculation: for all of the cell's dots, for those of certain colours, or by the colour's highest bit)
+        const uint32 calcMode = bg.colorCalcEnable ? CalcOf(bg).mode : 4;
+        bool calcCell = false, calcPerDot = false;
         for (uint32 x = 0; x < width; x++, fracX += scroll.incH) {
             const uint32 sx = fracX >> 8;
             if ((sx >> 3) != current) {
@@ -524,6 +555,7 @@ bool Renderer::NormalLine(uint32 index, sint32 offsetY) {
                         const uint32 name = Vram2Long(address);
                         ch.number = name & 0x7FFF;
                         ch.palette = (name >> 16) & 0x7F;
+                        ch.specialColorCalc = (name >> 28) & 1;
                         ch.specialPriority = (name >> 29) & 1;
                         ch.flipH = (name >> 30) & 1;
                         ch.flipV = (name >> 31) & 1;
@@ -534,6 +566,8 @@ bool Renderer::NormalLine(uint32 index, sint32 offsetY) {
                         ch = OneWordChar(bg, Vram2Word(address));
                     }
                 }
+                calcCell = calcMode == 0 || (calcMode == 1 && ch.specialColorCalc);
+                calcPerDot = calcMode == 2 && ch.specialColorCalc;
                 uint32 cell = ((sx >> 3) & fourCell) + cellY;
                 if (ch.flipH) {
                     cell ^= fourCell;
@@ -562,7 +596,9 @@ bool Renderer::NormalLine(uint32 index, sint32 offsetY) {
                 out.priority[x] = 0;
                 continue;
             }
-            out.color[x] = Color(bg.cramOffset + (wide ? ((palette & 0x700) | dot) : (palette | dot)));
+            const uint32 colorIndex = bg.cramOffset + (wide ? ((palette & 0x700) | dot) : (palette | dot));
+            const bool calc = calcCell || (calcPerDot && matches[(dot >> 1) & 7]) || (calcMode == 3 && ColorMsb(colorIndex));
+            out.color[x] = (Color(colorIndex) & 0xFFFFFF) | (calc ? kCalcBit : 0);
             out.priority[x] = perDot ? static_cast<uint8>(priority | static_cast<uint8>(matches[(dot >> 1) & 7])) : priority;
         }
         // (what the dot by dot way leaves behind, should the next line be drawn that way)
@@ -759,7 +795,7 @@ bool Renderer::RotationLine() {
                 const uint32 maxX = fixed512 ? 512 : bg.bitmapSizeH, maxY = fixed512 ? 512 : bg.bitmapSizeV;
                 if ((sx < maxX && sy < maxY) || params.screenOverProcess == ScreenOverProcess::Repeat) {
                     Dot(bg, true, params.bitmapBaseAddress, bg.bitmapSizeH, sx & (bg.bitmapSizeH - 1), sy & (bg.bitmapSizeV - 1),
-                        bg.supplBitmapPalNum, bg.supplBitmapSpecialPriority, color, priority);
+                        bg.supplBitmapPalNum, bg.supplBitmapSpecialPriority, CalcOf(bg).bitmapBit, color, priority);
                     drawn = true;
                 }
             } else {
@@ -813,7 +849,8 @@ bool Renderer::FloorLine(float out[8]) {
     const Rotation &rot = m_rot[0];
     bool plain = setA && rot.straight && !regs2.bgEnabled[5] && !bg.bitmap && !bg.mosaicEnable && !bg.lineColorScreenEnable &&
                  none(bg.windowSet) && (bg.colorFormat == ColorFormat::Palette16 || bg.colorFormat == ColorFormat::Palette256) &&
-                 bg.priorityMode != PriorityMode::PerDot && params.screenOverProcess != ScreenOverProcess::RepeatChar;
+                 bg.priorityMode != PriorityMode::PerDot && params.screenOverProcess != ScreenOverProcess::RepeatChar &&
+                 (!bg.colorCalcEnable || CalcOf(bg).mode < 2);
     for (uint32 bank = 0; bank < 4; bank++) {
         plain = plain && !bg.charPatDelay[bank] && bg.vramDataOffset[bank] == 0;
     }
@@ -853,6 +890,9 @@ void Renderer::FloorSettings(Frame &frame) const {
     floor.moreNumber = bg.supplScrollCharNum;
     floor.morePalette = bg.supplScrollPalNum;
     floor.specialPriority = bg.supplScrollSpecialPriority;
+    floor.calcAll = bg.colorCalcEnable && CalcOf(bg).mode == 0;
+    floor.calcPerCharacter = bg.colorCalcEnable && CalcOf(bg).mode == 1;
+    floor.specialColorCalc = CalcOf(bg).characterBit;
     floor.access = 0;
     for (uint32 bank = 0; bank < 4; bank++) {
         floor.access |= (bg.patNameAccess[bank] ? 1u : 0u) << bank;

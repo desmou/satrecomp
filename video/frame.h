@@ -57,9 +57,11 @@ struct Frame {
     // scene that is not meant to be seen beyond the hardware's picture, this many columns on each side show
     // black instead.
     uint32_t blankSides = 0;
+    // (a layer's pixel with 0x80 in A besides: it is mixed with the pixel below it, colour calculation)
     const uint32_t *layers[5] = {}; // RBG0, NBG0..NBG3
     const uint8_t *spriteWindow = nullptr; // 1 where the sprite layer is cut out
-    const uint32_t *back = nullptr;        // per row: the back screen's colour; A = 0 where the display is off
+    // Per row, two: the back screen's colour (A = 0 where the display is off) and the line colour screen's
+    const uint32_t *back = nullptr;
     const uint32_t *colors = nullptr;      // colour RAM as 2048 colours
 
     // The rotation screen (the floor, in most 3D games), for a backend to draw at its own resolution. Per line
@@ -73,6 +75,8 @@ struct Frame {
         uint32_t planes[16] = {};         // address of each of the map's 4x4 planes
         bool fourCell = false, twoWord = false, extended = false, colors256 = false, transparency = true;
         bool priorityPerCharacter = false, specialPriority = false;
+        // (colour calculation: all of it is mixed with what is below, or the characters that say so)
+        bool calcAll = false, calcPerCharacter = false, specialColorCalc = false;
         uint8_t over = 0; // outside the map: 0 it repeats, 1 nothing, 2 nothing outside the first 512x512
         uint8_t pageShiftH = 0, pageShiftV = 0, priority = 0, access = 0xFF;
         uint32_t colorOffset = 0, moreNumber = 0, morePalette = 0;
@@ -86,6 +90,20 @@ struct Frame {
     uint8_t spritePriorities[8] = {};
     bool shadow[7] = {}; // which layers take sprite shadows: sprites (unused), RBG0, NBG0..3, back
     int16_t colorOffset[7][3] = {}; // added to the colour (0..255 a channel) of the layer shown: sprites, RBG0, NBG0..3, back
+    // Colour calculation: a pixel on top that asks for it is mixed with the one below it, in a ratio (0..31:
+    // 31 - r parts of 32 the upper, r + 1 the lower) or by adding the two. A sprite pixel asks for it if
+    // sprites have it on and its priority is at most / exactly / at least a value (condition 0 / 1 / 2) or its
+    // colour's highest bit is set (3; `colors` has that in A); its ratio is one of eight, by bits of the pixel.
+    struct Calc {
+        bool additive = false, secondScreenRatio = false, sprites = false;
+        uint8_t spriteCondition = 0, spriteValue = 0;
+        uint8_t spriteRatios[8] = {};
+        uint8_t ratios[7] = {}; // sprites (unused), RBG0, NBG0..3, back
+        // Where one of these layers is on top, its pixel is mixed with the row's line colour instead of with
+        // the pixel below: sprites, RBG0, NBG0..3
+        bool lineColor[6] = {};
+        uint8_t lineColorRatio = 0;
+    } calc;
 
     // In-between pictures, for a screen that shows more pictures a second than the game makes: besides the
     // frame's own picture a backend makes this many more, each a step of the way from the frame before to this
