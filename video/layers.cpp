@@ -4,8 +4,8 @@
 // and zoomed), the rotation screen RBG0 (a plane seen in perspective, with a coefficient per line or per dot)
 // and the windows that cut pixels out of them.
 //
-// Not done here (such lines are counted and reported): mosaic, vertical cell scroll, RBG1, and the deinterlace
-// and transparent mesh enhancements.
+// Not done here (such lines are counted and reported): mosaic, RBG1, and the deinterlace and transparent mesh
+// enhancements.
 #include "renderer.h"
 
 #include <algorithm>
@@ -436,7 +436,12 @@ bool Renderer::NormalLine(uint32 index, sint32 offsetY) {
     const BGParams &bg = regs2.bgParams[index + 1];
     LayerLine &out = m_layer[index + 2];
     const uint32 width = LineWidth(); // (widescreen: the line starts that much further left in the map)
-    if (bg.mosaicEnable || (index < 2 && bg.vcellScrollEnable)) { // (not done here)
+    // Vertical cell scroll (NBG0 and NBG1): every cell (8 dots of the map) along the line has a vertical
+    // position of its own, added to the line's, from a table in VRAM. The table is read while the line is
+    // drawn, so which of its entries are this screen's is for the VRAM access cycle to say (regs.cpp); with
+    // no read of it in the cycle, the line is drawn without and counted.
+    const bool vcell = index < 2 && bg.vcellScrollEnable && bg.vcellScrollEntry != 0xFF;
+    if (bg.mosaicEnable || (index < 2 && bg.vcellScrollEnable && !vcell)) { // (not done here)
         if (m_check) {
             return false;
         }
@@ -446,11 +451,32 @@ bool Renderer::NormalLine(uint32 index, sint32 offsetY) {
     const std::vector<uint8> &window = m_window[index + 1];
     Fetcher &fetcher = m_fetch[index];
     uint32 fracX = scroll.fracX + bg.scrollAmountH - WideDots() * scroll.incH;
-    const uint32 y = (scroll.fracY + bg.scrollAmountV + static_cast<uint32>(offsetY)) >> 8;
+    const uint32 lineY = scroll.fracY + bg.scrollAmountV + static_cast<uint32>(offsetY);
+    uint32 y = lineY >> 8;
+    // The table's first entries are of the cell at the picture's left edge, whole or not (a widescreen's
+    // margin, further left, has that cell's). Sets `y` for the cell `fracX` is in; the bits of `y` that
+    // are other than they were.
+    const sint32 firstCell = static_cast<sint32>((scroll.fracX + bg.scrollAmountH) >> 11);
+    sint32 cell = INT32_MIN; // the cell `y` is of
+    const auto cellScroll = [&]() -> uint32 {
+        const sint32 at = static_cast<sint32>(fracX) >> 11;
+        if (!vcell || at == cell) {
+            return 0;
+        }
+        cell = at;
+        const uint32 column = static_cast<uint32>(std::max<sint32>(at - firstCell, 0));
+        const uint32 entry = column * regs2.vcellScrollEntries + bg.vcellScrollEntry;
+        const uint32 before = y;
+        y = (lineY + bit::extract<8, 26>(Vram2Long(regs2.vcellScrollTableAddress + entry * 4))) >> 8;
+        return y ^ before;
+    };
 
     if (bg.bitmap) {
-        const uint32 dotY = y & (bg.bitmapSizeV - 1);
+        uint32 dotY = y & (bg.bitmapSizeV - 1);
         for (uint32 x = 0; x < width; x++, fracX += scroll.incH) {
+            if (cellScroll()) {
+                dotY = y & (bg.bitmapSizeV - 1);
+            }
             if (window[x]) {
                 out.priority[x] = 0;
                 continue;
@@ -467,7 +493,7 @@ bool Renderer::NormalLine(uint32 index, sint32 offsetY) {
     for (uint32 bank = 0; bank < 4; bank++) {
         quirks = quirks || bg.charPatDelay[bank] || bg.vramDataOffset[bank] != 0;
     }
-    if (plain && !quirks) {
+    if (plain && !quirks && !vcell) {
         static const uint8 kNoDots[8] = {};
         const auto &vram = m_mem.vram2;
         const uint32 fourCell = bg.cellSizeShift != 0;
@@ -544,6 +570,9 @@ bool Renderer::NormalLine(uint32 index, sint32 offsetY) {
         return true;
     }
     for (uint32 x = 0; x < width; x++, fracX += scroll.incH) {
+        if (cellScroll() >> 9) {
+            fetcher.lastChar = 0xFFFFFFFF; // (another page: the same place in it is another pattern name)
+        }
         if (window[x]) {
             out.priority[x] = 0;
             continue;

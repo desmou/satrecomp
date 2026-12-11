@@ -285,7 +285,7 @@ void Vdp2Regs::Decode(const uint16 *raw) {
 // bank in a slot set up for it; if the character data's slot comes too soon after the pattern name's, the
 // screen shows shifted by a character or by eight dots.
 void Vdp2Regs::AccessCycle(const uint16 *raw) {
-    enum : uint8 { kPatternName0 = 0, kCharacter0 = 4, kCpu = 14 };
+    enum : uint8 { kPatternName0 = 0, kCharacter0 = 4, kVCellScroll0 = 12, kCpu = 14 };
     uint8 timings[4][8];
     for (uint32 bank = 0; bank < 4; bank++) {
         for (uint32 slot = 0; slot < 8; slot++) {
@@ -329,6 +329,23 @@ void Vdp2Regs::AccessCycle(const uint16 *raw) {
         }
         if (hires && slot == 3) {
             break;
+        }
+    }
+
+    // The vertical cell scroll table is read as the line is drawn: every access to it in the cycle (0xC for
+    // NBG0, 0xD for NBG1) takes the next entry, so a cell has as many entries as the cycle has such accesses,
+    // in the order of their slots. A screen with more than one keeps what the last one read.
+    vcellScrollEntries = 0;
+    bgParams[1].vcellScrollEntry = bgParams[2].vcellScrollEntry = 0xFF;
+    for (uint32 slot = 0; slot < (hires ? 4u : 8u); slot++) {
+        for (uint32 bank = 0; bank < 4; bank++) {
+            if ((bank == 1 && !vramControl.partitionVRAMA) || (bank == 3 && !vramControl.partitionVRAMB)) {
+                continue;
+            }
+            const uint8 timing = timings[bank][slot];
+            if (timing == kVCellScroll0 || timing == kVCellScroll0 + 1) {
+                bgParams[1 + timing - kVCellScroll0].vcellScrollEntry = static_cast<uint8>(vcellScrollEntries++);
+            }
         }
     }
 

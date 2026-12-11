@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- **Vertical cell scroll** (`video/layers.cpp`, `video/regs.cpp`; docs/VIDEO.md): NBG0 and NBG1 with a vertical
+  position per cell (8 dots) along the line, from the table in VRAM, on cell and bitmap screens. Which of the table's
+  entries are a screen's comes from the reads of the table in the VRAM access cycle. Mega Man 8's movies, which keep
+  their picture sheared in VRAM and straighten it with this and line scroll, were drawn in stripes without it.
 - **Full screen as** (the launcher's Display page, recomp-common's `borderless.h`): Full screen, or a Borderless window as
   large as the screen (for NVIDIA RTX HDR, overlays and recorders). The launcher's Full screen, F11 and Alt+Enter go to
   whichever is chosen; not with CRT output, which takes the screen over.

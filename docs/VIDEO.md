@@ -38,7 +38,7 @@ Fighting Vipers, 15,000 frames of menus and fights:
   - `SATRECOMP_VIDEO=check`: software, with the reference doing everything too, and every layer of
     every line and every frame compared. `=passthrough`: every call handed to the reference.
 - `layers.cpp`: the VDP2's scroll screens a line at a time: NBG0-3 (cells or bitmap, scroll, zoom,
-  line scroll), RBG0 (both rotation parameter sets, coefficient tables per line or per dot, the
+  line scroll, vertical cell scroll), RBG0 (both rotation parameter sets, coefficient tables per line or per dot, the
   screen-over modes), and the windows (two rectangles, line window tables, the sprite window, AND/OR).
 - `renderer.cpp`, software: the sprite layer from the VDP1 framebuffer (the 16 sprite data formats,
   mixed RGB and palette, priorities, colour RAM, the sprite window) and the composition (highest
@@ -72,7 +72,13 @@ Fighting Vipers, 15,000 frames of menus and fights:
 Counted and reported at exit when a game asks for it.
 
 - VDP2: colour calculation (transparency between layers), the line colour screen,
-  mosaic, vertical cell scroll, RBG1, framebuffer rotation. Lines are drawn without the effect.
+  mosaic, RBG1, framebuffer rotation. Lines are drawn without the effect.
+- Vertical cell scroll (NBG0 and NBG1) is drawn from what the manual says of it and from one game's use
+  (Mega Man 8's movies: a bitmap of 16.7 million colours, with line scroll, and two reads of the table
+  per cell in the VRAM access cycle, whose table has the value in the second of every two entries). So:
+  every read of the table in the cycle takes the next entry, and a screen with several keeps the last.
+  Not checked against the reference or hardware: which cell a read late in the cycle is for, and a
+  screen enabled with no read in the cycle (drawn without, and counted).
 - GPU: the VDP1 drawing modes that read what is already in the framebuffer (shadow, half
   transparency, MSB on) draw as if replacing; end codes make a pixel transparent but do not cut the
   rest of the line; the game writing or reading the VDP1 framebuffer directly; the sprite window used

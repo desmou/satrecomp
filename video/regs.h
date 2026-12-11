@@ -52,6 +52,9 @@ struct BGParams {
     std::array<bool, 4> patNameAccess{}, charPatAccess{}, charPatDelay{};
     std::array<uint32, 4> vramDataOffset{};
     bool vcellScrollEnable = false, lineScrollXEnable = false, lineScrollYEnable = false, lineZoomEnable = false;
+    // Which of a cell's entries of the vertical cell scroll table is this screen's (0xFF: the VRAM access
+    // cycle has no read of the table for it)
+    uint8 vcellScrollEntry = 0xFF;
     uint8 lineScrollInterval = 0;
     uint32 lineScrollTableAddress = 0;
     WindowSet<3> windowSet;
@@ -137,6 +140,7 @@ struct Vdp2Regs {
     } specialFunctionCodes[2];
     uint32 mosaicH = 1, mosaicV = 1;
     uint32 vcellScrollTableAddress = 0;
+    uint32 vcellScrollEntries = 0; // entries of the vertical cell scroll table read per cell (per 8 dots)
 
     // Worked out from the above
     std::array<bool, 6> layerEnabled{}; // sprites, RBG0, NBG0 (or RBG1), NBG1, NBG2, NBG3

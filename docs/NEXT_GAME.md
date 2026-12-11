@@ -45,7 +45,7 @@ and is then solved for both games, checked on both.
 ## In the picture ([VIDEO.md](VIDEO.md), "What is not done")
 
 Not drawn, because Fighting Vipers does not ask for them (each is counted and reported at exit when a game
-does): colour calculation between layers, the line colour screen, mosaic, vertical cell scroll, RBG1,
+does): colour calculation between layers, the line colour screen, mosaic, RBG1,
 framebuffer rotation; on the GPU the VDP1 modes that read the framebuffer (shadow, half transparency, MSB
 on), end codes cutting a line, the game reading or writing the framebuffer itself, the sprite window as
 another layer's window, 8-bit framebuffers. The normal screens are drawn at the original resolution.
