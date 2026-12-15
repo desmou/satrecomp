@@ -1625,12 +1625,6 @@ void Guest::CopyIn(uint32_t address, const uint8_t *data, size_t size) {
     }
 }
 void Guest::Call(uint32_t address) {
-    Run(address, false);
-}
-void Guest::RunOwnCode() {
-    Run(Access::PC(m_cpu), true);
-}
-void Guest::Run(uint32_t address, bool firstInterpreted) {
 #ifdef SATRECOMP_OWN_MACHINE
     // (An address no code is at stands for "back in the caller")
     constexpr uint32_t kBack = 0x0FFFFFF0;
@@ -1652,8 +1646,7 @@ void Guest::Run(uint32_t address, bool firstInterpreted) {
         }
         // The routine runs as the rest of the game does: translated code, and the rewrites of what it calls
         // (while a rewrite is being checked: all by the interpreter, as the game's side of the check is)
-        if ((firstInterpreted && steps == 0) || rt.inCheck || Access::InDelaySlot(m_cpu) ||
-            !Dispatch(m_cpu, Access::Cycles(m_cpu) + (1ull << 40), &rt)) {
+        if (rt.inCheck || Access::InDelaySlot(m_cpu) || !Dispatch(m_cpu, Access::Cycles(m_cpu) + (1ull << 40), &rt)) {
             Access::AddCycles(m_cpu, m_cpu.RecompInterpretNext());
         }
         // (No time passes for the rest of the machine during a call, but for the sound side when the routine reads
@@ -1670,7 +1663,6 @@ void Guest::Run(uint32_t address, bool firstInterpreted) {
     Access::SetPR(m_cpu, pr);
     Access::SetPC(m_cpu, pc);
 #else
-    (void)firstInterpreted;
     fprintf(stderr, "Guest::Call(%08X): only on satrecomp's own machine\n", address);
     abort();
 #endif
