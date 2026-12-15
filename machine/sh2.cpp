@@ -240,10 +240,21 @@ void SH2::Write8(uint32 a, uint8 v) {
     default: break;
     }
 }
+namespace {
+    // (debugging aid, SATRECOMP_WATCH_WRITE=address: writes there by interpreted code, of any size)
+    uint32 WatchedWrite() {
+        static const uint32 watch = getenv("SATRECOMP_WATCH_WRITE") ? static_cast<uint32>(strtoul(getenv("SATRECOMP_WATCH_WRITE"), nullptr, 16)) : 1;
+        return watch;
+    }
+} // namespace
+
 void SH2::Write16(uint32 a, uint16 v) {
     a &= ~1u;
     ++g_activity;
     NoteWriter(a);
+    if (((a ^ WatchedWrite()) & 0x07FFFFFEu) == 0) [[unlikely]] {
+        fprintf(stderr, "write %08X = %04X at PC %08X PR %08X\n", a, v, PC, PR);
+    }
     if ((a & 0xC6000000u) == 0x06000000u) [[likely]] {
         uint8 *p = &m_machine.ramHigh[a & 0xFFFFFu];
         Put16(p, v);
@@ -272,9 +283,7 @@ void SH2::Write32(uint32 a, uint32 v) {
     a &= ~3u;
     ++g_activity;
     NoteWriter(a);
-    // (debugging aid, SATRECOMP_WATCH_WRITE=address: long word writes there by interpreted code)
-    static const uint32 watch = getenv("SATRECOMP_WATCH_WRITE") ? static_cast<uint32>(strtoul(getenv("SATRECOMP_WATCH_WRITE"), nullptr, 16)) : 1;
-    if (((a ^ watch) & 0x07FFFFFFu) == 0) [[unlikely]] {
+    if (((a ^ WatchedWrite()) & 0x07FFFFFCu) == 0) [[unlikely]] {
         fprintf(stderr, "write %08X = %08X at PC %08X PR %08X\n", a, v, PC, PR);
     }
     if ((a & 0xC6000000u) == 0x06000000u) [[likely]] {
