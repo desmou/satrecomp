@@ -146,7 +146,9 @@ the game sends beyond the old edges simply shows:
 A game that draws its 3D view with the VDP1 inside a user clipping rectangle a few dots in from the picture's
 sides, a frame round the view (Shining the Holy Ark: 8 dots at each side), says how many dots in at most
 (`Game::wideViewClip`). In widescreen such a rectangle is then widened as the picture is, keeping its distance
-from the wide picture's sides, and a frame whose picture has the view is shown wide, as one with the floor is.
+from the wide picture's sides, and a frame whose picture has the view is shown wide, as one with the floor is. A
+VDP2 window with a side as close to the picture's side is the view's too (a sky shown only behind the 3D), and
+is widened the same way.
 The rest of the VDP1's work is clipped to the hardware's picture, as on the Saturn, unless it goes across the
 whole of it: the windows, the menus and the gauges stay in the middle 4:3, and what the game leaves beyond the
 picture's edges for a 4:3 screen to hide (pieces of a window waiting to come in) is not seen.

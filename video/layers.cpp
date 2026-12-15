@@ -218,16 +218,40 @@ void Renderer::WindowLine(uint32 row, const Set &set, std::vector<uint8> &out) {
 }
 
 // Widescreen: a window line worked out for the hardware's picture, moved to the middle of the wider line; what
-// is beyond the picture's edges is as the edge is
+// is beyond the picture's edges is as the edge is. But for a game with a 3D view a few dots in from the picture's
+// sides (Game::wideViewClip), a side of a window that is that close to the picture's side is the view's (a screen
+// shown only in the view, as a sky behind the 3D): it is as far from the wide picture's side
 void Renderer::WidenWindow(std::vector<uint8> &line) const {
     const uint32 extra = WideDots(), width = m_width;
     if (!extra) {
         return;
     }
     const uint8 left = line[0], right = line[width - 1];
+    // (how many dots in the window's side is at each side, if it is a view's; 0: not)
+    uint32 in[2] = {0, 0};
+    if (m_wideViewClip > 0) {
+        const uint32 margin = std::min(m_wideViewClip << (m_width > 352 ? 1 : 0), width / 4);
+        uint32 k = 0;
+        while (k < margin && line[k] == left) {
+            k++;
+        }
+        in[0] = k < margin ? k : 0;
+        k = 0;
+        while (k < margin && line[width - 1 - k] == right) {
+            k++;
+        }
+        in[1] = k < margin ? k : 0;
+    }
     std::copy_backward(line.begin(), line.begin() + width, line.begin() + width + extra);
     std::fill_n(line.begin(), extra, left);
     std::fill_n(line.begin() + extra + width, extra, right);
+    if (in[0]) {
+        std::fill_n(line.begin() + in[0], extra, line[extra + in[0]]);
+    }
+    if (in[1]) {
+        std::fill_n(line.begin() + width + extra - in[1], extra, line[width + extra - 1 - in[1]]);
+        std::fill_n(line.begin() + width + 2 * extra - in[1], in[1], right);
+    }
 }
 
 void Renderer::SpriteWindowLine(uint32 row) {
