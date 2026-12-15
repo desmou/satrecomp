@@ -1269,7 +1269,8 @@ void Port::BetweenRunsAfter() {
     const uint64_t drawnIn = frame - 1, first = g_between.frame, frames = drawnIn - first;
     const uint64_t pictures = static_cast<uint64_t>(std::max(satrecomp::FeatureValue("smooth_motion"), 1));
     std::vector<satrecomp::video::Drawing> drawings;
-    if (g_between.held && frames >= 1 && frames <= kBetweenFramesMost && g_between.loads == satrecomp::StateLoads() && game.betweenRuns()) {
+    const bool wanted = game.betweenRuns(); // (asked of every new picture, so the game can tell which camera is whose)
+    if (g_between.held && frames >= 1 && frames <= kBetweenFramesMost && g_between.loads == satrecomp::StateLoads() && wanted) {
         const uint64_t shown = frames * pictures;
         // (what the runs change, as for run-ahead: put back after them)
         static std::vector<uint8_t> now;

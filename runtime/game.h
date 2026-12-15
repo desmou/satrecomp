@@ -163,9 +163,10 @@ struct Game {
     // Smooth motion drawn by the game itself (the port's "smooth_motion" for such a game: 60 to 240 pictures a
     // second; docs/VIDEO.md, In-between pictures). For a game whose picture is its 3D seen by a camera and that
     // makes a picture every other frame or so: a picture between two of the game's is the game's own drawing
-    // done again with the camera part of the way. After a frame in which the VDP1 drew a new picture, the port
-    // asks this whether to make pictures between it and the one before (false: none, as where the camera has not
-    // moved or has jumped). Then for each it runs the frames that made it again, from a copy of the machine as
+    // done again with the camera part of the way. After every frame in which the VDP1 drew a new picture (while
+    // the feature is on; FrameNumber() still that frame's), the port asks this whether to make pictures between
+    // it and the one before (false: none, as where the camera has not moved or has jumped: a cut). Then for each
+    // it runs the frames that made it again, from a copy of the machine as
     // the one before was drawn, as far as the drawing, with BetweenFraction() saying how far (an in-between run,
     // put back after). The game's sources put the camera that far from where the picture before had it when the
     // game makes its view (FrameNumber says which of the frames that count is being run again: the camera the
