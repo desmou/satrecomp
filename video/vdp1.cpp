@@ -89,7 +89,8 @@ void Renderer::DoubleInterlaceQuad(Quad &quad) const {
 // clipping at the hardware picture's left or right edge becomes clipping at the wider area's. For a game that
 // draws its 3D view inside a user clipping rectangle a few dots in from the sides (Game::wideViewClip), that
 // rectangle is widened, keeping its distance from the sides, and what is not clipped to it is clipped to the
-// hardware's picture, unless it goes across the whole of it (a cover of one colour, say).
+// hardware's picture, unless it goes across the whole of it (a cover of one colour, say, which is made to go
+// across the wide picture).
 void Renderer::WidenQuad(Quad &quad, uint16 mode) {
     const float extra = static_cast<float>(WideExtra());
     if (extra == 0) {
@@ -113,6 +114,17 @@ void Renderer::WidenQuad(Quad &quad, uint16 mode) {
         } else {
             quad.clip[0] = quad.clip[0] <= 0 ? 0 : quad.clip[0] + extra;
             quad.clip[2] = quad.clip[2] >= width ? width + 2 * extra : quad.clip[2] + extra;
+            // (a cover of one colour, no texture or a few texels scaled over the picture, as Shining the Holy Ark
+            // clears the framebuffer with: its corners at the picture's sides are at the wide picture's)
+            if ((quad.flags & kQuadFlat) || quad.width * quad.height <= 64) {
+                for (auto &corner : quad.corner) {
+                    if (corner[0] <= extra) {
+                        corner[0] -= extra;
+                    } else if (corner[0] >= width + extra) {
+                        corner[0] += extra;
+                    }
+                }
+            }
         }
     } else {
         quad.clip[0] = quad.clip[0] <= 0 ? 0 : quad.clip[0] + extra;

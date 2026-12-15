@@ -150,7 +150,8 @@ from the wide picture's sides, and a frame whose picture has the view is shown w
 VDP2 window with a side as close to the picture's side is the view's too (a sky shown only behind the 3D), and
 is widened the same way.
 The rest of the VDP1's work is clipped to the hardware's picture, as on the Saturn, unless it goes across the
-whole of it: the windows, the menus and the gauges stay in the middle 4:3, and what the game leaves beyond the
+whole of it (a cover of one colour, untextured or a few texels scaled up, that goes across it is stretched over
+the wide picture, so that a game that clears the framebuffer so clears the sides too): the windows, the menus and the gauges stay in the middle 4:3, and what the game leaves beyond the
 picture's edges for a 4:3 screen to hide (pieces of a window waiting to come in) is not seen.
 
 Known limits: the gauges and timer stay where they are (in the middle 4:3); anything the game itself would
