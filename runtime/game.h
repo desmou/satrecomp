@@ -108,6 +108,9 @@ struct Game {
     std::vector<Feature> features;
     // The sources name what the VDP1 draws (MotionName, below): the port offers Smooth motion
     bool smoothMotion = false;
+    // The sources ask for the gamepad to shake (Rumble, below): the port offers Rumble, with this for its
+    // description (when it shakes, for the player). nullptr: not offered.
+    const char *rumble = nullptr;
     // The disc's music, for a custom soundtrack (port/soundtrack.h); none: its files go by the tracks' numbers alone
     std::vector<Song> songs;
     std::vector<SongDisc> songDiscs;
@@ -174,6 +177,22 @@ int FeatureSetting(const char *name);
 void ResetFeatures();
 // The game's sources mark features of theirs as training aids (kFeatureTraining), by name
 void TrainingAids(std::initializer_list<const char *> names);
+// Rumble (the port's "rumble" feature, offered when Game::rumble says the sources ask for it): a player's gamepad
+// shakes, `low` its large (slow) motor and `high` its small (quick) one, each 0 to 1, for `ms` milliseconds. Asked
+// for while a frame runs; the window gives it to that player's gamepad when the frame is over (the strongest
+// of what was asked in the frames it ran, at once, and longer than the last ask still going only if longer).
+// Nothing happens with the feature off, in frames run ahead (RunningAhead), or for a player with no gamepad.
+void Rumble(int player, float low, float high, int ms);
+struct RumbleAsk {
+    float low = 0, high = 0;
+    int ms = 0;
+};
+// The window: what was asked for a player since it last took it (false: nothing)
+bool TakeRumble(int player, RumbleAsk &ask);
+// How many times a save state has been loaded (the game's sources that watch the game's memory from one frame to
+// the next start again when it changes: the frames before are not the ones before any more)
+uint64_t StateLoads();
+void CountStateLoad();
 // Smooth motion (the port's "smooth_motion" feature: pictures in between the game's own, video/renderer.h
 // SetBetween): the game's sources say what of the VDP1's work is the same thing from one frame to the next, by
 // writing a name into the last two words (four bytes, at 0x1C) of the local coordinates command it is drawn

@@ -2,6 +2,7 @@
 // Copyright (C) 2026 Tommy McLeroy. Part of satrecomp: https://github.com/tmcleroy/satrecomp
 #include "game.h"
 
+#include <algorithm>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
@@ -130,6 +131,49 @@ bool RunningAhead() {
 }
 void SetRunningAhead(bool on) {
     g_runningAhead = on;
+}
+
+namespace {
+    constexpr int kRumblePlayers = 2;
+    RumbleAsk g_rumble[kRumblePlayers];
+    bool g_rumbleAsked[kRumblePlayers] = {};
+    uint64_t g_stateLoads = 0;
+} // namespace
+
+void Rumble(int player, float low, float high, int ms) {
+    if (player < 0 || player >= kRumblePlayers || g_runningAhead || TheGame().rumble == nullptr || !FeatureOn("rumble") || ms <= 0) {
+        return;
+    }
+    RumbleAsk &ask = g_rumble[player];
+    const auto part = [](float v) { return v < 0 ? 0.0f : v > 1 ? 1.0f : v; };
+    if (!g_rumbleAsked[player]) {
+        ask = {};
+    }
+    ask.low = std::max(ask.low, part(low));
+    ask.high = std::max(ask.high, part(high));
+    ask.ms = std::max(ask.ms, ms);
+    g_rumbleAsked[player] = true;
+    // (debugging aid, SATRECOMP_RUMBLE_LOG=1: each ask, for a run with no gamepad)
+    static const bool log = getenv("SATRECOMP_RUMBLE_LOG") != nullptr;
+    if (log) {
+        fprintf(stderr, "rumble: player %d, low %.2f, high %.2f, %d ms\n", player + 1, low, high, ms);
+    }
+}
+
+bool TakeRumble(int player, RumbleAsk &ask) {
+    if (player < 0 || player >= kRumblePlayers || !g_rumbleAsked[player]) {
+        return false;
+    }
+    ask = g_rumble[player];
+    g_rumbleAsked[player] = false;
+    return true;
+}
+
+uint64_t StateLoads() {
+    return g_stateLoads;
+}
+void CountStateLoad() {
+    g_stateLoads++;
 }
 
 namespace {

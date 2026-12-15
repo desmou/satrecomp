@@ -531,6 +531,9 @@ int RunWindowed(Port &port) {
     constexpr int kPlayers = 2;
     SDL_Gamepad *playerPads[recomp::kBindMaxPlayers] = {};
     bool padsDirty = true;
+    // (each player's gamepad's rumble still going: until when, and how strong, low and high together)
+    Uint64 rumbleUntil[kPlayers] = {};
+    float rumbleStrength[kPlayers] = {};
     SDL_Texture *texture = nullptr;
     uint32_t texW = 0, texH = 0;
     uint64_t shownSerial = 0;
@@ -1420,6 +1423,20 @@ int RunWindowed(Port &port) {
         port.stepping = paused; // (a frame at a time: no run-ahead)
         for (int run = 0; run < runs && !port.quit && (port.opt.frames == 0 || port.frame < port.opt.frames); run++) {
             port.RunFrame();
+        }
+        // (what the game's sources asked to shake in those frames: runtime/game.h Rumble; a new ask replaces one
+        // still going, so a stronger one is never cut short by a weaker one asked for a moment later)
+        for (int i = 0; i < kPlayers; i++) {
+            satrecomp::RumbleAsk ask;
+            if (satrecomp::TakeRumble(i, ask) && playerPads[i]) {
+                const Uint64 now = SDL_GetTicks();
+                if (now >= rumbleUntil[i] || ask.low + ask.high >= rumbleStrength[i]) {
+                    SDL_RumbleGamepad(playerPads[i], static_cast<Uint16>(ask.low * 0xFFFF), static_cast<Uint16>(ask.high * 0xFFFF),
+                                      static_cast<Uint32>(ask.ms));
+                    rumbleUntil[i] = now + static_cast<Uint64>(ask.ms);
+                    rumbleStrength[i] = ask.low + ask.high;
+                }
+            }
         }
         if (runs == 0 || !port.menu.FullSpeed()) {
             audio.pending.clear(); // (no sound slowed or faster)

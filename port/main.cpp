@@ -173,6 +173,10 @@ static void RegisterPortFeatures() {
                                  "disc named in its soundtrack.ini. The game's volume and fades apply to it.",
                                  satrecomp::kFeatureEnhanced});
     }
+    // (rumble: runtime/game.h Rumble, given to the gamepads by frontend_sdl.cpp; for a game whose sources ask for it)
+    if (game.rumble) {
+        game.features.push_back({"rumble", "Controls", "Rumble", game.rumble, satrecomp::kFeatureEnhanced});
+    }
     // (touch_controls: touch.h; the on-screen pad of a phone or a touch screen)
     game.features.push_back({"touch_controls", "Controls", "Touch controls",
                              "The on-screen buttons for a touch screen. Automatic: shown on a phone until a gamepad or a key "
@@ -1251,6 +1255,7 @@ bool Port::LoadStateData(const std::vector<uint8_t> &stored, std::string &error)
         return false;
     }
     satrecomp::StateLoaded();
+    satrecomp::CountStateLoad();
     return true;
 }
 #else
