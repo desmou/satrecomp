@@ -813,9 +813,9 @@ void Renderer::GpuEndFrame() {
         frame.spriteWidth = (m_width >> (doubleWidth || exclusive ? 1 : 0)) + 2 * WideExtra();
         frame.spriteHeight = m_height >> (interlaced ? 1 : 0);
         frame.width = LineWidth();
-        // (only a scene with the 3D floor, or one the game says is wide, is shown beyond the hardware's picture, and
-        // not one the game keeps to it)
-        frame.blankSides = (m_regs2.layerEnabled[1] || m_wideScene) && !m_pillarbox
+        // (only a scene with the 3D floor or the game's 3D view (Game::wideViewClip), or one the game says is wide,
+        // is shown beyond the hardware's picture, and not one the game keeps to it)
+        frame.blankSides = (m_regs2.layerEnabled[1] || m_wideScene || (m_wideViewClip > 0 && m_viewShown)) && !m_pillarbox
                                ? std::min(m_wideScene ? m_wideBlank << (m_width > 352 ? 1 : 0) : 0u, WideDots())
                                : WideDots();
         frame.height = m_height;

@@ -281,6 +281,7 @@ void Port::SetWideSplitsOn() {
         videoRenderer->SetPillarbox(satrecomp::TheGame().pillarbox && satrecomp::TheGame().pillarbox());
         videoRenderer->SetWideScene(satrecomp::TheGame().wideScene && satrecomp::TheGame().wideScene());
         videoRenderer->SetWideBlank(satrecomp::TheGame().wideBlank ? static_cast<uint32_t>(std::max(satrecomp::TheGame().wideBlank(), 0)) : 0);
+        videoRenderer->SetWideViewClip(static_cast<uint32_t>(std::max(satrecomp::TheGame().wideViewClip, 0)));
         videoRenderer->SetBetween(gpu ? static_cast<uint32_t>(std::max(satrecomp::FeatureValue("smooth_motion"), 0)) : 0);
     }
 }

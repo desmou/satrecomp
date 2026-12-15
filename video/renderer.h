@@ -110,6 +110,11 @@ public:
     void SetWideBlank(uint32 dots) {
         m_wideBlank = dots;
     }
+    // A game's 3D view drawn inside a user clipping rectangle at most this many dots in from the picture's sides
+    // (Game::wideViewClip; 0: none): widened, and the rest of the VDP1's work kept to the hardware's picture
+    void SetWideViewClip(uint32 dots) {
+        m_wideViewClip = dots;
+    }
     // In-between pictures (GPU only; Frame::between): how many a backend is to make of each frame, for a screen
     // that shows more pictures a second than the game makes. What has moved between two frames is told here:
     //  - a scroll screen, row by row, by where each row starts in its map in the two frames;
@@ -374,9 +379,12 @@ private:
     bool m_pillarbox = false;
     bool m_wideScene = false;
     uint32 m_wideBlank = 0;
+    uint32 m_wideViewClip = 0;
+    // (whether the drawing being made, the last one made, and the one shown have quads of the game's view)
+    bool m_viewInDrawing = false, m_viewDrawn = false, m_viewShown = false;
     void SplitLine(uint32 layer, uint32 row, uint32 *line) const;
     void WidenWindow(std::vector<uint8> &line) const;
-    void WidenQuad(Quad &quad) const;
+    void WidenQuad(Quad &quad, uint16 mode);
     void DoubleInterlaceQuad(Quad &quad) const;
     uint32 m_width = 320, m_height = 224;
     uint32 m_backColor = 0, m_lineColor = 0;

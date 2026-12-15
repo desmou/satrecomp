@@ -138,6 +138,14 @@ struct Game {
     // How many dots (of a picture 320 or 352 across) at each side of such a frame show black all the same: a
     // scene the game's sources fill less far than the picture is wide. Not given: none.
     int (*wideBlank)() = nullptr;
+    // For a game that draws its 3D view with the VDP1 inside a user clipping rectangle a few dots in from the
+    // hardware picture's sides (a frame round the view): at most how many dots in. In widescreen such a rectangle
+    // is widened as the picture is, keeping its distance from the sides; the VDP1's other work stays inside the
+    // hardware's picture, as on the Saturn (the windows, the gauges, and what the game leaves beyond the picture's
+    // edges for a 4:3 screen to hide), but for what goes across the whole of it; and a frame whose picture has the
+    // view is shown wide, as one with the 3D floor is. 0: none of this (clipping at the picture's edges alone is
+    // widened).
+    int wideViewClip = 0;
     // The game's sources' widescreen is not finished: the menu says so ("Widescreen (experimental)", and its
     // description that parts of the game may be drawn wrongly).
     bool wideExperimental = false;

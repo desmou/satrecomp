@@ -63,7 +63,7 @@ void Renderer::Vdp1AddQuad(const Command &cmd, const int corners[4][2], uint16 f
     }
     quad.lines = static_cast<uint16>(std::min(lines + 1, 0x3FFF));
     DoubleInterlaceQuad(quad);
-    WidenQuad(quad);
+    WidenQuad(quad, cmd.words[2]);
 }
 
 // Double interlace (FBCR's DIE, with the VDP2 showing a double-density picture): the game draws a picture of
@@ -86,18 +86,38 @@ void Renderer::DoubleInterlaceQuad(Quad &quad) const {
 }
 
 // Widescreen: the drawing area has more columns on both sides. Everything moves right by that much, and
-// clipping at the hardware picture's left or right edge becomes clipping at the wider area's.
-void Renderer::WidenQuad(Quad &quad) const {
+// clipping at the hardware picture's left or right edge becomes clipping at the wider area's. For a game that
+// draws its 3D view inside a user clipping rectangle a few dots in from the sides (Game::wideViewClip), that
+// rectangle is widened, keeping its distance from the sides, and what is not clipped to it is clipped to the
+// hardware's picture, unless it goes across the whole of it (a cover of one colour, say).
+void Renderer::WidenQuad(Quad &quad, uint16 mode) {
     const float extra = static_cast<float>(WideExtra());
     if (extra == 0) {
         return;
     }
     const float width = static_cast<float>(m_width > 352 ? m_width >> 1 : m_width);
+    float least = quad.corner[0][0], most = quad.corner[0][0];
     for (auto &corner : quad.corner) {
+        least = std::min(least, corner[0]);
+        most = std::max(most, corner[0]);
         corner[0] += extra;
     }
-    quad.clip[0] = quad.clip[0] <= 0 ? 0 : quad.clip[0] + extra;
-    quad.clip[2] = quad.clip[2] >= width ? width + 2 * extra : quad.clip[2] + extra;
+    if (m_wideViewClip > 0) {
+        const float margin = static_cast<float>(m_wideViewClip);
+        if ((mode & 0x600) == 0x400 && quad.clip[0] <= margin && quad.clip[2] >= width - margin) {
+            quad.clip[2] += 2 * extra; // (the view: as far from the wide picture's sides as from the hardware's)
+            m_viewInDrawing = true;
+        } else if (least > 0 || most < width) {
+            quad.clip[0] = std::max(quad.clip[0], 0.0f) + extra;
+            quad.clip[2] = std::min(quad.clip[2], width) + extra;
+        } else {
+            quad.clip[0] = quad.clip[0] <= 0 ? 0 : quad.clip[0] + extra;
+            quad.clip[2] = quad.clip[2] >= width ? width + 2 * extra : quad.clip[2] + extra;
+        }
+    } else {
+        quad.clip[0] = quad.clip[0] <= 0 ? 0 : quad.clip[0] + extra;
+        quad.clip[2] = quad.clip[2] >= width ? width + 2 * extra : quad.clip[2] + extra;
+    }
     if (quad.clipOut[2] > quad.clipOut[0]) {
         quad.clipOut[0] += extra;
         quad.clipOut[2] += extra;
@@ -130,7 +150,7 @@ void Renderer::Vdp1AddLine(const Command &cmd, const int from[2], const int to[2
     const uint16 gouraud[4] = {gouraudFrom, gouraudTo, gouraudTo, gouraudFrom};
     Vdp1FinishQuad(quad, cmd, kQuadFlat, gouraud);
     DoubleInterlaceQuad(quad);
-    WidenQuad(quad);
+    WidenQuad(quad, cmd.words[2]);
 }
 
 void Renderer::Vdp1FinishQuad(Quad &quad, const Command &cmd, uint16 flags, const uint16 *gouraud) {
@@ -421,6 +441,7 @@ void Renderer::Vdp1Erase() {
 
 void Renderer::Vdp1Swap() {
     m_frame.events.push_back({Vdp1Event::Kind::Swap});
+    m_viewShown = m_viewDrawn; // (widescreen: whether the picture now shown has a game's view, Game::wideViewClip)
 }
 
 void Renderer::Vdp1BeginDraw() {
@@ -432,6 +453,7 @@ void Renderer::Vdp1BeginDraw() {
     m_motion[0] = m_motion[1] = 0;
     m_offset[0] = m_offset[1] = 0;
     m_originNamed = false;
+    m_viewInDrawing = false;
 }
 
 // The command table has been gone through: the frame's quads, with video memory as it is now (the characters,
@@ -443,6 +465,7 @@ void Renderer::Vdp1EndDraw() {
     event.quadCount = static_cast<uint32>(m_frame.quads.size()) - m_drawFirstQuad;
     event.vram = static_cast<uint32>(m_frame.vram.size());
     m_frame.vram.emplace_back(m_mem.vram1, m_mem.vram1 + 0x80000);
+    m_viewDrawn = m_viewInDrawing;
 }
 
 } // namespace satrecomp::video
