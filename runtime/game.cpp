@@ -132,6 +132,25 @@ bool RunningAhead() {
 void SetRunningAhead(bool on) {
     g_runningAhead = on;
 }
+namespace {
+    double g_betweenFraction = -1;
+}
+double BetweenFraction() {
+    return g_betweenFraction;
+}
+void SetBetweenFraction(double t) {
+    g_betweenFraction = t;
+}
+
+namespace {
+    uint64_t g_frameNumber = 0;
+}
+uint64_t FrameNumber() {
+    return g_frameNumber;
+}
+void SetFrameNumber(uint64_t frame) {
+    g_frameNumber = frame;
+}
 
 namespace {
     constexpr int kRumblePlayers = 2;

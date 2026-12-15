@@ -43,6 +43,13 @@ public:
     void Reset(bool hard);
     // Runs until the picture of a frame is complete
     void RunFrame();
+    // The drawings the VDP1 has made since power on (not part of a state). And the next frame as far as the end of
+    // its first drawing, no further (the port's in-between runs, which want the drawing alone; a frame with none
+    // whole).
+    uint64 Vdp1Drawings() const {
+        return m_vdp1Drawings;
+    }
+    void RunToDraw();
 
     // The ROM area (512 KiB): the port puts the BIOS's vectors there (runtime/hle_bios.cpp)
     void LoadRom(const uint8 *data, size_t size);
@@ -108,6 +115,7 @@ private:
     uint64 m_now = 0;
     uint64 m_masterSpillover = 0, m_slaveSpillover = 0;
     bool m_frameDone = false;
+    uint64 m_vdp1Drawings = 0; // (RunToDraw; not part of a state)
     // After one CPU has signalled the other, they alternate in short slices for this long
     static constexpr uint64 kFineCyclesAfterSignal = 20000;
     uint64 m_fineCycles = 0;

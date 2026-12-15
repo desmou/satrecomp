@@ -157,6 +157,17 @@ struct Port {
     // frontend goes on a frame at a time (`stepping`), nor slowed, nor when the game says not.
     void RunAhead();
     bool stepping = false;
+    // Smooth motion drawn by the game itself (runtime/game.h, Game::betweenRuns): after a frame in which the VDP1
+    // drew a new picture, the frames that made it are run again from a copy of the machine taken before the frame
+    // the one before was drawn in (Before: a copy before every frame), once for each picture wanted in between,
+    // and what the VDP1 then draws goes to the GPU (Gpu::SetDrawings); the game is put back as it was. The frames
+    // are run on the controls they had: while this is on, a frame's controls are those as it starts. Not with
+    // run-ahead (each would show the other's frames).
+    void BetweenRunsBefore();
+    void BetweenRunsAfter();
+    // How many in-between pictures each frame shows before its own (smooth_motion: for a game that draws them
+    // itself, one less than its pictures a frame)
+    uint32_t SmoothPerFrame() const;
     // Widescreen switched while playing (the port's "widescreen" feature, which the menu changes): the
     // picture's shape and how much more the renderer draws at the sides. GPU only.
     void ApplyWidescreen(bool on);

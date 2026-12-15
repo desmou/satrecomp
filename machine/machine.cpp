@@ -114,6 +114,14 @@ void Machine::RunFrame() {
     }
 }
 
+void Machine::RunToDraw() {
+    m_frameDone = false;
+    const uint64 drawings = m_vdp1Drawings;
+    while (!m_frameDone && m_vdp1Drawings == drawings) {
+        Run();
+    }
+}
+
 // The CPUs up to the next thing due, then that. The two CPUs take turns: each runs the whole stretch unless
 // exactly one of them is only waiting (for the other): then they alternate in short slices, so that the one
 // waiting sees what it waits for soon.

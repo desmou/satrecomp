@@ -199,3 +199,36 @@ Checking: `--shot-every N:PREFIX` writes a frame's in-between pictures beside it
 picture, in-between or not, and a sprite fixed to it must stay on it. `SATRECOMP_MOTION_LOG=1` says each frame
 how far each scroll screen moved in whole dots and as shown, and how many quads are of no named thing (`=2`
 lists them: what a game has still to name, if it moves with a background).
+
+### Drawn by the game itself
+
+A game whose picture is its 3D seen by a camera, made every other frame, can have its in-between pictures drawn
+by itself instead (`Game::betweenRuns`, `runtime/game.h`; the port's `smooth_motion` for it is Off, 60 or 120 a
+second, and nothing above applies: `Frame::between` stays 0). Its 3D moves in perspective, so nothing of a
+picture can be moved as a whole; but a picture depends on the camera alone, and the game's drawing is the
+game's. So after a frame in which the VDP1 drew a new picture (`Machine::Vdp1Drawings`), the port runs the
+frames that made it again from a copy of the machine taken before the frame the picture before was drawn in,
+as far as the drawing and no further (`Machine::RunToDraw`), once for each picture wanted in between, with
+`BetweenFraction()` saying how far: the game's sources put the camera that far from the picture before's
+where the game makes its view, and what the VDP1 draws is that picture (`Renderer::TakeDrawing`: its quads and
+the video memory they read). Then everything is put back as it was, as run-ahead puts it back
+(`Port::BetweenRunsBefore`, `BetweenRunsAfter`).
+
+- The frames run again see the controls they saw (while this is on, a frame's controls are those as it
+  starts, and the last few are kept), and their own frame numbers (`FrameNumber()`): by the time a picture's
+  frames run again the game has often begun the next, so the camera made in a run is matched with the one
+  made in the same frame when it counted. They make no sound (`RunningAhead()` is true in them), the renderer
+  draws nothing of the scroll screens in them (`Renderer::SetDrawingOnly`), and the GPU is given none of
+  their frames.
+- The GPU puts each drawing in the back framebuffer of a pair of its own as the next frame starts, which is
+  before the swap that shows the new picture (`Gpu::SetGameDrawn`, `SetDrawings`); the pairs get the erases
+  and swaps the VDP1's do. From that swap on, the nth picture shown (a frame's in-between pictures before its
+  own) is the nth drawing, and after the last the VDP1's own picture: the new picture is seen a frame later
+  than without, and everything else in the picture (the scroll screens, the colours) is the frame's own.
+- The game says whether to make any (`Game::betweenRuns`, asked once a new picture: not where the camera has
+  stood still, and not across a cut). Up to 7 a picture can be made, but each costs the frames that made the
+  picture again, about two frames' work, so the port offers 60 and 120 a second.
+
+Checking: `--shot-every` writes them beside the frames as above. A game can draw every picture with the camera
+part of the way in its own frames (Shining the Holy Ark's `STHA_CAMERA_TEST`); each in-between picture must be
+identical to that run's picture at the same fraction, and each frame's own picture to the run without.

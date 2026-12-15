@@ -54,9 +54,12 @@ bool DumpDecodeTable(const std::string &path);
 // were (functions stopped or waiting for a call to come back, loops known to be waiting) is forgotten
 void StateLoaded();
 // Run-ahead (port/main.cpp): the same, kept before frames that will be taken back and put back after them in
-// place of forgetting it, so that the frames that follow run exactly as they would have without them
-void KeepDispatcher();
-void PutDispatcherBack();
+// place of forgetting it, so that the frames that follow run exactly as they would have without them. In one of
+// a few places (kDispatcherSlots): run-ahead's is 0; in-between runs keep the moment they start from, the one the
+// next ones may start from, and the one to come back to (Port::BetweenRuns).
+constexpr int kDispatcherSlots = 4;
+void KeepDispatcher(int slot = 0);
+void PutDispatcherBack(int slot = 0);
 
 } // namespace satrecomp
 

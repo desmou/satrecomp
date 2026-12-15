@@ -238,7 +238,7 @@ void Renderer::BeginFrame() {
 }
 
 void Renderer::RenderLine(uint32 y) {
-    if (!m_compose) {
+    if (!m_compose || m_drawingOnly) {
         return;
     }
     LayersBeforeLine();
@@ -552,6 +552,12 @@ void Renderer::EndFrame() {
     }
     if (m_gpu) {
         m_frames++;
+        if (m_drawingOnly) {
+            m_frame.events.clear();
+            m_frame.quads.clear();
+            m_frame.vram.clear();
+            return;
+        }
         GpuEndFrame();
         return;
     }

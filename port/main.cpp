@@ -32,6 +32,7 @@
 
 #include <algorithm>
 #include <cstdlib>
+#include <optional>
 #include <map>
 #include <array>
 #include <unistd.h>
@@ -153,6 +154,19 @@ static void RegisterPortFeatures() {
                                  "time with the screen (the game a fraction of a percent faster or slower for it). Needs high "
                                  "resolution; a readout or the menu on the picture stops it while it shows.",
                                  0, {"Off", "120 a second", "180 a second", "240 a second"}});
+    } else if (game.betweenRuns) {
+        // (a game that draws its in-between pictures itself: Port::BetweenRunsBefore, BetweenRunsAfter. They can
+        // make up to 7 a picture, 240 a second for a game of 30, but each costs about two frames' work again.)
+        game.features.push_back({"smooth_motion", "Display", "Smooth motion",
+                                 "Pictures in between the game's own 30 a second in its 3D, drawn by the game itself with the "
+                                 "camera part of the way, so that walking, turning and the camera's swings go smoothly: 60 a "
+                                 "second, or 120 for a screen of 120 Hz or more. What moves by itself still moves at the game's "
+                                 "own rate, and the game itself runs as ever. The newest picture is shown a frame (1/60 s) later. "
+                                 "Each picture in between is the game's frames run again, which takes the computer time: 120 "
+                                 "needs a fast one. Where the screen's rate is that many, the pictures keep time with the "
+                                 "screen. Needs high resolution; not with run-ahead; a readout or the menu on the picture stops "
+                                 "it while it shows.",
+                                 0, {"Off", "60 a second", "120 a second"}});
     }
     // (display_shader: Port::ShaderPreset, shading.h; the presets are in shaders/ beside the program, kShaderPresets,
     // made with librashader by tools/librashader.sh)
@@ -275,6 +289,14 @@ static bool ReadFile(const std::string &path, std::vector<uint8_t> &out) {
 // the American one does not). Only read, as the first. A second disc that cannot be read is said and left out.
 // Widescreen: the game's splits for the frame about to run (Game::wideSplitsOn), whether it keeps to 4:3
 // (Game::pillarbox), and whether a scene with no 3D floor is wide all the same (Game::wideScene)
+uint32_t Port::SmoothPerFrame() const {
+    const int value = std::max(satrecomp::FeatureValue("smooth_motion"), 0);
+    if (satrecomp::TheGame().betweenRuns) {
+        return satrecomp::FeatureValue("run_ahead") > 0 ? 0 : static_cast<uint32_t>(std::max(value - 1, 0)); // (BetweenRunsBefore)
+    }
+    return static_cast<uint32_t>(value);
+}
+
 void Port::SetWideSplitsOn() {
     if (videoRenderer) {
         videoRenderer->SetWideSplitsOn(!satrecomp::TheGame().wideSplitsOn || satrecomp::TheGame().wideSplitsOn());
@@ -282,7 +304,7 @@ void Port::SetWideSplitsOn() {
         videoRenderer->SetWideScene(satrecomp::TheGame().wideScene && satrecomp::TheGame().wideScene());
         videoRenderer->SetWideBlank(satrecomp::TheGame().wideBlank ? static_cast<uint32_t>(std::max(satrecomp::TheGame().wideBlank(), 0)) : 0);
         videoRenderer->SetWideViewClip(static_cast<uint32_t>(std::max(satrecomp::TheGame().wideViewClip, 0)));
-        videoRenderer->SetBetween(gpu ? static_cast<uint32_t>(std::max(satrecomp::FeatureValue("smooth_motion"), 0)) : 0);
+        videoRenderer->SetBetween(gpu && !satrecomp::TheGame().betweenRuns ? SmoothPerFrame() : 0);
     }
 }
 
@@ -597,6 +619,27 @@ bool Port::Init() {
 
 #else // SATRECOMP_OWN_MACHINE
 
+namespace {
+    // In-between runs (Port::BetweenRunsBefore, BetweenRunsAfter): the controls a frame is run with, as they were
+    // when it started (while `latched`: a frame run again must see what it saw), and the last few frames' ones;
+    // whether an in-between run is under way.
+    struct BetweenRunning {
+        bool latched = false, running = false;
+        uint16_t pads[2] = {};
+        uint16_t framePads[8][2] = {};
+        // (where the frames that made the last picture drawn started, in a machine, a renderer and a slot of the
+        // dispatcher's, and its frame; where the frame being run started, for the next)
+        std::vector<uint8_t> state, next;
+        std::optional<satrecomp::video::Renderer> renderer, nextRenderer;
+        int slot = 1, nextSlot = 3;
+        uint64_t frame = 0, loads = 0, drawings = 0;
+        bool held = false;
+    } g_between;
+    constexpr int kNowSlot = 2;
+    constexpr uint64_t kBetweenFramesMost = 4; // (a picture made over more frames than these gets none in between)
+    constexpr size_t kBetweenMost = 7;         // (Gpu::kMostBetween)
+} // namespace
+
 static uint32_t Peek32(satrecomp::Machine &machine, uint32_t address) {
     return machine.masterSH2.Read32(address);
 }
@@ -619,7 +662,9 @@ bool Port::Init() {
                                [this](int track, uint32_t sector, uint8_t *out) { return discFiles.ReadAudioSector(track, sector, out); }});
     OpenSoundtrack();
     satrecomp::SetDiscSectorReader([this](uint32_t frameAddress, uint8_t *out) { return discFiles.ReadDataSector(frameAddress, out); });
-    satrecomp::SetPadReader([this](int player) { return static_cast<uint16_t>(pad[player & 1].load() & 0xFFF8); });
+    satrecomp::SetPadReader([this](int player) {
+        return static_cast<uint16_t>((g_between.latched ? g_between.pads[player & 1] : pad[player & 1].load()) & 0xFFF8);
+    });
     {
         // (what the CD drive's table of contents says)
         satrecomp::machine::Disc disc;
@@ -699,6 +744,9 @@ bool Port::Init() {
         // without it): for timing the renderer as a window has it, where nothing waits for the GPU each frame
         static const bool noRead = getenv("SATRECOMP_GPU_NO_READ") != nullptr;
         videoRenderer->SetGpuFrameCallback([this](const satrecomp::video::Frame &frame) {
+            if (g_between.running) {
+                return; // (an in-between run's frames: only its drawing is wanted, taken from the renderer)
+            }
             gpu->Draw(frame);
             if (opt.headless && !noRead) {
                 // (no window: the picture is read back, for --shot-every and the state hash)
@@ -941,11 +989,17 @@ void Port::RunFrame() {
 #endif
     SetWideSplitsOn();
     soundtrack.on = satrecomp::FeatureOn("custom_soundtrack"); // (switched in the menu: from this frame on)
+#ifdef SATRECOMP_OWN_MACHINE
+    BetweenRunsBefore();
+#endif
     saturn->RunFrame();
     frame++;
     if (satrecomp::TheGame().frame) {
         satrecomp::TheGame().frame();
     }
+#ifdef SATRECOMP_OWN_MACHINE
+    BetweenRunsAfter();
+#endif
     UpdateHud();
 #ifdef SATRECOMP_OWN_MACHINE
     // (debugging aid, SATRECOMP_RAM_TRACE=path:from:every: high work RAM appended to a file every so many frames)
@@ -1165,6 +1219,123 @@ void Port::RunAhead() {
         gpu->PutSpritesBack();
     }
     satrecomp::SetRunningAhead(false);
+}
+
+void Port::BetweenRunsBefore() {
+    auto &game = satrecomp::TheGame();
+    const int pictures = game.betweenRuns && gpu && videoRenderer ? satrecomp::FeatureValue("smooth_motion") : 0; // (a frame)
+    // (nor while going on a frame at a time or at another speed, where none would be shown)
+    const bool on = pictures > 0 && satrecomp::FeatureValue("run_ahead") <= 0 && !stepping && menu.FullSpeed();
+    if (gpu) {
+        gpu->SetGameDrawn(on, on ? static_cast<uint32_t>(pictures - 1) : 0);
+    }
+    satrecomp::SetFrameNumber(frame);
+    g_between.latched = on;
+    if (!on) {
+        g_between.held = false;
+        g_between.renderer.reset();
+        g_between.nextRenderer.reset();
+        g_between.state = {};
+        g_between.next = {};
+        return;
+    }
+    // (the controls for all of this frame, as it starts: kept for running it again)
+    for (int i = 0; i < 2; i++) {
+        g_between.pads[i] = g_between.framePads[frame % 8][i] = pad[i].load();
+    }
+    // (the machine where the frames that make the next picture start, if the VDP1 draws one in this frame)
+    g_between.next.clear();
+    {
+        satrecomp::Archive ar(g_between.next, true);
+        StateOf(*this, ar);
+    }
+    g_between.nextRenderer = *videoRenderer;
+    satrecomp::KeepDispatcher(g_between.nextSlot);
+    g_between.drawings = saturn->Vdp1Drawings();
+}
+
+void Port::BetweenRunsAfter() {
+    if (!g_between.latched) {
+        return;
+    }
+    if (saturn->Vdp1Drawings() == g_between.drawings) {
+        return; // (no new picture)
+    }
+    // The VDP1 drew a new picture in this frame, made in the frames since the one before was drawn: they are run
+    // again for each picture wanted between the two, and what the VDP1 draws is given to the GPU (before the swap
+    // that shows the new picture). They are shown while it is on display, as many a frame as `pictures` for as
+    // many frames as made it, its own the last.
+    auto &game = satrecomp::TheGame();
+    const uint64_t drawnIn = frame - 1, first = g_between.frame, frames = drawnIn - first;
+    const uint64_t pictures = static_cast<uint64_t>(std::max(satrecomp::FeatureValue("smooth_motion"), 1));
+    std::vector<satrecomp::video::Drawing> drawings;
+    if (g_between.held && frames >= 1 && frames <= kBetweenFramesMost && g_between.loads == satrecomp::StateLoads() && game.betweenRuns()) {
+        const uint64_t shown = frames * pictures;
+        // (what the runs change, as for run-ahead: put back after them)
+        static std::vector<uint8_t> now;
+        now.clear();
+        {
+            satrecomp::Archive ar(now, true);
+            StateOf(*this, ar);
+        }
+        static std::optional<satrecomp::video::Renderer> nowRenderer;
+        nowRenderer = *videoRenderer;
+        satrecomp::KeepDispatcher(kNowSlot);
+        const uint16_t pads[2] = {g_between.pads[0], g_between.pads[1]};
+        satrecomp::SetRunningAhead(true); // (no sound comes out of them, nor anything else that happens once)
+        g_between.running = true;
+        for (uint64_t n = 1; n < shown && drawings.size() < kBetweenMost; n++) {
+            {
+                satrecomp::Archive ar(g_between.state, false);
+                StateOf(*this, ar);
+            }
+            *videoRenderer = *g_between.renderer;
+            videoRenderer->SetDrawingOnly(true); // (the VDP1's drawing is all that is wanted of these frames)
+            satrecomp::PutDispatcherBack(g_between.slot);
+            satrecomp::SetBetweenFraction(static_cast<double>(n) / static_cast<double>(shown));
+            for (uint64_t f = first; f <= drawnIn; f++) {
+                g_between.pads[0] = g_between.framePads[f % 8][0];
+                g_between.pads[1] = g_between.framePads[f % 8][1];
+                satrecomp::SetFrameNumber(f);
+                SetWideSplitsOn();
+                if (f == drawnIn) {
+                    saturn->RunToDraw(); // (as far as the drawing)
+                    break;
+                }
+                saturn->RunFrame();
+                if (game.frame) {
+                    game.frame();
+                }
+            }
+            satrecomp::video::Drawing drawing;
+            if (!videoRenderer->TakeDrawing(drawing)) {
+                break;
+            }
+            drawings.push_back(std::move(drawing));
+        }
+        satrecomp::SetBetweenFraction(-1);
+        {
+            satrecomp::Archive ar(now, false);
+            StateOf(*this, ar);
+        }
+        *videoRenderer = *nowRenderer;
+        satrecomp::PutDispatcherBack(kNowSlot);
+        satrecomp::SetRunningAhead(false);
+        satrecomp::SetFrameNumber(frame);
+        g_between.running = false;
+        g_between.pads[0] = pads[0];
+        g_between.pads[1] = pads[1];
+    }
+    if (gpu) {
+        gpu->SetDrawings(std::move(drawings));
+    }
+    // (the next picture's frames start where this frame did)
+    std::swap(g_between.state, g_between.next);
+    std::swap(g_between.renderer, g_between.nextRenderer);
+    std::swap(g_between.slot, g_between.nextSlot);
+    g_between.frame = drawnIn;
+    g_between.loads = satrecomp::StateLoads();
+    g_between.held = true;
 }
 
 void Port::ApplyWidescreen(bool on) {

@@ -922,7 +922,7 @@ int RunWindowed(Port &port) {
         // screen that shows that many pictures a second (within a hundredth: 120 Hz for one in between), each
         // picture waits for its refresh and the screen sets the pace, the game with it and the sound at the
         // game's speed. (The screen's rate is asked for twice a second: the window may be moved to another.)
-        const uint32_t smooth = port.gpu && !shaded && !syncScreen ? static_cast<uint32_t>(std::max(satrecomp::FeatureValue("smooth_motion"), 0)) : 0;
+        const uint32_t smooth = port.gpu && !shaded && !syncScreen ? port.SmoothPerFrame() : 0;
         static double screenRate = 0;
         static uint64_t screenAsked = 0;
         if (smooth && (screenAsked == 0 || SDL_GetTicksNS() - screenAsked > 500'000'000ull)) {

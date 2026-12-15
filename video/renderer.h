@@ -131,6 +131,23 @@ public:
     void SetBetween(uint32 pictures) {
         m_between = pictures;
     }
+    // Only the VDP1's drawings, while on: no scroll screens, nor a frame made of them (frames whose drawing alone
+    // is wanted, TakeDrawing: the port's in-between runs; nothing is shown of them)
+    void SetDrawingOnly(bool on) {
+        m_drawingOnly = on;
+    }
+    // The VDP1's last drawing in the frame being put together (for a picture drawn apart from the frames shown:
+    // the port's in-between runs). False if it has none so far.
+    bool TakeDrawing(Drawing &drawing) const {
+        for (auto event = m_frame.events.rbegin(); event != m_frame.events.rend(); ++event) {
+            if (event->kind == Vdp1Event::Kind::Draw) {
+                drawing.quads.assign(m_frame.quads.begin() + event->firstQuad, m_frame.quads.begin() + event->firstQuad + event->quadCount);
+                drawing.vram = m_frame.vram[event->vram];
+                return true;
+            }
+        }
+        return false;
+    }
     static constexpr uint32 kMotionMark = 0x7E;
     static constexpr int kMotionMost = 32;
     void SetGpuFloor(bool on) {
@@ -284,6 +301,7 @@ private:
     // per row where each scroll screen's line started in its map (11.8 fixed point) in this frame and the one
     // before (on: the screen was drawn there), and its last movements.
     uint32 m_between = 0;
+    bool m_drawingOnly = false;
     struct Track {
         uint32 name = 0, nth = 0;
         uint32 draw = 0;                                 // the drawing it was last in

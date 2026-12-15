@@ -160,6 +160,18 @@ struct Game {
     // The game's free camera is on now and takes the look keys (Look): O is then its key, not the frame step's.
     // Not given: never.
     bool (*lookOn)() = nullptr;
+    // Smooth motion drawn by the game itself (the port's "smooth_motion" for such a game: 60 to 240 pictures a
+    // second; docs/VIDEO.md, In-between pictures). For a game whose picture is its 3D seen by a camera and that
+    // makes a picture every other frame or so: a picture between two of the game's is the game's own drawing
+    // done again with the camera part of the way. After a frame in which the VDP1 drew a new picture, the port
+    // asks this whether to make pictures between it and the one before (false: none, as where the camera has not
+    // moved or has jumped). Then for each it runs the frames that made it again, from a copy of the machine as
+    // the one before was drawn, as far as the drawing, with BetweenFraction() saying how far (an in-between run,
+    // put back after). The game's sources put the camera that far from where the picture before had it when the
+    // game makes its view (FrameNumber says which of the frames that count is being run again: the camera the
+    // game made in it is the one to go to), and what the VDP1 draws then is that picture. The game goes on as
+    // if none of this had happened. Not given: the port offers none of this.
+    bool (*betweenRuns)() = nullptr;
 };
 // Filled in by RegisterGame (lift.h)
 Game &TheGame();
@@ -216,6 +228,14 @@ constexpr uint32_t MotionName(uint32_t id) {
 // Run-ahead (the port's "run_ahead" feature) is running frames that will be taken back: the game's sources
 // skip what must happen once (writing a file, keeping what is not part of their save state)
 bool RunningAhead();
+// In an in-between run (Game::betweenRuns): how far the picture drawn is from the picture before to the game's
+// new one (more than 0, less than 1). -1 otherwise. An in-between run is also running ahead (RunningAhead).
+double BetweenFraction();
+void SetBetweenFraction(double t);
+// The frame being run, counting from the start (the port's count; a frame run again, in run-ahead or an
+// in-between run, has its own number again)
+uint64_t FrameNumber();
+void SetFrameNumber(uint64_t frame);
 void SetRunningAhead(bool on);
 // Where a game's sources may write a file of their own for the player (a table to read outside the game):
 // `name` in the folder settings.ini is in. Empty when the game was started without one.

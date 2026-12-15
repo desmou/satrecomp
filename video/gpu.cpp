@@ -366,6 +366,7 @@ bool Gpu::Prepare(const Frame &frame) {
             Release(pair[1]);
         }
         m_betweenBack = m_betweenShown = 0;
+        m_drawnBack = m_drawnShown = 0;
         SDL_GPUCommandBuffer *cmd = SDL_AcquireGPUCommandBuffer(m_device);
         for (auto *&texture : m_sprites) {
             Release(texture);
@@ -410,8 +411,11 @@ bool Gpu::Prepare(const Frame &frame) {
             Release(texture);
         }
     }
-    // In-between pictures: what they need, of the sizes above
+    // In-between pictures: what they need, of the sizes above (the game's own: a pair for each drawing, an output
+    // for each shown before a frame's own picture)
     const uint32_t between = std::min(frame.between, kMostBetween);
+    const uint32_t pairs = m_gameDrawn ? std::min(static_cast<uint32_t>(m_drawings.size()), kMostBetween) : between;
+    const uint32_t outputs = m_gameDrawn ? m_drawnPerFrame : between;
     if (between && !m_layersBefore[0]) {
         for (auto *&texture : m_layersBefore) {
             texture = Texture(SDL_GPU_TEXTUREFORMAT_R8G8B8A8_UNORM, m_layerWidth, m_layerHeight, false);
@@ -420,11 +424,11 @@ bool Gpu::Prepare(const Frame &frame) {
             }
         }
     }
-    for (uint32_t i = 0; i < between; i++) {
-        if (!m_betweenOutput[i]) {
+    for (uint32_t i = 0; i < std::max(pairs, outputs); i++) {
+        if (i < outputs && !m_betweenOutput[i]) {
             m_betweenOutput[i] = Texture(SDL_GPU_TEXTUREFORMAT_R8G8B8A8_UNORM, m_outputWidth, m_outputHeight, true);
         }
-        if (!m_betweenSprites[i][0]) {
+        if (i < pairs && !m_betweenSprites[i][0]) {
             SDL_GPUCommandBuffer *cmd = SDL_AcquireGPUCommandBuffer(m_device);
             for (auto *&texture : m_betweenSprites[i]) {
                 texture = Texture(SDL_GPU_TEXTUREFORMAT_R16_UINT, m_spriteWidth * m_scale, m_spriteHeight * m_scale, true);
@@ -441,8 +445,10 @@ bool Gpu::Prepare(const Frame &frame) {
             SDL_SubmitGPUCommandBuffer(cmd);
             m_betweenBack = std::min(m_betweenBack, i);
             m_betweenShown = std::min(m_betweenShown, i);
+            m_drawnBack = std::min(m_drawnBack, i);
+            m_drawnShown = std::min(m_drawnShown, i);
         }
-        if (!m_betweenOutput[i]) {
+        if (i < outputs && !m_betweenOutput[i]) {
             return false;
         }
     }
@@ -464,6 +470,7 @@ void Gpu::Draw(const Frame &frame) {
             SDL_EndGPURenderPass(SDL_BeginGPURenderPass(clear, &target, 1, nullptr));
         }
         SDL_SubmitGPUCommandBuffer(clear);
+        m_drawnBack = m_drawnShown = 0; // (the pairs hold another moment's too)
     }
     // In-between pictures: `between` of them, each with a set of the quads of its own, moved; they can be made
     // when there are the layers of a frame before to go by
@@ -471,7 +478,26 @@ void Gpu::Draw(const Frame &frame) {
     const bool tween = between && m_layersHeld && frame.layerMotion;
     const uint32_t quadCount = static_cast<uint32_t>(frame.quads.size());
     const uint32_t layerBytes = frame.width * frame.height * 4;
-    const uint32_t vertexBytes = static_cast<uint32_t>(quadCount * 6 * sizeof(Vertex)) * (1 + between);
+    // ... or those the game drew itself, of the picture the VDP1 drew last (SetDrawings): a set of quads each,
+    // after those (each with a pair of its own: as many as there are)
+    std::vector<Drawing> drawings;
+    if (m_gameDrawn) {
+        drawings = std::move(m_drawings);
+        for (uint32_t i = 0; i < drawings.size(); i++) {
+            if (i >= kMostBetween || !m_betweenSprites[i][0]) {
+                drawings.resize(i);
+                break;
+            }
+        }
+    }
+    m_drawings.clear();
+    std::vector<uint32_t> drawnFirst; // (where each drawing's quads start among the vertices, in quads)
+    uint32_t allQuads = quadCount * (1 + between);
+    for (const Drawing &drawing : drawings) {
+        drawnFirst.push_back(allQuads);
+        allQuads += static_cast<uint32_t>(drawing.quads.size());
+    }
+    const uint32_t vertexBytes = static_cast<uint32_t>(allQuads * 6 * sizeof(Vertex));
     const uint32_t vramBytes = kVramWidth * kVramHeight;
     const uint32_t backRows = std::min<uint32_t>(frame.height, 512);
 
@@ -486,6 +512,10 @@ void Gpu::Draw(const Frame &frame) {
     std::vector<uint32_t> vramAt;
     for (size_t i = 0; i < frame.vram.size(); i++) {
         vramAt.push_back(reserve(vramBytes));
+    }
+    std::vector<uint32_t> drawnVramAt;
+    for (size_t i = 0; i < drawings.size(); i++) {
+        drawnVramAt.push_back(reserve(vramBytes));
     }
     uint32_t layerAt[5];
     for (uint32_t &at : layerAt) {
@@ -525,9 +555,8 @@ void Gpu::Draw(const Frame &frame) {
     // Each quad as the rectangle around it (two triangles), no further than its clipping rectangle. Then the
     // quads again for each in-between picture, with that much of their motion still to go.
     auto *vertex = reinterpret_cast<Vertex *>(bytes + vertexAt);
-    for (uint32_t set = 0; set <= between; set++) {
-        const float toGo = set == 0 ? 0.0f : 1.0f - static_cast<float>(set) / static_cast<float>(between + 1);
-        for (const Quad &original : frame.quads) {
+    const auto vertices = [&](const Quad &original, float toGo) {
+        {
             Quad quad = original;
             for (auto &corner : quad.corner) {
                 corner[0] += quad.offset[0] - toGo * quad.motion[0];
@@ -563,9 +592,23 @@ void Gpu::Draw(const Frame &frame) {
                 *vertex++ = v;
             }
         }
+    };
+    for (uint32_t set = 0; set <= between; set++) {
+        const float toGo = set == 0 ? 0.0f : 1.0f - static_cast<float>(set) / static_cast<float>(between + 1);
+        for (const Quad &original : frame.quads) {
+            vertices(original, toGo);
+        }
+    }
+    for (const Drawing &drawing : drawings) {
+        for (const Quad &quad : drawing.quads) {
+            vertices(quad, 0.0f);
+        }
     }
     for (size_t i = 0; i < frame.vram.size(); i++) {
         memcpy(bytes + vramAt[i], frame.vram[i].data(), std::min<size_t>(vramBytes, frame.vram[i].size()));
+    }
+    for (size_t i = 0; i < drawings.size(); i++) {
+        memcpy(bytes + drawnVramAt[i], drawings[i].vram.data(), std::min<size_t>(vramBytes, drawings[i].vram.size()));
     }
     for (int i = 0; i < 5; i++) {
         memcpy(bytes + layerAt[i], frame.layers[i], layerBytes);
@@ -637,6 +680,33 @@ void Gpu::Draw(const Frame &frame) {
     const float fragmentUniforms[4] = {static_cast<float>(m_scale), 0, 0, 0};
     // (the in-between pictures' framebuffers get all of it too, from their sets of the quads; with none
     // wanted they are left, and no longer hold what the VDP1's own do)
+    const auto drawQuads = [&](SDL_GPUTexture *texture, uint32_t first, uint32_t count) {
+        SDL_GPUColorTargetInfo target{};
+        target.texture = texture;
+        target.load_op = SDL_GPU_LOADOP_LOAD;
+        target.store_op = SDL_GPU_STOREOP_STORE;
+        SDL_GPURenderPass *pass = SDL_BeginGPURenderPass(cmd, &target, 1, nullptr);
+        SDL_BindGPUGraphicsPipeline(pass, m_quadPipeline);
+        const SDL_GPUBufferBinding binding{m_vertices, 0};
+        SDL_BindGPUVertexBuffers(pass, 0, &binding, 1);
+        const SDL_GPUTextureSamplerBinding sampler{m_vram, m_nearest};
+        SDL_BindGPUFragmentSamplers(pass, 0, &sampler, 1);
+        SDL_PushGPUVertexUniformData(cmd, 0, vertexUniforms, sizeof(vertexUniforms));
+        SDL_PushGPUFragmentUniformData(cmd, 0, fragmentUniforms, sizeof(fragmentUniforms));
+        SDL_DrawGPUPrimitives(pass, count * 6, 1, first * 6, 0);
+        SDL_EndGPURenderPass(pass);
+    };
+    // (the pictures the game drew itself: each in its pair's back framebuffer, before anything else of the frame
+    // as the swap that shows the VDP1's picture is still to come)
+    for (uint32_t i = 0; i < drawings.size(); i++) {
+        SDL_GPUCopyPass *pass = SDL_BeginGPUCopyPass(cmd);
+        uploadTexture(pass, m_vram, drawnVramAt[i], kVramWidth, kVramHeight);
+        SDL_EndGPUCopyPass(pass);
+        drawQuads(m_betweenSprites[i][1], drawnFirst[i], static_cast<uint32_t>(drawings[i].quads.size()));
+    }
+    if (!drawings.empty()) {
+        m_drawnBack = static_cast<uint32_t>(drawings.size()); // (none: what the swap left, none)
+    }
     bool swapped = false;
     for (const Vdp1Event &event : frame.events) {
         if (event.kind == Vdp1Event::Kind::Swap) {
@@ -645,6 +715,9 @@ void Gpu::Draw(const Frame &frame) {
                 std::swap(pair[0], pair[1]);
             }
             m_betweenShown = m_betweenBack;
+            m_drawnShown = m_drawnBack;
+            m_drawnBack = 0;
+            m_drawnFrames = 0;
             swapped = true;
             continue;
         }
@@ -655,25 +728,24 @@ void Gpu::Draw(const Frame &frame) {
             SDL_EndGPUCopyPass(pass);
             m_betweenBack = between;
         }
-        if (!event.quadCount) {
+        if (event.quadCount) {
+            for (uint32_t set = 0; set <= between; set++) {
+                drawQuads(set == 0 ? m_sprites[erase ? 0 : 1] : m_betweenSprites[set - 1][erase ? 0 : 1], set * quadCount + event.firstQuad,
+                          event.quadCount);
+            }
+        }
+        if (!m_gameDrawn) {
             continue;
         }
-        for (uint32_t set = 0; set <= between; set++) {
-            SDL_GPUColorTargetInfo target{};
-            target.texture = set == 0 ? m_sprites[erase ? 0 : 1] : m_betweenSprites[set - 1][erase ? 0 : 1];
-            target.load_op = SDL_GPU_LOADOP_LOAD;
-            target.store_op = SDL_GPU_STOREOP_STORE;
-            SDL_GPURenderPass *pass = SDL_BeginGPURenderPass(cmd, &target, 1, nullptr);
-            SDL_BindGPUGraphicsPipeline(pass, m_quadPipeline);
-            const SDL_GPUBufferBinding binding{m_vertices, 0};
-            SDL_BindGPUVertexBuffers(pass, 0, &binding, 1);
-            const SDL_GPUTextureSamplerBinding sampler{m_vram, m_nearest};
-            SDL_BindGPUFragmentSamplers(pass, 0, &sampler, 1);
-            SDL_PushGPUVertexUniformData(cmd, 0, vertexUniforms, sizeof(vertexUniforms));
-            SDL_PushGPUFragmentUniformData(cmd, 0, fragmentUniforms, sizeof(fragmentUniforms));
-            SDL_DrawGPUPrimitives(pass, event.quadCount * 6, 1, (set * quadCount + event.firstQuad) * 6, 0);
-            SDL_EndGPURenderPass(pass);
+        // (the pictures the game drew itself: an erase in every pair there is)
+        if (erase && event.quadCount) {
+            for (uint32_t i = 0; i < kMostBetween && m_betweenSprites[i][0]; i++) {
+                drawQuads(m_betweenSprites[i][0], event.firstQuad, event.quadCount);
+            }
         }
+    }
+    if (!swapped && m_drawnFrames < 1000) {
+        m_drawnFrames++;
     }
 
     // The picture
@@ -736,13 +808,19 @@ void Gpu::Draw(const Frame &frame) {
         // The in-between pictures, then the frame's own. An in-between picture has the sprite layer from its
         // own framebuffer if that holds what the VDP1's does and came on display this frame: a framebuffer
         // that stays on display has not moved.
-        m_betweenMade = tween ? between : 0;
+        // (Those the game drew itself: the frame's pictures are the next of those on display, after the last the
+        // VDP1's own; nothing else of them has moved.)
+        m_betweenMade = m_gameDrawn ? m_drawnPerFrame : tween ? between : 0;
         for (uint32_t picture = 0; picture <= m_betweenMade; picture++) {
             const bool own = picture == m_betweenMade;
-            const float done = own ? 1.0f : static_cast<float>(picture + 1) / static_cast<float>(between + 1);
+            const float done = own || m_gameDrawn ? 1.0f : static_cast<float>(picture + 1) / static_cast<float>(between + 1);
             uniforms.between[0] = 1.0f - done;
             uniforms.between[1] = done;
             SDL_GPUTexture *sprites = !own && swapped && picture < m_betweenShown ? m_betweenSprites[picture][0] : m_sprites[0];
+            if (m_gameDrawn) {
+                const uint32_t drawn = m_drawnFrames * (m_drawnPerFrame + 1) + picture;
+                sprites = drawn < m_drawnShown ? m_betweenSprites[drawn][0] : m_sprites[0];
+            }
             // (the scroll screens of the frame before: NBG0..NBG3)
             SDL_GPUTexture *const *before = m_layersBefore[0] ? m_layersBefore : m_layers;
             SDL_GPUColorTargetInfo target{};

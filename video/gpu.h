@@ -99,6 +99,21 @@ public:
     uint32_t Betweens() const {
         return m_hudShown || (m_overlayShown && m_overlay) ? 0 : m_betweenMade;
     }
+    // In-between pictures the game drew itself (runtime/game.h, Game::betweenRuns; Port::BetweenRunsAfter): `on`
+    // before each frame while that is how they are made, with how many in-between pictures go before each
+    // frame's own (`perFrame`; the renderer then gives the frames none of its own, Frame::between 0). And after
+    // a frame in which the VDP1 drew a picture: the drawings of the pictures between the one before and that
+    // one, in order. Each goes to the back framebuffer of a pair of its own as the next frame starts (before the
+    // swap that shows the picture), and the pairs get the erases and swaps the VDP1's do. Once the swap has put
+    // that picture on display, the nth picture shown counting from that frame (a frame's in-between pictures
+    // before its own) is the nth of them; after the last, the VDP1's own picture.
+    void SetGameDrawn(bool on, uint32_t perFrame) {
+        m_gameDrawn = on;
+        m_drawnPerFrame = on ? std::min(perFrame, kMostBetween) : 0;
+    }
+    void SetDrawings(std::vector<Drawing> drawings) {
+        m_drawings = std::move(drawings);
+    }
     // One's pixels (RGBA), for tests
     bool ReadBetween(uint32_t index, std::vector<uint32_t> &pixels);
     // A picture to show in place of the one drawn (the game's with a menu over it, while the game stands
@@ -168,7 +183,9 @@ private:
     // In-between pictures. For each, a pair of framebuffers that get all of the VDP1's work the real pair gets,
     // its quads that much of their motion back, and an output; the layers of the frame before (and whether
     // m_layers holds a frame's, to become them); how far each layer has moved, per row.
-    static constexpr uint32_t kMostBetween = 3;
+    // (up to 3 a frame; the pictures a game draws itself are up to 7 of each picture of its own, one every other
+    // frame at 240 a second)
+    static constexpr uint32_t kMostBetween = 7;
     SDL_GPUTexture *m_betweenSprites[kMostBetween][2] = {};
     SDL_GPUTexture *m_betweenOutput[kMostBetween] = {};
     SDL_GPUTexture *m_layersBefore[5] = {};
@@ -181,6 +198,13 @@ private:
     SDL_GPUTexture *m_keptBetween[kMostBetween][2] = {};
     bool m_keptBetweenHeld[kMostBetween] = {};
     uint32_t m_keptBetweenBack = 0, m_keptBetweenShown = 0;
+    // (SetGameDrawn, SetDrawings: the drawings for the next frame; how many of the pairs hold drawings of the
+    // picture in the framebuffer drawn to and in the one on display; how many frames that one has been on
+    // display, less one)
+    bool m_gameDrawn = false;
+    uint32_t m_drawnPerFrame = 0;
+    std::vector<Drawing> m_drawings;
+    uint32_t m_drawnBack = 0, m_drawnShown = 0, m_drawnFrames = 0;
     SDL_GPUBuffer *m_vertices = nullptr;
     SDL_GPUTransferBuffer *m_transfer = nullptr, *m_download = nullptr;
     uint32_t m_vertexCapacity = 0, m_transferCapacity = 0, m_downloadCapacity = 0;

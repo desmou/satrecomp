@@ -35,6 +35,13 @@ enum : uint16_t {
     kQuadOddColumns = 16, // when shrinking at high speed, the odd texture columns are the ones used
 };
 
+// A drawing of the VDP1's made apart from the frames shown: its quads, with the video memory they refer to (an
+// in-between picture the game drew itself, Gpu::SetDrawings)
+struct Drawing {
+    std::vector<Quad> quads;
+    std::vector<uint8_t> vram; // 512 KiB
+};
+
 struct Vdp1Event {
     enum class Kind { Erase, Swap, Draw } kind;
     uint32_t firstQuad = 0, quadCount = 0; // Erase: one quad; Draw: the commands of a frame

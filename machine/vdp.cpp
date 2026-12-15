@@ -334,6 +334,7 @@ void Machine::Vdp1Draw() {
         address = target & 0x7FFE0;
     }
     m_video->EndDrawing();
+    m_vdp1Drawings++;
     if (ended) {
         v.drawEndDue = m_now + 2000 + commands * 64;
     }
