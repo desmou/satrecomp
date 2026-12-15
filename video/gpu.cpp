@@ -718,6 +718,7 @@ void Gpu::Draw(const Frame &frame) {
             m_drawnShown = m_drawnBack;
             m_drawnBack = 0;
             m_drawnFrames = 0;
+            m_ownPending = true;
             swapped = true;
             continue;
         }
@@ -817,9 +818,22 @@ void Gpu::Draw(const Frame &frame) {
             uniforms.between[0] = 1.0f - done;
             uniforms.between[1] = done;
             SDL_GPUTexture *sprites = !own && swapped && picture < m_betweenShown ? m_betweenSprites[picture][0] : m_sprites[0];
+            // (a new picture: one in between, or the first to show the VDP1's picture since the swap)
+            bool fresh = !own;
             if (m_gameDrawn) {
                 const uint32_t drawn = m_drawnFrames * (m_drawnPerFrame + 1) + picture;
                 sprites = drawn < m_drawnShown ? m_betweenSprites[drawn][0] : m_sprites[0];
+                fresh = drawn < m_drawnShown;
+            }
+            if (sprites == m_sprites[0] && (own || m_gameDrawn)) {
+                fresh = m_ownPending;
+                m_ownPending = false;
+            }
+            if (own) {
+                m_ownNew = fresh;
+            } else {
+                m_betweenNew[picture] = fresh;
+                m_betweenHud[picture] = false;
             }
             // (the scroll screens of the frame before: NBG0..NBG3)
             SDL_GPUTexture *const *before = m_layersBefore[0] ? m_layersBefore : m_layers;
@@ -1041,6 +1055,31 @@ void Gpu::ApplyHud() {
         SDL_DrawGPUPrimitives(pass, 3, 1, 0, 0);
         SDL_EndGPURenderPass(pass);
     }
+    SDL_SubmitGPUCommandBuffer(cmd);
+}
+
+void Gpu::CountShown(int between) {
+    bool &isNew = between >= 0 && static_cast<uint32_t>(between) < Betweens() ? m_betweenNew[between] : m_ownNew;
+    m_newShown += isNew ? 1 : 0;
+    isNew = false; // (the same picture shown again is not new)
+}
+
+void Gpu::ApplyHudBetween(uint32_t index) {
+    if (index >= kMostBetween || !m_betweenOutput[index] || !m_hudPipeline || !m_hudShown || !m_hud || m_betweenHud[index]) {
+        return;
+    }
+    m_betweenHud[index] = true;
+    SDL_GPUCommandBuffer *cmd = SDL_AcquireGPUCommandBuffer(m_device);
+    SDL_GPUColorTargetInfo target{};
+    target.texture = m_betweenOutput[index];
+    target.load_op = SDL_GPU_LOADOP_LOAD;
+    target.store_op = SDL_GPU_STOREOP_STORE;
+    SDL_GPURenderPass *pass = SDL_BeginGPURenderPass(cmd, &target, 1, nullptr);
+    SDL_BindGPUGraphicsPipeline(pass, m_hudPipeline);
+    const SDL_GPUTextureSamplerBinding sampler{m_hud, m_linear};
+    SDL_BindGPUFragmentSamplers(pass, 0, &sampler, 1);
+    SDL_DrawGPUPrimitives(pass, 3, 1, 0, 0);
+    SDL_EndGPURenderPass(pass);
     SDL_SubmitGPUCommandBuffer(cmd);
 }
 
@@ -1291,11 +1330,15 @@ void Gpu::SizeFor(int width, int height) {
 }
 
 void Gpu::Present(SDL_Window *window, int between) {
+    const bool inBetween = between >= 0 && static_cast<uint32_t>(between) < Betweens() && m_betweenOutput[between];
     if (!(m_overlayShown && m_overlay)) {
         ApplyHud();
+        if (inBetween) {
+            ApplyHudBetween(static_cast<uint32_t>(between));
+        }
+        CountShown(inBetween ? between : -1);
     }
-    SDL_GPUTexture *const picture =
-        between >= 0 && static_cast<uint32_t>(between) < Betweens() && m_betweenOutput[between] ? m_betweenOutput[between] : m_output;
+    SDL_GPUTexture *const picture = inBetween ? m_betweenOutput[between] : m_output;
     SDL_GPUCommandBuffer *cmd = SDL_AcquireGPUCommandBuffer(m_device);
     SDL_GPUTexture *swapchain = nullptr;
     Uint32 width = 0, height = 0;

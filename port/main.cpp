@@ -152,7 +152,7 @@ static void RegisterPortFeatures() {
                                  "put part of the way back in them, so that scrolling goes in steps half (a third, a quarter) as "
                                  "large. The game itself runs as ever. Where the screen's rate is that many, the pictures keep "
                                  "time with the screen (the game a fraction of a percent faster or slower for it). Needs high "
-                                 "resolution; a readout or the menu on the picture stops it while it shows.",
+                                 "resolution; the menu on the picture stops it while it shows.",
                                  0, {"Off", "120 a second", "180 a second", "240 a second"}});
     } else if (game.betweenRuns) {
         // (a game that draws its in-between pictures itself: Port::BetweenRunsBefore, BetweenRunsAfter. They can
@@ -164,10 +164,19 @@ static void RegisterPortFeatures() {
                                  "own rate, and the game itself runs as ever. The newest picture is shown a frame (1/60 s) later. "
                                  "Each picture in between is the game's frames run again, which takes the computer time: 120 "
                                  "needs a fast one. Where the screen's rate is that many, the pictures keep time with the "
-                                 "screen. Needs high resolution; not with run-ahead; a readout or the menu on the picture stops "
-                                 "it while it shows.",
+                                 "screen. Needs high resolution; not with run-ahead; the menu on the picture stops it while it "
+                                 "shows.",
                                  0, {"Off", "60 a second", "120 a second"}});
     }
+    // (fps_counter: port/frontend_sdl.cpp counts, port/hud.h SetHudCounter draws)
+    game.features.push_back({"fps_counter", "Display", "FPS counter",
+                             "Rates over the last second in the picture's top left corner. FPS (amber): pictures sent to "
+                             "the screen. GAME (green): the Saturn's frames run, 60 at full speed. NEW (blue, with the GPU "
+                             "renderer): how many of the pictures sent were new ones of the sprites and polygons, the "
+                             "game's own and smooth motion's in-between ones (a game that draws 30 a second: 30 without "
+                             "smooth motion, 60 or 120 with it while the camera moves). What the scroll screens alone "
+                             "change (a film, say) is not counted as new.",
+                             0, {"Off", "On"}});
     // (display_shader: Port::ShaderPreset, shading.h; the presets are in shaders/ beside the program, kShaderPresets,
     // made with librashader by tools/librashader.sh)
     game.features.push_back({"display_shader", "Display", "Shader",

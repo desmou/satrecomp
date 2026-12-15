@@ -25,6 +25,7 @@
 #include <algorithm>
 #include <cmath>
 #include <condition_variable>
+#include <deque>
 #include <functional>
 #include <mutex>
 #include <string>
@@ -267,7 +268,8 @@ int RunWindowed(Port &port) {
     //   SATRECOMP_WINDOW_HIDDEN=1          the window is made but not shown, and the program stays in the background
     //   SATRECOMP_WINDOW_KEYS=PASS:KEY,... on that pass of the loop below the key goes down as from the keyboard
     //                                      (F1 to F12, ESC, MINUS, EQUALS, P, O); or SHOT=path, the picture as it was
-    //                                      last shown (the menu's, while it is open); or FEATURE=name=value, as the menu would set it; or
+    //                                      last shown (the menu's, while it is open); or BETWEEN=path, the first in-between
+    //                                      picture of the frame before, as it was shown; or FEATURE=name=value, as the menu would set it; or
     //                                      MOUSE=XxY, CLICK=XxY, RIGHT=XxY: the mouse moved there (the window's points),
     //                                      and its left or right button pressed; or QUIT. With SATRECOMP_TOUCH_MOUSE set
     //                                      the mouse is a finger: DOWN=XxY, DRAG=XxY, UP=XxY; and TOUCHSHOT=path is the
@@ -773,6 +775,7 @@ int RunWindowed(Port &port) {
     const bool speedLog = getenv("SATRECOMP_SPEED_LOG") != nullptr;
 #endif
     uint64_t speedFrom = SDL_GetTicksNS(), speedPass = speedFrom, speedLongest = 0, speedFrame = 0;
+    uint64_t picturesShown = 0; // (sent to the screen: for the FPS counter)
     uint64_t nextFrame = SDL_GetTicksNS();
     bool running = true;
     // The CRT picture (the menu's command: recomp-common's crt_picture.h): a test grid in place of the game, which
@@ -1071,6 +1074,12 @@ int RunWindowed(Port &port) {
                     WritePng(step.what.substr(5).c_str(), drawn.data(), static_cast<uint32_t>(drawnWidth), static_cast<uint32_t>(drawnHeight));
                 } else {
                     port.SaveShot(step.what.substr(5));
+                }
+            } else if (step.what.rfind("BETWEEN=", 0) == 0) {
+                // (the first in-between picture of the frame drawn last, as it was shown: with the readout)
+                std::vector<uint32_t> between;
+                if (port.gpu && port.gpu->ReadBetween(0, between)) {
+                    WritePng(step.what.substr(8).c_str(), between.data(), port.gpu->OutputWidth(), port.gpu->OutputHeight());
                 }
             }
             for (const auto &key : kKeys) {
@@ -1478,6 +1487,8 @@ int RunWindowed(Port &port) {
                 } else if (port.gpu->ReadShown(shadedPixels)) {
                     showShaded(shadedPixels.data(), port.gpu->OutputWidth(), port.gpu->OutputHeight(), true);
                 }
+                port.gpu->CountShown();
+                picturesShown++;
             } else {
                 // In-between pictures (the Display page's Smooth motion; video/gpu.h, Betweens): they go up before the
                 // frame's own. Not in time with the screen (its rate is another): the first a set time after the
@@ -1492,6 +1503,7 @@ int RunWindowed(Port &port) {
                 const uint64_t apart = static_cast<uint64_t>(frameNs) / (smooth + 1);
                 const auto up = [&](int between) {
                     port.gpu->Present(window, between);
+                    picturesShown++;
                     if (presentLog) {
                         // (SATRECOMP_PRESENT_LOG=1: how far apart the pictures went up, every 600 of them)
                         const uint64_t now = SDL_GetTicksNS();
@@ -1589,6 +1601,47 @@ int RunWindowed(Port &port) {
                 }
             } else {
                 showSoftware();
+            }
+            picturesShown++;
+        }
+
+        // The FPS counter (the Display page's; port/hud.h, SetHudCounter): over the last second, the pictures sent
+        // to the screen, the frames run and how many of the pictures were new (video/gpu.h, NewPicturesShown: with
+        // the GPU renderer), written four times a second so that they can be read
+        {
+            struct Sample {
+                uint64_t at, shown, frames, fresh;
+            };
+            static std::deque<Sample> samples;
+            static uint64_t writtenAt = 0;
+            if (satrecomp::FeatureValue("fps_counter") > 0) {
+                const uint64_t now = SDL_GetTicksNS();
+                if (!samples.empty() && now - samples.back().at > 250'000'000ull) {
+                    samples.clear(); // (the game stood still under the menu: counted again from now)
+                }
+                samples.push_back({now, picturesShown, port.frame, port.gpu ? port.gpu->NewPicturesShown() : 0});
+                while (samples.size() > 2 && samples[1].at + 1'000'000'000ull <= now) {
+                    samples.pop_front();
+                }
+                const Sample &from = samples.front(), &to = samples.back();
+                if (now - writtenAt >= 250'000'000ull && to.at - from.at >= 200'000'000ull) {
+                    writtenAt = now;
+                    const double seconds = static_cast<double>(to.at - from.at) / 1e9;
+                    const auto rate = [&](uint64_t before, uint64_t after) { return std::min(static_cast<double>(after - before) / seconds, 9999.0); };
+                    char text[3][32];
+                    snprintf(text[0], sizeof(text[0]), "%.1f FPS", rate(from.shown, to.shown));
+                    snprintf(text[1], sizeof(text[1]), "GAME %.1f", rate(from.frames, to.frames));
+                    snprintf(text[2], sizeof(text[2]), "NEW %.1f", rate(from.fresh, to.fresh));
+                    std::vector<HudCounterLine> lines{{text[0], 0xFFB400}, {text[1], 0x40DC60}};
+                    if (port.gpu) {
+                        lines.push_back({text[2], 0x60C0FF});
+                    }
+                    SetHudCounter(std::move(lines));
+                }
+            } else if (!samples.empty()) {
+                samples.clear();
+                writtenAt = 0;
+                SetHudCounter({});
             }
         }
 

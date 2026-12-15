@@ -13,12 +13,13 @@ namespace port {
 
 namespace {
     std::string g_note;
+    std::vector<HudCounterLine> g_counter;
     uint64_t g_noteSerial = 0;
 
     struct Rgba {
         uint8_t r, g, b, a;
     };
-    constexpr Rgba kPanel{20, 22, 30, 215}, kWhite{255, 255, 255, 255};
+    constexpr Rgba kPanel{20, 22, 30, 215}, kWhite{255, 255, 255, 255}, kCounterPanel{0, 0, 0, 153};
 
     // A picture drawn on with alpha (what is under may itself be see-through)
     struct Layer {
@@ -82,11 +83,17 @@ void SetHudNote(const std::string &text) {
         g_noteSerial++;
     }
 }
+void SetHudCounter(std::vector<HudCounterLine> lines) {
+    if (lines != g_counter) {
+        g_counter = std::move(lines);
+        g_noteSerial++;
+    }
+}
 uint64_t HudShownSerial() {
     return satrecomp::HudSerial() + g_noteSerial;
 }
 bool HudShows() {
-    return !g_note.empty() || !satrecomp::Hud().empty() || !satrecomp::HudCircles().empty() || satrecomp::TheHudDiagram().width > 0;
+    return !g_note.empty() || !g_counter.empty() || !satrecomp::Hud().empty() || !satrecomp::HudCircles().empty() || satrecomp::TheHudDiagram().width > 0;
 }
 
 void DrawHud(uint32_t *pixels, int width, int height) {
@@ -113,6 +120,23 @@ void DrawHud(uint32_t *pixels, int width, int height) {
         for (const satrecomp::HudCircle &circle : diagram.circles) {
             layer.Circle(static_cast<float>(left) + circle.x * sx, static_cast<float>(top + diagramHeight) - circle.y * sy, std::max(circle.radius * sx, 1.0f), thin, circle.filled,
                          {circle.r, circle.g, circle.b, 255}, left, top, left + diagramWidth, top + diagramHeight);
+        }
+    }
+
+    // The FPS counter, in the top left corner on a panel of its own (a dot of its letters a pixel of a 360-line
+    // picture: small, and still whole dots)
+    if (!g_counter.empty()) {
+        const float c = std::max(std::floor(static_cast<float>(height) / 360.0f), 1.0f);
+        float textWidth = 0;
+        for (const HudCounterLine &line : g_counter) {
+            textWidth = std::max(textWidth, recomp::text::TextWidth(line.text.c_str(), c));
+        }
+        const float margin = 4 * c, pad = 3 * c, pitch = 9 * c;
+        layer.Rect(margin, margin, textWidth + 2 * pad - c, static_cast<float>(g_counter.size()) * pitch + 2 * pad - c, kCounterPanel);
+        for (size_t i = 0; i < g_counter.size(); i++) {
+            const uint32_t rgb = g_counter[i].rgb;
+            const Rgba colour{static_cast<uint8_t>(rgb >> 16), static_cast<uint8_t>(rgb >> 8), static_cast<uint8_t>(rgb), 255};
+            layer.Text(margin + pad, margin + pad + static_cast<float>(i) * pitch, c, colour, g_counter[i].text);
         }
     }
 

@@ -94,11 +94,20 @@ public:
     // Shows the picture in a window, as SetFit says. `between`: one of the in-between pictures of the frame drawn
     // last in its place (0 the first, up to Betweens() less one; they come before the frame's own picture).
     void Present(SDL_Window *window, int between = -1);
-    // In-between pictures (Frame::between): how many there are of the frame drawn last. None while a readout
-    // shows (it is blended onto the frame's own picture only), nor of a frame with nothing to go by before it.
+    // In-between pictures (Frame::between): how many there are of the frame drawn last. None while a picture is
+    // shown in place of the drawn one (SetOverlay: the menu), nor of a frame with nothing to go by before it. (A
+    // readout goes onto each as it is shown, as onto the frame's own.)
     uint32_t Betweens() const {
-        return m_hudShown || (m_overlayShown && m_overlay) ? 0 : m_betweenMade;
+        return m_overlayShown && m_overlay ? 0 : m_betweenMade;
     }
+    // How many of the pictures shown were new ones: an in-between picture, or the VDP1's picture the first time
+    // it is shown after the swap that put it on display (what the VDP2 alone changes is not counted). Counted
+    // up from the start; for the FPS counter (port/frontend_sdl.cpp). Present counts each picture it shows; one
+    // shown another way (read back and drawn through a shader) is counted by CountShown.
+    uint64_t NewPicturesShown() const {
+        return m_newShown;
+    }
+    void CountShown(int between = -1);
     // In-between pictures the game drew itself (runtime/game.h, Game::betweenRuns; Port::BetweenRunsAfter): `on`
     // before each frame while that is how they are made, with how many in-between pictures go before each
     // frame's own (`perFrame`; the renderer then gives the frames none of its own, Frame::between 0). And after
@@ -114,7 +123,7 @@ public:
     void SetDrawings(std::vector<Drawing> drawings) {
         m_drawings = std::move(drawings);
     }
-    // One's pixels (RGBA), for tests
+    // One's pixels (RGBA), for tests: the game's picture alone, or once it has been shown, with the readout
     bool ReadBetween(uint32_t index, std::vector<uint32_t> &pixels);
     // A picture to show in place of the one drawn (the game's with a menu over it, while the game stands
     // still): 32-bit pixels, red in the low byte. ClearOverlay: the drawn picture again.
@@ -158,6 +167,8 @@ private:
     // Puts pixels into a texture (made again at that size if it is not)
     bool Upload(SDL_GPUTexture *&texture, uint32_t &textureWidth, uint32_t &textureHeight, const uint32_t *pixels, uint32_t width, uint32_t height);
     void ApplyHud();
+    // (the readout onto an in-between picture, once each time it is made: m_betweenHud)
+    void ApplyHudBetween(uint32_t index);
     SDL_GPUGraphicsPipeline *m_hudPipeline = nullptr;
     SDL_GPUSampler *m_linear = nullptr;
     SDL_GPUTexture *m_hud = nullptr;
@@ -194,6 +205,11 @@ private:
     // (how many of the pairs hold what the VDP1's own pair does: in the framebuffer drawn to, in the one on display)
     uint32_t m_betweenBack = 0, m_betweenShown = 0;
     uint32_t m_betweenMade = 0; // in-between pictures of the frame drawn last
+    bool m_betweenHud[kMostBetween] = {}; // (the readout is on it)
+    // (NewPicturesShown: whether each picture of the frame drawn last is a new one not yet shown; whether the
+    // VDP1's picture on display is still to be shown for the first time; the count)
+    bool m_betweenNew[kMostBetween] = {}, m_ownNew = false, m_ownPending = false;
+    uint64_t m_newShown = 0;
     // (KeepSprites)
     SDL_GPUTexture *m_keptBetween[kMostBetween][2] = {};
     bool m_keptBetweenHeld[kMostBetween] = {};
