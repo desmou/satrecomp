@@ -204,6 +204,7 @@ void Machine::CdCommand() {
         break;
     }
     case 0x30: // which filter the drive's sectors go to
+    case 0x40: // a filter's range of frame addresses (Shining the Holy Ark's movie player sets one)
     case 0x42: // a filter's subheader conditions, mode and outputs
     case 0x44:
     case 0x46:
