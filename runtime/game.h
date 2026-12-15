@@ -177,7 +177,8 @@ int FeatureSetting(const char *name);
 void ResetFeatures();
 // The game's sources mark features of theirs as training aids (kFeatureTraining), by name
 void TrainingAids(std::initializer_list<const char *> names);
-// Rumble (the port's "rumble" feature, offered when Game::rumble says the sources ask for it): a player's gamepad
+// Rumble (the port's "rumble" feature, offered when Game::rumble says the sources ask for it; on unless the player
+// turns it off: its choice 0 is On): a player's gamepad
 // shakes, `low` its large (slow) motor and `high` its small (quick) one, each 0 to 1, for `ms` milliseconds. Asked
 // for while a frame runs; the window gives it to that player's gamepad when the frame is over (the strongest
 // of what was asked in the frames it ran, at once, and longer than the last ask still going only if longer).

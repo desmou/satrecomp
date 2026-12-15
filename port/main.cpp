@@ -173,9 +173,11 @@ static void RegisterPortFeatures() {
                                  "disc named in its soundtrack.ini. The game's volume and fades apply to it.",
                                  satrecomp::kFeatureEnhanced});
     }
-    // (rumble: runtime/game.h Rumble, given to the gamepads by frontend_sdl.cpp; for a game whose sources ask for it)
+    // (rumble: runtime/game.h Rumble, given to the gamepads by frontend_sdl.cpp; for a game whose sources ask for it.
+    // On unless the player turns it off, whatever the preset: its first choice, 0, is On, so that a settings.ini
+    // without it, or a Pure preset, has it on)
     if (game.rumble) {
-        game.features.push_back({"rumble", "Controls", "Rumble", game.rumble, satrecomp::kFeatureEnhanced});
+        game.features.push_back({"rumble", "Controls", "Rumble", game.rumble, 0, {"On", "Off"}});
     }
     // (touch_controls: touch.h; the on-screen pad of a phone or a touch screen)
     game.features.push_back({"touch_controls", "Controls", "Touch controls",

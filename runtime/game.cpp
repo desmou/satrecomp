@@ -141,7 +141,7 @@ namespace {
 } // namespace
 
 void Rumble(int player, float low, float high, int ms) {
-    if (player < 0 || player >= kRumblePlayers || g_runningAhead || TheGame().rumble == nullptr || !FeatureOn("rumble") || ms <= 0) {
+    if (player < 0 || player >= kRumblePlayers || g_runningAhead || TheGame().rumble == nullptr || FeatureSetting("rumble") != 0 || ms <= 0) {
         return;
     }
     RumbleAsk &ask = g_rumble[player];
