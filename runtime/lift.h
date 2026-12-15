@@ -50,10 +50,15 @@ public:
     // of a routine's first part calls the rest of it, with the registers as the game's code has them there
     // (those the rest reads: tools/liveout.py ">address").
     void Call(uint32_t address);
+    // Runs the code this lift stands in for, the game's own routine from its start, as Call does (the lift is not
+    // asked again: the routine's first instruction is run by the interpreter), and comes back when the routine
+    // does: for a lift that does something after the game's routine has done its work (then Return()).
+    void RunOwnCode();
     // Leaves the routine as rts does; `cycles` is the time it is said to have taken
     void Return(uint64_t cycles = 100);
 
 private:
+    void Run(uint32_t address, bool firstInterpreted);
     SH2 &m_cpu;
 };
 
