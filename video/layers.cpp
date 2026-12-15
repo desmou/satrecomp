@@ -469,7 +469,9 @@ bool Renderer::NormalLine(uint32 index, sint32 offsetY) {
     // drawn, so which of its entries are this screen's is for the VRAM access cycle to say (regs.cpp); with
     // no read of it in the cycle, the line is drawn without and counted.
     const bool vcell = index < 2 && bg.vcellScrollEnable && bg.vcellScrollEntry != 0xFF;
-    if (bg.mosaicEnable || (index < 2 && bg.vcellScrollEnable && !vcell)) { // (not done here)
+    // (mosaic of 1 by 1 dots changes nothing: Shining the Holy Ark leaves it switched on that way)
+    const bool mosaic = bg.mosaicEnable && (regs2.mosaicH > 1 || regs2.mosaicV > 1);
+    if (mosaic || (index < 2 && bg.vcellScrollEnable && !vcell)) { // (not done here)
         if (m_check) {
             return false;
         }
@@ -758,7 +760,8 @@ bool Renderer::RotationLine() {
     const Vdp2Regs &state2 = m_regs2;
     const BGParams &bg = regs2.bgParams[0];
     LayerLine &out = m_layer[1];
-    if (bg.mosaicEnable || bg.lineColorScreenEnable) { // (not done here)
+    const bool mosaic = bg.mosaicEnable && (regs2.mosaicH > 1 || regs2.mosaicV > 1); // (1 by 1: nothing changes)
+    if (mosaic || bg.lineColorScreenEnable) { // (not done here)
         if (m_check) {
             return false;
         }
