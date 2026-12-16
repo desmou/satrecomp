@@ -7,7 +7,9 @@
 #      interpreter does): the two must give the same state, which checks each against the other;
 #   2. the game as it is played, twice: every run must be the same.
 #   check.sh [FRAMES] [MOVIE]
-# Environment: GAME, DISC, B (the build's folder; defaults as in build.mk).
+# Environment: GAME, DISC, B (the build's folder; defaults as in build.mk); BACKUP, a backup memory image
+# that every run starts from (each from a copy of its own: for a recording that loads what an earlier one
+# saved); ARGS, more arguments for the game (such as --features -rumble).
 set -e
 GAME=${GAME:-fighting_vipers}
 FRAMES=${1:-3000}
@@ -20,7 +22,13 @@ mkdir -p "$WORK/check"
 run() { # name, then environment settings
     name=$1
     shift
+    if [ -n "$BACKUP" ]; then
+        cp "$BACKUP" "$WORK/check/${TAG}_$name.bup"
+    fi
+    # (ARGS split at its spaces, as the shell does)
+    # shellcheck disable=SC2086
     env "$@" "$PORT" --disc "$DISC" --headless --frames "$FRAMES" ${MOVIE:+--movie "$MOVIE"} \
+        ${BACKUP:+--backup "$WORK/check/${TAG}_$name.bup"} $ARGS \
         --hash-log "$WORK/check/${TAG}_$name.txt" > "$WORK/check/${TAG}_$name.log" 2>&1 &
 }
 run interpreter SATRECOMP_NO_BLOCKS=1 SATRECOMP_NO_CALLS=1
