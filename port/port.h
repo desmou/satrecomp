@@ -50,7 +50,8 @@ enum PadButton : uint16_t {
 
 struct Options {
     std::string biosPath;
-    std::string discPath;
+    std::string discPath;     // the disc in the drive at power on (the first --disc)
+    std::vector<std::string> discPaths; // every --disc: a game of several discs is given each the player has
     std::string extraDiscPath; // another disc of the game: files not on discPath are read from it (optional)
     std::string soundtrack;   // a custom soundtrack's folder (soundtrack.h; none: "soundtrack" beside settings.ini)
     std::string backupPath;   // internal backup memory image (created when missing)
@@ -116,7 +117,20 @@ struct Port {
     FILE *hashFile = nullptr;
     bool temporaryBackup = false;
     uint64_t audioHash = 0xcbf29ce484222325ull; // of every sound sample so far
-    DiscFiles discFiles;
+    // The discs (--disc, each that could be read), the first the one the game starts from. The one in the drive is the
+    // machine's to say (it changes them, and a save state holds which); CurrentDisc is it.
+    std::vector<std::unique_ptr<DiscFiles>> discs;
+    DiscFiles &CurrentDisc();
+    // A game of several discs: what each disc is called (game.cfg's `discs`, by number: "Disc 2"), the disc of a
+    // number among `discs` (-1: not given), and changing to it (as the menu's Change disc does; ChangeDisc)
+    std::string DiscName(int number) const;
+    int DiscIndex(int number) const;
+    bool ChangeDiscTo(int number);
+    // After a frame: the disc the game asks for (Game::wantedDisc), changed to; or, when the player did not give it,
+    // what to tell them (discNote: the window shows it while the game waits)
+    void FollowWantedDisc();
+    std::string discNote;
+    int wantedBefore = 0; // (the disc the game last asked for and got: asked for again only after it stops asking)
     DiscFiles extraDiscFiles; // (--extra-disc: open when one was given and could be read)
     bool haveExtraDisc = false;
     Soundtrack soundtrack; // (a custom soundtrack: soundtrack.h)

@@ -25,6 +25,9 @@
 #include "recomp.h"
 
 #include "game_info.h" // generated from games/<id>/game.cfg
+#ifndef GAME_DISCS
+#define GAME_DISCS "" // (game.cfg's `discs`: a game of one disc has none)
+#endif
 
 #ifdef __ANDROID__
 #include <SDL3/SDL_main.h> // (the game is a library whose SDL_main its activity calls: port/android.cpp)
@@ -40,6 +43,7 @@
 #include <ctime>
 #include <filesystem>
 #include <fstream>
+#include <cctype>
 #include <sstream>
 
 #ifndef SATRECOMP_OWN_MACHINE
@@ -317,23 +321,161 @@ void Port::SetWideSplitsOn() {
     }
 }
 
-bool Port::OpenDiscFiles() {
-    if (!discFiles.Open(opt.discPath)) {
-        fprintf(stderr, "Cannot read '%s' as a Saturn disc image\n", opt.discPath.c_str());
+DiscFiles &Port::CurrentDisc() {
+    size_t in = 0;
+#ifdef SATRECOMP_OWN_MACHINE
+    in = saturn ? saturn->DiscIn() : 0;
+#endif
+    return *discs[std::min(in, discs.size() - 1)];
+}
+
+std::string Port::DiscName(int number) const {
+    // (game.cfg's `discs`: the names by number, separated by commas)
+    std::stringstream list(GAME_DISCS);
+    std::string name;
+    for (int n = 1; std::getline(list, name, ','); n++) {
+        name.erase(0, name.find_first_not_of(' '));
+        name.erase(name.find_last_not_of(' ') + 1);
+        if (n == number && !name.empty()) {
+            return name;
+        }
+    }
+    return "Disc " + std::to_string(number);
+}
+
+int Port::DiscIndex(int number) const {
+    for (size_t i = 0; i < discs.size(); i++) {
+        if (discs[i]->DiscNumber() == number) {
+            return static_cast<int>(i);
+        }
+    }
+    return -1;
+}
+
+bool Port::ChangeDiscTo(int number) {
+#ifdef SATRECOMP_OWN_MACHINE
+    const int index = DiscIndex(number);
+    if (index < 0 || saturn->DiscChanging() || index == saturn->DiscIn()) {
         return false;
     }
+    fprintf(stderr, "disc: %s in (frame %llu)\n", DiscName(number).c_str(), static_cast<unsigned long long>(frame));
+    saturn->ChangeDisc(static_cast<uint8_t>(index));
+    return true;
+#else
+    (void)number;
+    return false;
+#endif
+}
+
+void Port::FollowWantedDisc() {
+#ifdef SATRECOMP_OWN_MACHINE
+    // (tests: SATRECOMP_DISC_CHANGE=FRAME:NUMBER,...: that disc put in after that frame, as the menu's Change disc does)
+    if (const char *changes = getenv("SATRECOMP_DISC_CHANGE")) {
+        for (const char *at = changes; *at;) {
+            char *end = nullptr;
+            const unsigned long long when = strtoull(at, &end, 10);
+            const int number = *end == ':' ? atoi(end + 1) : 0;
+            if (when == frame && number > 0) {
+                ChangeDiscTo(number);
+            }
+            at = strchr(at, ',');
+            if (!at) {
+                break;
+            }
+            at++;
+        }
+    }
+    discNote.clear();
+    const int wanted = satrecomp::TheGame().wantedDisc ? satrecomp::TheGame().wantedDisc() : 0;
+    if (wanted <= 0) {
+        wantedBefore = 0;
+        return;
+    }
+    // (once for each time the game asks: a disc the player then puts in from the menu is theirs to choose)
+    if (wanted == wantedBefore || saturn->DiscChanging()) {
+        return;
+    }
+    if (CurrentDisc().DiscNumber() == wanted || ChangeDiscTo(wanted)) {
+        wantedBefore = wanted;
+    } else {
+        discNote = "THE GAME ASKS FOR " + DiscName(wanted) + ", WHICH IT WAS NOT GIVEN: CHOOSE IT IN THE LAUNCHER";
+        for (char &ch : discNote) {
+            ch = static_cast<char>(std::toupper(static_cast<unsigned char>(ch)));
+        }
+        static int told = 0;
+        if (told != wanted) {
+            told = wanted;
+            fprintf(stderr, "disc: the game asks for %s, which was not given (--disc)\n", DiscName(wanted).c_str());
+        }
+    }
+#endif
+}
+
+bool Port::OpenDiscFiles() {
+    discs.clear();
+    for (const std::string &path : opt.discPaths) {
+        auto disc = std::make_unique<DiscFiles>();
+        if (!disc->Open(path)) {
+            fprintf(stderr, "Cannot read '%s' as a Saturn disc image%s\n", path.c_str(), discs.empty() ? "" : "; going on without it");
+            if (discs.empty()) {
+                return false;
+            }
+            continue;
+        }
+        if (!discs.empty() && DiscIndex(disc->DiscNumber()) >= 0) {
+            fprintf(stderr, "'%s' is a disc given already (number %d); going on without it\n", path.c_str(), disc->DiscNumber());
+            continue;
+        }
+        discs.push_back(std::move(disc));
+    }
+    if (discs.empty()) {
+        return false;
+    }
+    satrecomp::SetDiscHooks({[this] {
+#ifdef SATRECOMP_OWN_MACHINE
+                                 if (saturn && saturn->DiscChanging()) {
+                                     return 0;
+                                 }
+#endif
+                                 return CurrentDisc().DiscNumber();
+                             },
+                             [this] {
+                                 std::vector<int> given;
+                                 for (const auto &disc : discs) {
+                                     given.push_back(disc->DiscNumber());
+                                 }
+                                 return given;
+                             },
+                             [this](int number) { return ChangeDiscTo(number); }});
+    // (the menu's Change disc page: the disc in the drive first, then the others in their numbers' order)
+    menu.discs = [this] {
+        std::vector<std::pair<int, std::string>> list;
+        const int in = CurrentDisc().DiscNumber();
+        list.emplace_back(in, DiscName(in));
+        std::vector<int> others;
+        for (const auto &disc : discs) {
+            if (disc->DiscNumber() != in) {
+                others.push_back(disc->DiscNumber());
+            }
+        }
+        std::sort(others.begin(), others.end());
+        for (const int number : others) {
+            list.emplace_back(number, DiscName(number));
+        }
+        return list;
+    };
     haveExtraDisc = !opt.extraDiscPath.empty() && extraDiscFiles.Open(opt.extraDiscPath);
     if (!opt.extraDiscPath.empty() && !haveExtraDisc) {
         fprintf(stderr, "Cannot read '%s' as a Saturn disc image (the second disc); going on without it\n", opt.extraDiscPath.c_str());
     }
     satrecomp::SetDiscFileReader([this](const std::string &name, std::vector<uint8_t> &data) {
-        return discFiles.Read(name, data) || (haveExtraDisc && extraDiscFiles.Read(name, data));
+        return CurrentDisc().Read(name, data) || (haveExtraDisc && extraDiscFiles.Read(name, data));
     });
     satrecomp::SetExtraDiscFileReader([this](const std::string &name, std::vector<uint8_t> &data) {
         return haveExtraDisc && extraDiscFiles.Read(name, data);
     });
     satrecomp::SetDiscFileLister([this](bool extra) {
-        return extra ? (haveExtraDisc ? extraDiscFiles.Names() : std::vector<std::string>{}) : discFiles.Names();
+        return extra ? (haveExtraDisc ? extraDiscFiles.Names() : std::vector<std::string>{}) : CurrentDisc().Names();
     });
     return true;
 }
@@ -390,9 +532,9 @@ bool Port::Init() {
     if (!OpenDiscFiles()) {
         return false;
     }
-    satrecomp::music::SetDisc({[this](int track) { return discFiles.AudioSectors(track); },
-                               [this](int track, uint32_t sector, uint8_t *out) { return discFiles.ReadAudioSector(track, sector, out); }});
-    satrecomp::SetDiscSectorReader([this](uint32_t frameAddress, uint8_t *out) { return discFiles.ReadDataSector(frameAddress, out); });
+    satrecomp::music::SetDisc({[this](int track) { return CurrentDisc().AudioSectors(track); },
+                               [this](int track, uint32_t sector, uint8_t *out) { return CurrentDisc().ReadAudioSector(track, sector, out); }});
+    satrecomp::SetDiscSectorReader([this](uint32_t frameAddress, uint8_t *out) { return CurrentDisc().ReadDataSector(frameAddress, out); });
     satrecomp::SetPadReader([this](int player) { return static_cast<uint16_t>(pad[player & 1].load() & 0xFFF8); });
 
     if (!opt.biosPath.empty()) {
@@ -409,10 +551,10 @@ bool Port::Init() {
             return false;
         }
         satrecomp::hle::BootImage image;
-        image.ip = discFiles.SystemArea();
+        image.ip = CurrentDisc().SystemArea();
         image.firstReadAddress = static_cast<uint32_t>((image.ip[0xF0] << 24) | (image.ip[0xF1] << 16) |
                                                        (image.ip[0xF2] << 8) | image.ip[0xF3]);
-        if (!discFiles.ReadFirstFile(image.firstRead)) {
+        if (!CurrentDisc().ReadFirstFile(image.firstRead)) {
             fprintf(stderr, "Cannot read the start-up program from the disc image '%s'\n", opt.discPath.c_str());
             return false;
         }
@@ -667,21 +809,26 @@ bool Port::Init() {
     if (!OpenDiscFiles()) {
         return false;
     }
-    satrecomp::music::SetDisc({[this](int track) { return discFiles.AudioSectors(track); },
-                               [this](int track, uint32_t sector, uint8_t *out) { return discFiles.ReadAudioSector(track, sector, out); }});
+    satrecomp::music::SetDisc({[this](int track) { return CurrentDisc().AudioSectors(track); },
+                               [this](int track, uint32_t sector, uint8_t *out) { return CurrentDisc().ReadAudioSector(track, sector, out); }});
     OpenSoundtrack();
-    satrecomp::SetDiscSectorReader([this](uint32_t frameAddress, uint8_t *out) { return discFiles.ReadDataSector(frameAddress, out); });
+    satrecomp::SetDiscSectorReader([this](uint32_t frameAddress, uint8_t *out) { return CurrentDisc().ReadDataSector(frameAddress, out); });
     satrecomp::SetPadReader([this](int player) {
         return static_cast<uint16_t>((g_between.latched ? g_between.pads[player & 1] : pad[player & 1].load()) & 0xFFF8);
     });
     {
         // (what the CD drive's table of contents says)
-        satrecomp::machine::Disc disc;
-        for (const DiscImage::Track &t : discFiles.Image().Tracks()) {
-            disc.tracks.push_back({static_cast<uint8_t>(t.number), static_cast<uint8_t>(t.audio ? 0 : 4), t.startFAD});
+        // (each disc's: the first is in the drive at power on)
+        std::vector<satrecomp::machine::Disc> tables;
+        for (const auto &files : discs) {
+            satrecomp::machine::Disc disc;
+            for (const DiscImage::Track &t : files->Image().Tracks()) {
+                disc.tracks.push_back({static_cast<uint8_t>(t.number), static_cast<uint8_t>(t.audio ? 0 : 4), t.startFAD});
+            }
+            disc.leadOutFAD = files->Image().LeadOutFAD();
+            tables.push_back(disc);
         }
-        disc.leadOutFAD = discFiles.Image().LeadOutFAD();
-        sat.SetDisc(disc);
+        sat.SetDiscs(std::move(tables));
     }
     sat.readPad = [this](int player) { return static_cast<uint16_t>(pad[player & 1].load() & 0xFFF8); };
 
@@ -690,11 +837,23 @@ bool Port::Init() {
         fprintf(stderr, "(--bios is not used: this build has its own start-up code)\n");
     }
     satrecomp::hle::BootImage image;
-    image.ip = discFiles.SystemArea();
+    image.ip = CurrentDisc().SystemArea();
     image.firstReadAddress = static_cast<uint32_t>((image.ip[0xF0] << 24) | (image.ip[0xF1] << 16) | (image.ip[0xF2] << 8) | image.ip[0xF3]);
-    if (!discFiles.ReadFirstFile(image.firstRead)) {
+    if (!CurrentDisc().ReadFirstFile(image.firstRead)) {
         fprintf(stderr, "Cannot read the start-up program from the disc image '%s'\n", opt.discPath.c_str());
         return false;
+    }
+    if (discs.size() > 1) {
+        // (a game of several discs: a reset starts the disc in the drive, which the player may have changed)
+        satrecomp::hle::SetBootReader([this](satrecomp::hle::BootImage &boot) {
+            DiscFiles &disc = CurrentDisc();
+            boot.ip = disc.SystemArea();
+            if (boot.ip.size() < 0x100) {
+                return false;
+            }
+            boot.firstReadAddress = static_cast<uint32_t>((boot.ip[0xF0] << 24) | (boot.ip[0xF1] << 16) | (boot.ip[0xF2] << 8) | boot.ip[0xF3]);
+            return disc.ReadFirstFile(boot.firstRead);
+        });
     }
     satrecomp::hle::Install(sat, std::move(image));
 
@@ -1010,6 +1169,7 @@ void Port::RunFrame() {
     BetweenRunsAfter();
 #endif
     UpdateHud();
+    FollowWantedDisc();
 #ifdef SATRECOMP_OWN_MACHINE
     // (debugging aid, SATRECOMP_RAM_TRACE=path:from:every: high work RAM appended to a file every so many frames)
     static const char *trace = getenv("SATRECOMP_RAM_TRACE");
@@ -1076,6 +1236,21 @@ void Port::MenuAct(Menu::Action action) {
             crtPictureAsked = true;
         } else {
             menu.Note("Only with the CRT output on, in full screen on the CRT, on Windows.");
+        }
+        return;
+    }
+    if (action == Menu::Action::ChangeDisc) {
+        // (the drive's tray opens and closes on the disc chosen; the game sees it next frame)
+#ifdef SATRECOMP_OWN_MACHINE
+        if (saturn->DiscChanging()) {
+            menu.Note("The drive is still changing discs.");
+            return;
+        }
+#endif
+        if (ChangeDiscTo(menu.ChosenDisc())) {
+            menu.Close();
+        } else {
+            menu.Note("That disc cannot be put in here.");
         }
         return;
     }
@@ -1706,8 +1881,9 @@ void Port::Shutdown() {
 
 static void Usage(const char *argv0) {
     fprintf(stderr,
-            "Usage: %s --disc GAME.chd|GAME.cue|GAME.iso [options]\n"
+            "Usage: %s --disc GAME.chd|GAME.cue|GAME.iso [--disc ANOTHER ...] [options]\n"
             "  --bios BIOS.bin        start through a Saturn BIOS image instead of the native BIOS\n"
+            "  --disc GAME.cue        (again) another disc of a game of several: changed to when the game asks for it\n"
             "  --extra-disc GAME.cue  another disc of the game: files not on --disc are read from it\n"
             "  --soundtrack DIR       a custom soundtrack's folder (its songs.txt names the files; port/soundtrack.h)\n"
             "  --list-songs           the songs a custom soundtrack's files are named for: name, track, what it is\n"
@@ -1786,7 +1962,8 @@ int main(int argc, char **argv) {
         if (a == "--bios") {
             o.biosPath = next();
         } else if (a == "--disc") {
-            o.discPath = next();
+            o.discPaths.push_back(next());
+            o.discPath = o.discPaths.front();
         } else if (a == "--extra-disc") {
             o.extraDiscPath = next();
         } else if (a == "--soundtrack") {

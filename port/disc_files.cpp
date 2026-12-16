@@ -21,6 +21,35 @@ namespace {
     }
 } // namespace
 
+// (the header's device field, 8 characters at 0x38: "CD-2/4  ")
+static bool DeviceField(const std::vector<uint8_t> &area, int &number, int &count) {
+    if (area.size() < 0x40 || area[0x38] != 'C' || area[0x39] != 'D' || area[0x3A] != '-') {
+        return false;
+    }
+    number = count = 0;
+    size_t at = 0x3B;
+    while (at < 0x40 && area[at] >= '0' && area[at] <= '9') {
+        number = number * 10 + (area[at++] - '0');
+    }
+    if (at >= 0x40 || area[at++] != '/') {
+        return false;
+    }
+    while (at < 0x40 && area[at] >= '0' && area[at] <= '9') {
+        count = count * 10 + (area[at++] - '0');
+    }
+    return number >= 1 && count >= number;
+}
+
+int DiscFiles::DiscNumber() const {
+    int number = 1, count = 1;
+    return DeviceField(m_systemArea, number, count) ? number : 1;
+}
+
+int DiscFiles::DiscCount() const {
+    int number = 1, count = 1;
+    return DeviceField(m_systemArea, number, count) ? count : 1;
+}
+
 bool DiscFiles::ReadSector(uint32_t lba, uint8_t *out) const {
     return m_disc.ReadUserData(lba + 150, out);
 }

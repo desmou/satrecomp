@@ -22,6 +22,11 @@ public:
         return m_systemArea;
     }
 
+    // Which disc of a game of several this is: the number its header gives (the device field, "CD-n/m": n), and how
+    // many there are (m); 1 of 1 for a disc whose header says nothing of it
+    int DiscNumber() const;
+    int DiscCount() const;
+
     // The names of its files (upper case)
     std::vector<std::string> Names() const {
         std::vector<std::string> names;

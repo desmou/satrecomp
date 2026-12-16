@@ -1409,7 +1409,7 @@ int RunWindowed(Port &port) {
         }
         if (!noteUntil) { // (nothing just done to tell of: how things stand)
             const std::string step = oSteps() ? "O" : "F8", go = KeyBound(SDL_SCANCODE_P) ? "F4" : "P";
-            showNote(paused ? "PAUSED  " + step + ": A FRAME ON  " + go + ": GO ON" : !port.menu.FullSpeed() ? speedNote() : "");
+            showNote(paused ? "PAUSED  " + step + ": A FRAME ON  " + go + ": GO ON" : !port.menu.FullSpeed() ? speedNote() : port.discNote);
         }
         // (how many of the game's frames this tick of the screen's: one, stopped none or the one stepped, slowed
         // one every so many ticks, faster several)

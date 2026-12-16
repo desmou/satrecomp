@@ -25,6 +25,10 @@ set(GAME_TOUCH "")
 if (EXISTS "${GAME_DIR}/game.cfg")
     file(STRINGS "${GAME_DIR}/game.cfg" GAME_TOUCH REGEX "^touch_buttons[ \t]*=")
     string(REGEX REPLACE "^touch_buttons[ \t]*=[ \t]*" "" GAME_TOUCH "${GAME_TOUCH}")
+    # (a game of several discs, game.cfg's `discs`: their names in the order of the discs' numbers, as the port
+    # names them when one goes in or the game asks for one; port/main.cpp)
+    file(STRINGS "${GAME_DIR}/game.cfg" GAME_DISCS REGEX "^discs[ \t]*=")
+    string(REGEX REPLACE "^discs[ \t]*=[ \t]*" "" GAME_DISCS "${GAME_DISCS}")
 endif ()
 
 find_package(SDL3 REQUIRED CONFIG)
@@ -70,7 +74,7 @@ target_sources(${GAME} PRIVATE
     runtime/hle_bios.cpp
     ${GEN_SOURCES}
 )
-target_compile_definitions(${GAME} PRIVATE SATRECOMP_OWN_MACHINE "SATRECOMP_COMBOS=\"${GAME_COMBOS}\"" "SATRECOMP_TOUCH=\"${GAME_TOUCH}\"")
+target_compile_definitions(${GAME} PRIVATE SATRECOMP_OWN_MACHINE "SATRECOMP_COMBOS=\"${GAME_COMBOS}\"" "SATRECOMP_TOUCH=\"${GAME_TOUCH}\"" "GAME_DISCS=\"${GAME_DISCS}\"")
 target_include_directories(${GAME} PRIVATE runtime port "${WORK_DIR}/gen")
 target_link_libraries(${GAME} PRIVATE SDL3::SDL3 ZLIB::ZLIB)
 if (ANDROID)
