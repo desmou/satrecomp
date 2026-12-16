@@ -40,7 +40,7 @@ void Machine::VdpUpdateResolution() {
     const bool exclusive = hreso & 4, interlaced = interlace >= 2;
     static constexpr uint32 kWidths[4] = {320, 352, 640, 704};
     m_vdp.width = kWidths[hreso & 3];
-    m_vdp.height = exclusive ? 480 : (vreso & 1) ? 240 : 224;
+    m_vdp.height = exclusive ? 480 : (m_pal && (vreso & 2)) ? 256 : (vreso & 1) ? 240 : 224;
     if (!exclusive && interlaced) {
         m_vdp.height *= 2;
     }
@@ -54,9 +54,16 @@ void Machine::VdpUpdateResolution() {
     static constexpr uint32 kFrame[2][2][6] = {{{224, 232, 237, 255, 262, 263}, {224, 232, 237, 255, 261, 262}},
                                                {{240, 240, 245, 255, 262, 263}, {240, 240, 245, 255, 261, 262}}};
     static constexpr uint32 kFrameExclusive[2][6] = {{480, 496, 506, 509, 524, 525}, {480, 496, 506, 509, 526, 527}};
+    // (PAL: 313 lines, 312 in an interlaced picture's second field; 224, 240 or 256 of them the picture, with wider
+    // borders round it)
+    static constexpr uint32 kFramePal[3][2][6] = {{{224, 256, 259, 288, 312, 313}, {224, 256, 259, 288, 311, 312}},
+                                                  {{240, 264, 267, 288, 312, 313}, {240, 264, 267, 288, 311, 312}},
+                                                  {{256, 272, 275, 288, 312, 313}, {256, 272, 275, 288, 311, 312}}};
     for (int field = 0; field < 2; field++) {
         for (int i = 0; i < 6; i++) {
-            m_vdp.vTimings[field][i] = exclusive ? kFrameExclusive[field][i] : kFrame[vreso & 1][field][i];
+            m_vdp.vTimings[field][i] = exclusive ? kFrameExclusive[field][i]
+                                       : m_pal   ? kFramePal[(vreso & 2) ? 2 : (vreso & 1)][field][i]
+                                                 : kFrame[vreso & 1][field][i];
         }
     }
     m_vdp.field = interlaced && m_vdp.odd ? 1 : 0;
@@ -72,6 +79,10 @@ double Machine::FrameLines() const {
     const uint32 interlace = (m_vdp.regs2[0] >> 6) & 3;
     const uint32 lines = m_vdp.vTimings[0][kVLastLine];
     return interlace >= 2 ? (lines + m_vdp.vTimings[1][kVLastLine]) / 2.0 : lines;
+}
+
+double Machine::ProgressiveLines() const {
+    return m_pal ? 313.0 : 263.0;
 }
 
 // The next part of the line begins
@@ -216,7 +227,7 @@ uint16 Machine::Vdp2ReadRegister(uint32 address) {
     case 0x000: return m_vdp.regs2[0];
     case 0x002: return m_vdp.regs2[1];
     case 0x004: // TVSTAT: the blanking periods and the field
-        return static_cast<uint16>(0x0200 | (m_vdp.vblank << 3) | (m_vdp.hblank << 2) | (m_vdp.odd << 1));
+        return static_cast<uint16>(0x0200 | (m_vdp.vblank << 3) | (m_vdp.hblank << 2) | (m_vdp.odd << 1) | (m_pal ? 1 : 0));
     case 0x006: return m_vdp.regs2[3];
     case 0x008: return 0; // HCNT
     case 0x00A: { // VCNT (in a double density picture it counts the frame's lines)

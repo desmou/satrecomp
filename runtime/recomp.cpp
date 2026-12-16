@@ -1722,6 +1722,15 @@ bool ReadDiscSector(uint32_t frameAddress, uint8_t *out) {
 void SetDiscSectorFilter(DiscSectorFilter filter) {
     g_discSectorFilter = std::move(filter);
 }
+namespace {
+bool g_pal = false;
+}
+void SetPal(bool pal) {
+    g_pal = pal;
+}
+bool IsPal() {
+    return g_pal;
+}
 void SetPadReader(PadReader reader) {
     g_padReader = std::move(reader);
 }

@@ -55,6 +55,14 @@ public:
     void LoadRom(const uint8 *data, size_t size);
     // Code (work RAM addresses lo..hi) that needs the two CPUs to alternate in short slices whenever either runs
     // it, as the hardware runs them side by side (game.cfg fine_slices: Fighters Megamix's movie player)
+    // A PAL Saturn (a European game's game.cfg: video = pal): 50 frames a second, of 313 lines (312.5 interlaced), at
+    // the PAL dot clocks; the VDP2 says PAL, and the SMPC gives Europe's area code. Set before Reset; kept by it.
+    void SetPal(bool pal) {
+        m_pal = pal;
+    }
+    bool Pal() const {
+        return m_pal;
+    }
     void SetFineSlices(uint32 lo, uint32 hi) {
         m_fineLo = lo & 0x07FFFFFF;
         m_fineHi = hi & 0x07FFFFFF;
@@ -86,11 +94,12 @@ public:
     uint64 Now() const {
         return m_now;
     }
-    // The lines a second the video chips send now (the dot clock's: 15,718 with 320 dots a line, 15,734 with 352),
-    // and the lines of a frame: 263, or 262.5 interlaced (its two fields, of 263 and 262). For the frame rate, and an
-    // arcade monitor's mode (port/frontend_sdl.cpp)
+    // The lines a second the video chips send now (the dot clock's: 15,718 with 320 dots a line, 15,734 with 352;
+    // PAL 15,625), and the lines of a frame: 263, or 262.5 interlaced (its two fields, of 263 and 262); PAL 313 and
+    // 312.5. For the frame rate, and an arcade monitor's mode (port/frontend_sdl.cpp)
     double LineRate() const;
     double FrameLines() const;
+    double ProgressiveLines() const;
     // Save states: everything of the machine that a later moment depends on (runtime/state.h)
     void Serialize(Archive &ar);
     // What the CPUs have asked of the SMPC and the CD drive (for --stats)
@@ -122,6 +131,7 @@ private:
     uint32 m_fineLo = 0, m_fineHi = 0; // code where the two CPUs always alternate in short slices (SetFineSlices)
     uint32 m_clock = 26846591; // SH-2 cycles a second (changes with the dot clock: 320 or 352 dots a line)
     bool m_clock352 = false;
+    bool m_pal = false;
 
     void Run();
     void SetClock(bool dots352);

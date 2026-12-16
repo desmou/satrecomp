@@ -104,7 +104,11 @@ void Machine::Reset(bool hard) {
 
 void Machine::SetClock(bool dots352) {
     m_clock352 = dots352;
-    m_clock = dots352 ? 28636364 : 26846591; // (39.375 MHz x 8/11, or x 120/176)
+    if (m_pal) {
+        m_clock = dots352 ? 28437500 : 26687500; // (PAL: 28.4375 MHz and 26.6875 MHz)
+    } else {
+        m_clock = dots352 ? 28636364 : 26846591; // (39.375 MHz x 8/11, or x 120/176)
+    }
 }
 
 void Machine::RunFrame() {
@@ -703,7 +707,7 @@ void Machine::SmpcStatusReport() {
     s.OREG[6] = bcd(t.tm_min);
     s.OREG[7] = bcd(t.tm_sec);
     s.OREG[8] = 0;    // no cartridge
-    s.OREG[9] = 0x04; // area: North America
+    s.OREG[9] = m_pal ? 0x0C : 0x04; // area: Europe (PAL), or North America
     s.OREG[10] = static_cast<uint8>(0x34 | (m_clock352 << 6));
     s.OREG[11] = 0;
     for (int i = 0; i < 4; i++) {

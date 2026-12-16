@@ -104,6 +104,9 @@ bool ReadDiscSector(uint32_t frameAddress, uint8_t *out);
 // filtered.)
 using DiscSectorFilter = std::function<void(uint32_t frameAddress, uint8_t *data)>;
 void SetDiscSectorFilter(DiscSectorFilter filter);
+// A PAL machine (machine::Machine::SetPal): for what the lifts report about the system (the area code, the clock)
+void SetPal(bool pal);
+bool IsPal();
 // The buttons a player holds right now (Saturn control pad layout, 1 = pressed; player 0 or 1).
 using PadReader = std::function<uint16_t(int player)>;
 void SetPadReader(PadReader reader);
