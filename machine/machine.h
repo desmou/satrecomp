@@ -246,9 +246,11 @@ private:
         uint32 bufferFAD[200] = {}; // ... their frame addresses, oldest first
         uint8 bufferPartition[200] = {}; // ... and the partition each is in
         uint8 bufferPool[200] = {}; // ... and for a sector the game put there itself, its data in `pool` (0xFF: the disc's)
-        uint8 pool[200][2048] = {}; // sectors the game put into the buffer ("put sector data")
+        uint8 pool[200][2352] = {}; // sectors the game put into the buffer ("put sector data"), whole (as from the disc)
         uint8 transferPool[200] = {}; // (transferFAD's sectors: the same)
         bool putting = false;       // the data port takes the game's sectors for a partition
+        uint8 getLength = 0, putLength = 0; // the sector lengths (command 60): 0 2048, 1 2336, 2 2340, 3 2352 bytes
+        uint16 sectorWords = 1024;  // the words of each sector at the data port, in this transfer
         uint8 putPartition = 0;
         uint8 putPool[200] = {};    // ... into these, transferSize words in all
         // The selector: the drive's sectors go to one filter (the CD device connection); a filter passes a sector to
@@ -262,6 +264,7 @@ private:
         } filters[24] = {};
         uint8 deviceConnection = 0;
         bool reading = false;
+        bool music = false; // a play of audio tracks, which the music player plays (cd.cpp, CD music)
         bool responseTaken = true; // the last command's response has been read
         uint16 transfer[204] = {}; // words waiting at the data port: the TOC, or
         uint32 transferFAD[200] = {}; // sectors from the buffer, by frame address (transferSectors of them)
