@@ -711,14 +711,20 @@ void Machine::SmpcStatusReport() {
     }
 }
 
-// The peripherals' data: for each port, what is connected (one control pad) and its buttons
+// The peripherals' data: for each port, what is connected (one control pad, or for player 2 perhaps nothing:
+// readPad's bit 0, port.h kPadAbsent) and its buttons
 void Machine::SmpcPeripheralReport() {
     auto &s = m_smpc;
     const bool first = s.reportOffset == 0;
     if (first) {
         s.reportSize = 0;
         for (int player = 0; player < 2; player++) {
-            const uint16 buttons = static_cast<uint16>(~(readPad ? readPad(player) : 0) | 0x0007); // (0 = pressed)
+            const uint16 held = readPad ? readPad(player) : 0;
+            if (player == 1 && (held & 0x0001)) {
+                s.report[s.reportSize++] = 0xF0; // nothing connected
+                continue;
+            }
+            const uint16 buttons = static_cast<uint16>(~held | 0x0007); // (0 = pressed)
             s.report[s.reportSize++] = 0xF1; // one peripheral, connected directly
             s.report[s.reportSize++] = 0x02; // a digital pad: two bytes
             s.report[s.reportSize++] = static_cast<uint8>(buttons >> 8);

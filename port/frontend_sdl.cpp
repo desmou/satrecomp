@@ -110,6 +110,41 @@ bool WaitForRefresh() {
         return pad;
     }
 
+    // A gamepad as the Saturn Twin Stick (runtime/game.h, Game::twinStick): the left stick (or the d-pad) the left
+    // lever, the right stick the right lever (up Y, down B, left X, right Z), the triggers the levers' triggers
+    // (L, A) and the shoulder buttons their buttons (R, C), Start Start. The player's own button choices are not
+    // looked at: the Twin Stick has no others
+    uint16_t ReadTwinStick(SDL_Gamepad *gp) {
+        const int kDead = 16000;
+        auto button = [&](SDL_GamepadButton b) { return SDL_GetGamepadButton(gp, b); };
+        auto axis = [&](SDL_GamepadAxis a) { return static_cast<int>(SDL_GetGamepadAxis(gp, a)); };
+        uint16_t pad = 0;
+        if (axis(SDL_GAMEPAD_AXIS_LEFTX) < -kDead || button(SDL_GAMEPAD_BUTTON_DPAD_LEFT)) pad |= kPadLeft;
+        if (axis(SDL_GAMEPAD_AXIS_LEFTX) > kDead || button(SDL_GAMEPAD_BUTTON_DPAD_RIGHT)) pad |= kPadRight;
+        if (axis(SDL_GAMEPAD_AXIS_LEFTY) < -kDead || button(SDL_GAMEPAD_BUTTON_DPAD_UP)) pad |= kPadUp;
+        if (axis(SDL_GAMEPAD_AXIS_LEFTY) > kDead || button(SDL_GAMEPAD_BUTTON_DPAD_DOWN)) pad |= kPadDown;
+        if (axis(SDL_GAMEPAD_AXIS_RIGHTX) < -kDead) pad |= kPadX;
+        if (axis(SDL_GAMEPAD_AXIS_RIGHTX) > kDead) pad |= kPadZ;
+        if (axis(SDL_GAMEPAD_AXIS_RIGHTY) < -kDead) pad |= kPadY;
+        if (axis(SDL_GAMEPAD_AXIS_RIGHTY) > kDead) pad |= kPadB;
+        if (axis(SDL_GAMEPAD_AXIS_LEFT_TRIGGER) > kDead) pad |= kPadL;
+        if (button(SDL_GAMEPAD_BUTTON_LEFT_SHOULDER)) pad |= kPadR;
+        if (axis(SDL_GAMEPAD_AXIS_RIGHT_TRIGGER) > kDead) pad |= kPadA;
+        if (button(SDL_GAMEPAD_BUTTON_RIGHT_SHOULDER)) pad |= kPadC;
+        if (button(SDL_GAMEPAD_BUTTON_START)) pad |= kPadStart;
+        return pad;
+    }
+
+    // Whether player 2 has keys of their own (bindings.h: none unless some were chosen)
+    bool HasKeys(int player) {
+        for (int action = 0; action < ActionCount(); action++) {
+            if (g_bindings.key[player][action] != SDL_SCANCODE_UNKNOWN) {
+                return true;
+            }
+        }
+        return false;
+    }
+
     // The Arcade monitor page (recomp-common's arcade_screen.h, as cps2recomp has it; port/main.cpp's crt_output and
     // crt_display, set on the launcher): the CRT output off, a TV or an arcade monitor, and which screen is the CRT.
     // All else follows: full screen on the CRT, in a mode Switchres makes at the Saturn's rate (Windows) or one the
@@ -1237,10 +1272,15 @@ int RunWindowed(Port &port) {
                 recomp::AssignPads(padChoices, gamepads.data(), static_cast<int>(gamepads.size()), kPlayers, playerPads);
                 padsDirty = false;
             }
+            const satrecomp::Game &game = satrecomp::TheGame();
             for (int i = 0; i < kPlayers; i++) {
                 if (playerPads[i]) {
-                    pads[i] |= ReadGamepad(playerPads[i], i);
+                    pads[i] |= game.twinStick && game.twinStick(i) ? ReadTwinStick(playerPads[i]) : ReadGamepad(playerPads[i], i);
                 }
+            }
+            // (port 2 empty while nobody plays player 2, for a game that wants that: Game::secondPortEmpty)
+            if (game.secondPortEmpty && !playerPads[1] && !HasKeys(1)) {
+                pads[1] = kPadAbsent;
             }
             // (and the touch screen's, player 1's; its Menu button opens and closes the menu)
             touch.SetMode(satrecomp::FeatureValue("touch_controls"));

@@ -46,6 +46,8 @@ enum PadButton : uint16_t {
     kPadY = 1u << 5,
     kPadZ = 1u << 4,
     kPadL = 1u << 3,
+    // (player 2's word alone, never a button: nothing is in port 2; Game::secondPortEmpty)
+    kPadAbsent = 1u << 0,
 };
 
 struct Options {

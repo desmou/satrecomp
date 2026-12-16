@@ -104,7 +104,8 @@ bool ReadDiscSector(uint32_t frameAddress, uint8_t *out);
 // filtered.)
 using DiscSectorFilter = std::function<void(uint32_t frameAddress, uint8_t *data)>;
 void SetDiscSectorFilter(DiscSectorFilter filter);
-// The buttons a player holds right now (Saturn control pad layout, 1 = pressed; player 0 or 1).
+// The buttons a player holds right now (Saturn control pad layout, 1 = pressed; player 0 or 1). Bit 0 of player
+// 2's: nothing is in port 2 (port.h kPadAbsent; Game::secondPortEmpty), never a button.
 using PadReader = std::function<uint16_t(int player)>;
 void SetPadReader(PadReader reader);
 uint16_t ReadPad(int player);

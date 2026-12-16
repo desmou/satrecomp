@@ -672,7 +672,7 @@ bool Port::Init() {
     OpenSoundtrack();
     satrecomp::SetDiscSectorReader([this](uint32_t frameAddress, uint8_t *out) { return discFiles.ReadDataSector(frameAddress, out); });
     satrecomp::SetPadReader([this](int player) {
-        return static_cast<uint16_t>((g_between.latched ? g_between.pads[player & 1] : pad[player & 1].load()) & 0xFFF8);
+        return static_cast<uint16_t>((g_between.latched ? g_between.pads[player & 1] : pad[player & 1].load()) & 0xFFF9);
     });
     {
         // (what the CD drive's table of contents says)
@@ -683,7 +683,7 @@ bool Port::Init() {
         disc.leadOutFAD = discFiles.Image().LeadOutFAD();
         sat.SetDisc(disc);
     }
-    sat.readPad = [this](int player) { return static_cast<uint16_t>(pad[player & 1].load() & 0xFFF8); };
+    sat.readPad = [this](int player) { return static_cast<uint16_t>(pad[player & 1].load() & 0xFFF9); }; // (kPadAbsent too)
 
     // The native BIOS starts the disc (runtime/hle_bios.h)
     if (!opt.biosPath.empty()) {
