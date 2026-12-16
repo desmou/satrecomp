@@ -4,8 +4,9 @@
 // read by the port itself (games/<id>/src: the game's library routines replaced); what is left are the
 // commands a CD library gives when it starts: status, table of contents, set-up of the buffer's filters,
 // seeks; and data sectors read into the buffer and taken through the data port, for library code that has
-// not been replaced (Fighters Megamix's second program reads the disc's directory that way). The buffer is
-// one partition; the filters are not applied.
+// not been replaced (Fighters Megamix's second program reads the disc's directory that way). The selector is
+// there as the drive has it: the drive's sectors go through filters into partitions of the buffer (Deep Fear
+// reads files into one partition while it streams into others).
 #include "machine.h"
 #include "lift.h"
 
@@ -35,7 +36,39 @@ namespace {
 
 void Machine::CdReset() {
     m_cd = {};
+    CdResetFilters();
     m_cd.periodicDue = m_now + m_clock / 75;
+}
+
+// Every filter passes everything to the partition of its own number, and the drive's sectors go to filter 0: so a
+// game that never sets the selector up has every sector in partition 0
+void Machine::CdResetFilters() {
+    for (uint8 i = 0; i < 24; i++) {
+        m_cd.filters[i] = {};
+        m_cd.filters[i].trueConnection = i;
+        m_cd.filters[i].falseConnection = 0xFF;
+    }
+    m_cd.deviceConnection = 0;
+}
+
+uint32 Machine::CdPartitionCount(uint8 partition) const {
+    return static_cast<uint32>(std::count(m_cd.bufferPartition, m_cd.bufferPartition + m_cd.buffered, partition));
+}
+
+// Sectors taken out of the buffer (indices into it, in order): the rest close up, in order
+void Machine::CdRemove(const uint32 *indices, uint32 count) {
+    auto &cd = m_cd;
+    uint32 to = 0, next = 0;
+    for (uint32 from = 0; from < cd.buffered; from++) {
+        if (next < count && indices[next] == from) {
+            next++;
+            continue;
+        }
+        cd.bufferFAD[to] = cd.bufferFAD[from];
+        cd.bufferPartition[to] = cd.bufferPartition[from];
+        to++;
+    }
+    cd.buffered = to;
 }
 
 uint16 Machine::CdRead(uint32 address) {
@@ -204,21 +237,121 @@ void Machine::CdCommand() {
         break;
     }
     case 0x30: // which filter the drive's sectors go to
-    case 0x40: // a filter's range of frame addresses (Shining the Holy Ark's movie player sets one)
-    case 0x42: // a filter's subheader conditions, mode and outputs
-    case 0x44:
-    case 0x46:
+        cd.deviceConnection = static_cast<uint8>(cd.command[2] >> 8);
+        CdReport(cd.status);
+        flags |= kESEL;
+        break;
+    case 0x31:
+        cd.CR[0] = static_cast<uint16>(cd.status << 8);
+        cd.CR[1] = 0;
+        cd.CR[2] = static_cast<uint16>(cd.deviceConnection << 8);
+        cd.CR[3] = 0;
+        break;
+    case 0x40: case 0x42: case 0x44: case 0x46: { // a filter's range of frame addresses, subheader conditions, mode, outputs
+        const uint8 number = static_cast<uint8>(cd.command[2] >> 8);
+        if (number < 24) {
+            auto &f = cd.filters[number];
+            const uint8 low = static_cast<uint8>(cd.command[0]);
+            if (command == 0x40) {
+                f.start = (static_cast<uint32>(low) << 16) | cd.command[1];
+                f.count = ((cd.command[2] & 0xFFu) << 16) | cd.command[3];
+            } else if (command == 0x42) {
+                f.channel = low;
+                f.submodeMask = static_cast<uint8>(cd.command[1] >> 8);
+                f.codingMask = static_cast<uint8>(cd.command[1]);
+                f.file = static_cast<uint8>(cd.command[2]);
+                f.submodeValue = static_cast<uint8>(cd.command[3] >> 8);
+                f.codingValue = static_cast<uint8>(cd.command[3]);
+            } else if (command == 0x44) {
+                if (low & 0x80) { // (and its conditions put back)
+                    const uint8 t = f.trueConnection, fc = f.falseConnection;
+                    f = {};
+                    f.trueConnection = t;
+                    f.falseConnection = fc;
+                }
+                f.mode = low & 0x7F;
+            } else {
+                if (low & 1) {
+                    f.trueConnection = static_cast<uint8>(cd.command[1] >> 8);
+                }
+                if (low & 2) {
+                    f.falseConnection = static_cast<uint8>(cd.command[1]);
+                }
+            }
+        }
+        CdReport(cd.status);
+        flags |= kESEL;
+        break;
+    }
+    case 0x41: case 0x43: case 0x45: case 0x47: { // ... and as they are
+        const uint8 number = static_cast<uint8>(cd.command[2] >> 8);
+        auto f = cd.filters[0];
+        f = {};
+        if (number < 24) {
+            f = cd.filters[number];
+        }
+        cd.CR[0] = static_cast<uint16>(cd.status << 8);
+        cd.CR[1] = 0;
+        cd.CR[2] = static_cast<uint16>(number << 8);
+        cd.CR[3] = 0;
+        if (command == 0x41) {
+            cd.CR[0] |= (f.start >> 16) & 0xFF;
+            cd.CR[1] = static_cast<uint16>(f.start);
+            cd.CR[2] |= (f.count >> 16) & 0xFF;
+            cd.CR[3] = static_cast<uint16>(f.count);
+        } else if (command == 0x43) {
+            cd.CR[0] |= f.channel;
+            cd.CR[1] = static_cast<uint16>((f.submodeMask << 8) | f.codingMask);
+            cd.CR[2] |= f.file;
+            cd.CR[3] = static_cast<uint16>((f.submodeValue << 8) | f.codingValue);
+        } else if (command == 0x45) {
+            cd.CR[0] |= f.mode;
+        } else {
+            cd.CR[1] = static_cast<uint16>((f.trueConnection << 8) | f.falseConnection);
+        }
+        break;
+    }
     case 0x60: // the sector length
         CdReport(cd.status);
         flags |= kESEL;
         break;
-    case 0x48: // reset the selector: the buffer is emptied
-        cd.buffered = 0;
+    case 0x48: { // reset the selector: with no flags, one partition emptied; else what the flags name
+        const uint8 reset = static_cast<uint8>(cd.command[0]);
+        if (reset == 0) {
+            const uint8 partition = static_cast<uint8>(cd.command[2] >> 8);
+            uint32 indices[kBufferSectors], count = 0;
+            for (uint32 i = 0; i < cd.buffered; i++) {
+                if (cd.bufferPartition[i] == partition) {
+                    indices[count++] = i;
+                }
+            }
+            CdRemove(indices, count);
+        } else {
+            if (reset & 0x04) { // every partition emptied
+                cd.buffered = 0;
+            }
+            for (uint8 i = 0; i < 24; i++) {
+                auto &f = cd.filters[i];
+                if (reset & 0x10) { // the filters' conditions
+                    const uint8 t = f.trueConnection, fc = f.falseConnection;
+                    f = {};
+                    f.trueConnection = t;
+                    f.falseConnection = fc;
+                }
+                if (reset & 0x40) { // their true outputs
+                    f.trueConnection = i;
+                }
+                if (reset & 0x80) { // their false outputs
+                    f.falseConnection = 0xFF;
+                }
+            }
+        }
         cd.HIRQ &= ~kBFUL;
         CdResumeIfRoom();
         CdReport(cd.status);
         flags |= kESEL;
         break;
+    }
     case 0x50: // buffer size: free sectors, filters, sectors in all
         cd.CR[0] = static_cast<uint16>(cd.status << 8);
         cd.CR[1] = static_cast<uint16>(kBufferSectors - cd.buffered);
@@ -228,12 +361,11 @@ void Machine::CdCommand() {
     case 0x51: // sectors in a buffer partition
         cd.CR[0] = static_cast<uint16>(cd.status << 8);
         cd.CR[1] = cd.CR[2] = 0;
-        cd.CR[3] = static_cast<uint16>(cd.buffered);
+        cd.CR[3] = static_cast<uint16>(CdPartitionCount(static_cast<uint8>(cd.command[2] >> 8)));
         break;
     case 0x52: { // calculate the actual size of sectors: offset, partition, count
-        uint32 first = 0, count = 0;
-        CdSectorRange(first, count);
-        cd.actualSize = count * 1024;
+        uint32 indices[kBufferSectors];
+        cd.actualSize = CdSectorRange(indices) * 1024;
         CdReport(cd.status);
         flags |= kESEL;
         break;
@@ -244,9 +376,18 @@ void Machine::CdCommand() {
         cd.CR[2] = cd.CR[3] = 0;
         break;
     case 0x54: { // a sector's information: its frame address, file and channel, submode and coding
-        uint32 first = 0, count = 0;
-        CdSectorRange(first, count);
-        const uint32 fad = count ? cd.bufferFAD[first] : 0;
+        // (one sector of a partition, at CR2's offset, 0xFFFF the last; CR4 is not a count here: Deep Fear's file
+        // library gives 0)
+        const uint8 partition = static_cast<uint8>(cd.command[2] >> 8);
+        const uint32 in = CdPartitionCount(partition);
+        const uint32 wanted = cd.command[1] == 0xFFFF ? (in ? in - 1 : 0) : cd.command[1];
+        uint32 fad = 0;
+        for (uint32 i = 0, k = 0; i < cd.buffered; i++) {
+            if (cd.bufferPartition[i] == partition && k++ == wanted) {
+                fad = cd.bufferFAD[i];
+                break;
+            }
+        }
         cd.CR[0] = static_cast<uint16>((cd.status << 8) | ((fad >> 16) & 0xFF));
         cd.CR[1] = static_cast<uint16>(fad);
         cd.CR[2] = cd.CR[3] = 0;
@@ -256,18 +397,19 @@ void Machine::CdCommand() {
     case 0x61: // sectors' data to the data port
     case 0x62: // sectors deleted from the buffer
     case 0x63: { // both
-        uint32 first = 0, count = 0;
-        CdSectorRange(first, count);
+        uint32 indices[kBufferSectors];
+        const uint32 count = CdSectorRange(indices);
         if (command != 0x62) {
-            std::copy(cd.bufferFAD + first, cd.bufferFAD + first + count, cd.transferFAD);
+            for (uint32 i = 0; i < count; i++) {
+                cd.transferFAD[i] = cd.bufferFAD[indices[i]];
+            }
             cd.transferSectors = count;
             cd.transferSize = count * 1024;
             cd.transferOffset = 0;
             flags |= kDRDY;
         }
         if (command != 0x61) {
-            std::copy(cd.bufferFAD + first + count, cd.bufferFAD + cd.buffered, cd.bufferFAD + first);
-            cd.buffered -= count;
+            CdRemove(indices, count);
             cd.HIRQ &= ~kBFUL;
             CdResumeIfRoom();
             if (command == 0x62) {
@@ -326,7 +468,28 @@ void Machine::CdPeriodic() {
         ++g_activity;
         return;
     }
-    cd.bufferFAD[cd.buffered++] = cd.fad;
+    // (through the selector: from the filter the drive is connected to, on through false outputs, to the partition
+    // of the first filter that passes it; or nowhere, and it is left out)
+    uint8 filter = cd.deviceConnection, partition = 0xFF;
+    for (int hops = 0; filter < 24 && hops < 24; hops++) {
+        const auto &f = cd.filters[filter];
+        bool subheader = true; // (a Mode 1 sector's file, channel, submode and coding are all 0)
+        if (f.mode & 0x01) subheader = subheader && f.file == 0;
+        if (f.mode & 0x02) subheader = subheader && f.channel == 0;
+        if (f.mode & 0x04) subheader = subheader && f.submodeValue == 0;
+        if (f.mode & 0x08) subheader = subheader && f.codingValue == 0;
+        if ((f.mode & 0x10) && (f.mode & 0x0F)) subheader = !subheader;
+        const bool range = !(f.mode & 0x40) || (cd.fad >= f.start && cd.fad < f.start + f.count);
+        if (subheader && range) {
+            partition = f.trueConnection;
+            break;
+        }
+        filter = f.falseConnection;
+    }
+    if (partition < 24) {
+        cd.bufferPartition[cd.buffered] = partition;
+        cd.bufferFAD[cd.buffered++] = cd.fad;
+    }
     cd.fad++;
     cd.HIRQ |= kCSCT;
     if (cd.fad >= cd.playEnd) {
@@ -342,13 +505,24 @@ void Machine::CdPeriodic() {
     ++g_activity;
 }
 
-// The sectors a command names: CR2 the first (0xFFFF: the last one), CR4 how many (0xFFFF: to the end), in
-// the buffer as it is (one partition)
-void Machine::CdSectorRange(uint32 &first, uint32 &count) {
+// The sectors a command names, as indices into the buffer: of the partition in CR3's top byte, CR2 the first
+// (0xFFFF: the last one), CR4 how many (0xFFFF: to the end). Returns how many.
+uint32 Machine::CdSectorRange(uint32 *indices) {
     auto &cd = m_cd;
-    const uint32 offset = cd.command[1], wanted = cd.command[3];
-    first = offset == 0xFFFF ? (cd.buffered ? cd.buffered - 1 : 0) : std::min<uint32>(offset, cd.buffered);
-    count = wanted == 0xFFFF ? cd.buffered - first : std::min<uint32>(wanted, cd.buffered - first);
+    const uint8 partition = static_cast<uint8>(cd.command[2] >> 8);
+    const uint32 in = CdPartitionCount(partition), offset = cd.command[1], wanted = cd.command[3];
+    const uint32 first = offset == 0xFFFF ? (in ? in - 1 : 0) : std::min<uint32>(offset, in);
+    const uint32 count = wanted == 0xFFFF ? in - first : std::min<uint32>(wanted, in - first);
+    uint32 n = 0;
+    for (uint32 i = 0, k = 0; i < cd.buffered && n < count; i++) {
+        if (cd.bufferPartition[i] == partition) {
+            if (k >= first) {
+                indices[n++] = i;
+            }
+            k++;
+        }
+    }
+    return n;
 }
 
 // A play that stopped with the buffer full (still "playing") goes on when sectors are taken out of it, as the
