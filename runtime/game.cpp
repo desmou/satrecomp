@@ -188,6 +188,23 @@ bool TakeRumble(int player, RumbleAsk &ask) {
     return true;
 }
 
+namespace {
+DiscHooks g_discHooks;
+} // namespace
+
+void SetDiscHooks(DiscHooks hooks) {
+    g_discHooks = std::move(hooks);
+}
+int DiscInDrive() {
+    return g_discHooks.inDrive ? g_discHooks.inDrive() : 1;
+}
+std::vector<int> DiscsGiven() {
+    return g_discHooks.given ? g_discHooks.given() : std::vector<int>{1};
+}
+bool ChangeDisc(int number) {
+    return g_discHooks.change && g_discHooks.change(number);
+}
+
 uint64_t StateLoads() {
     return g_stateLoads;
 }

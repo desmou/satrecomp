@@ -1750,10 +1750,6 @@ void Port::DiscChanges() {
             noteAsked = "The game asks for disc " + std::to_string(number) + ", which it was not given: quit, and start it with that disc too.";
         }
     }
-    if (satrecomp::hle::TakeRestart()) {
-        fprintf(stderr, "satrecomp: back to the CD player: the console starts again from disc %d\n", DiscNumber(*drive));
-        Restart();
-    }
 }
 #else
 void Port::RunAhead() {}

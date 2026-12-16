@@ -11,6 +11,7 @@
 
 #include "backend.h"
 
+#include <functional>
 #include <string>
 
 #include <cstdint>
@@ -29,14 +30,15 @@ struct BootImage {
     uint32_t firstReadAddress = 0;  // where it is loaded (from the disc header)
 };
 
+// How to read the start-up image of the disc in the drive, for a reset (the system manager's, or the one after the
+// game went to the CD player, SYS_EXECDMP, because the player changed the disc): the disc started is the one in the
+// drive. Without it, `image` (Install's) is started every time.
+void SetBootReader(std::function<bool(BootImage &image)> reader);
+
 // Sets the machine up to start `image` without a BIOS. Call before the hard reset that starts it.
 void Install(Machine &saturn, BootImage image);
 
 bool Active();
-
-// The game went back to the console's CD player (SYS_EXECDMP), which starts the disc in the drive: true once after
-// that, for the port to start the console again (port/main.cpp, Port::Restart: with the disc in the drive now)
-bool TakeRestart();
 
 // Save states (state.h): what the native BIOS is in the middle of
 void Serialize(Archive &ar);

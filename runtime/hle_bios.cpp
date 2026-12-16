@@ -20,6 +20,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <functional>
 #include <set>
 #include <string>
 
@@ -114,7 +115,8 @@ namespace {
         kBupLast = kBupFirst + 9,
         kIntFirst,                  // SCU interrupts, vectors 0x40-0x5F
         kIntLast = kIntFirst + 31,
-        kCdPlayer,                  // SYS_EXECDMP: back to the console's CD player, which starts the disc in the drive
+        kExecDmp,                   // SYS_EXECDMP: the BIOS's CD player (the game is left, as when its disc is changed)
+        kDmpWait,                   // ... the master waits there until a disc is in, then starts it
         kRoutineEnd,
         kUnimplemented = 0x2000,    // + the service's table offset: BIOS services not written yet
         kUnimplementedEnd = 0x2400,
@@ -150,7 +152,8 @@ namespace {
         uint32_t clockReturn = 0;
         uint32_t clockSR = 0;
         uint32_t bootWaited = 0; // how long the master has waited for the CD drive
-        bool restart = false;    // the game went back to the CD player (SYS_EXECDMP): the port starts it again
+        bool inCdPlayer = false; // the game has gone to the CD player (SYS_EXECDMP) and a disc is to be started
+        std::function<bool(BootImage &image)> bootReader; // (SetBootReader)
         // What the save unlocks (Game::saveUnlocks) added to the file the game last read, field by field:
         // the bits set or the amount added (empty: nothing, the game has its file as it is)
         std::vector<uint32_t> saveAdded;
@@ -282,7 +285,7 @@ namespace {
         Poke32(0x258, Address(kReturn));
         Poke32(0x25C, Address(kReturn));
         Poke32(0x260, 0x06000D00);
-        Poke32(0x26C, Address(kCdPlayer));
+        Poke32(0x26C, Address(kExecDmp));
         for (uint32_t a : {0x268u, 0x270u, 0x274u, 0x284u, 0x288u, 0x28Cu, 0x298u, 0x29Cu, 0x2C8u, 0x2CCu, 0x2D0u,
                            0x2D4u, 0x2D8u, 0x2DCu, 0x328u, 0x32Cu, 0x35Cu}) {
             Poke32(a, kUnimplemented + a);
@@ -740,8 +743,14 @@ namespace {
 
 // ---------------------------------------------------------------------------------------------------
 
+void SetBootReader(std::function<bool(BootImage &image)> reader) {
+    g.bootReader = std::move(reader);
+}
+
 void Install(Machine &saturn, BootImage image) {
+    auto reader = std::move(g.bootReader);
     g = {};
+    g.bootReader = std::move(reader);
     g.saturn = &saturn;
     g.image = std::move(image);
 
@@ -766,12 +775,6 @@ bool Active() {
     return g.saturn != nullptr;
 }
 
-bool TakeRestart() {
-    const bool restart = g.restart;
-    g.restart = false;
-    return restart;
-}
-
 void Serialize(Archive &ar) {
     ar.Mark(0x42494F53);
     ar.Pod(g.clockChanging);
@@ -780,6 +783,7 @@ void Serialize(Archive &ar) {
     ar.Pod(g.clockSR);
     ar.Pod(g.bootWaited);
     ar.Vec(g.saveAdded);
+    ar.Pod(g.inCdPlayer);
 }
 
 bool Run(SH2 &c, uint32_t offset) {
@@ -825,6 +829,14 @@ bool Run(SH2 &c, uint32_t offset) {
     switch (routine) {
     case kReset:
         if (c.IsMaster()) {
+            // (the disc started is the one in the drive, which the player may have changed since power on)
+            if (g.bootReader) {
+                BootImage image;
+                if (g.bootReader(image)) {
+                    g.image = std::move(image);
+                }
+            }
+            g.inCdPlayer = false;
             g.bootWaited = 0;
             Access::SetSR(c, 0xF0);
             Access::SetPC(c, Address(kBootWait));
@@ -868,6 +880,34 @@ bool Run(SH2 &c, uint32_t offset) {
         }
         break;
     }
+    case kExecDmp:
+        // SYS_EXECDMP: the game gives the machine to the BIOS's CD player, as a game does when its disc is
+        // changed. The picture goes, the sound stops and the slave CPU with it; when the drive has a disc in and
+        // has read it, that disc is started as at power on (the system manager's reset), as the BIOS starts a
+        // game disc put in while it shows its CD player. (A game goes there on a soft reset too: Deep Fear when its
+        // "insert disc 2" picture is answered with A+B+C+Start; the disc in the drive is then started at once.)
+        if (!c.IsMaster()) {
+            Access::SetPC(c, Address(kIdle));
+            break;
+        }
+        fprintf(stderr, "satrecomp: the game went to the CD player (SYS_EXECDMP, called from %08X)\n", Access::PR(c));
+#ifdef SATRECOMP_OWN_MACHINE
+        g.saturn->LeaveForCdPlayer();
+#endif
+        g.inCdPlayer = true;
+        Access::SetSR(c, 0xF0);
+        Access::SetPC(c, Address(kDmpWait));
+        cycles = 1000;
+        break;
+    case kDmpWait:
+        cycles = 4096;
+#ifdef SATRECOMP_OWN_MACHINE
+        if (g.inCdPlayer && !g.saturn->DiscChanging()) {
+            g.inCdPlayer = false;
+            Access::Write8(c, kSmpcComreg, 0x0D); // (SYSRES: both CPUs start again from the reset vector: kReset)
+        }
+#endif
+        break;
     case kReturnFromInt: ReturnFromException(c); break;
     case kHalt:
         if (g.reported.insert(routine + (c.IsMaster() ? 0 : 0x10000)).second) {
@@ -888,16 +928,6 @@ bool Run(SH2 &c, uint32_t offset) {
     case kReturn: Return(c); break;
     case kIdle:
     case kClockWait: cycles = 64; break; // (the CPU stays here)
-    case kCdPlayer:
-        // SYS_EXECDMP: the console's CD player, which starts the disc in the drive (a game goes back to it on a soft
-        // reset: Deep Fear when its "insert disc 2" picture is answered with A+B+C+Start). The port starts the
-        // console again at the end of the frame (TakeRestart); till then the CPU stays here, interrupts masked.
-        if (!RunningAhead()) {
-            g.restart = true;
-        }
-        Access::SetSR(c, 0xF0);
-        cycles = 64;
-        break;
     case kIntReturn:
         LeaveInterrupt(c);
         cycles = 40;
