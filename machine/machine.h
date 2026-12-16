@@ -226,6 +226,22 @@ private:
         uint32 playEnd = 0;
         uint32 buffered = 0;  // sectors read into the buffer and not taken
         uint32 bufferFAD[200] = {}; // ... their frame addresses, oldest first
+        uint8 bufferPart[200] = {}; // ... and the partition each went to
+        uint8 bufferPool[200] = {}; // ... and for a sector the game put there itself, its data in `pool` (0xFF: the disc's)
+        uint8 pool[200][2048] = {}; // sectors the game put into the buffer ("put sector data")
+        uint8 transferPool[200] = {}; // (transferFAD's sectors: the same)
+        bool putting = false;       // the data port takes the game's sectors for a partition
+        uint8 putPartition = 0;
+        uint8 putPool[200] = {};    // ... into these, transferSize words in all
+        // The selector: the filter the drive's sectors go to first (0xFF: none, they are dropped), and the
+        // filters: a sector that meets a filter's conditions goes to its partition, one that does not to the
+        // filter its false output names (0xFF: dropped). As the drive starts: filter n to partition n.
+        uint8 deviceFilter = 0;
+        struct Filter {
+            uint32 start = 0, range = 0; // frame addresses, for the range check (mode bit 6)
+            uint8 mode = 0;
+            uint8 toTrue = 0, toFalse = 0xFF;
+        } filters[24];
         bool reading = false;
         bool responseTaken = true; // the last command's response has been read
         uint16 transfer[204] = {}; // words waiting at the data port: the TOC, or
@@ -241,7 +257,10 @@ private:
     void CdCommand();
     void CdReport(uint8 status);
     void CdPeriodic();
-    void CdSectorRange(uint32 &first, uint32 &count);
+    // The sectors a command names, as positions in the buffer: at most 200, in the order they came
+    uint32 CdSectorRange(uint32 *positions);
+    void CdTakeOut(const uint32 *positions, uint32 count);
+    uint8 CdFreePool() const; // a place in the pool no sector uses (0xFF: none)
     void CdResumeIfRoom();
 };
 
