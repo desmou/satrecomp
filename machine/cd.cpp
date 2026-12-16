@@ -34,8 +34,43 @@ namespace {
 } // namespace
 
 void Machine::CdReset() {
+    const uint8 disc = m_cd.disc; // (a reset leaves the disc in the drive as it is)
     m_cd = {};
+    m_cd.disc = disc;
     m_cd.periodicDue = m_now + m_clock / 75;
+}
+
+void Machine::SetDiscs(std::vector<Disc> discs) {
+    m_discs = std::move(discs);
+    if (m_discs.empty()) {
+        m_discs.emplace_back();
+    }
+    m_cd.disc = std::min<uint8>(m_cd.disc, static_cast<uint8>(m_discs.size() - 1));
+    m_disc = m_discs[m_cd.disc];
+}
+
+void Machine::LeaveForCdPlayer() {
+    VdpReset();
+    m_sound->Reset();
+    m_soundCpuEnabled = false;
+    slaveEnabled = false;
+}
+
+void Machine::ChangeDisc(uint8 index) {
+    auto &cd = m_cd;
+    if (index >= m_discs.size()) {
+        return;
+    }
+    // The tray opens: what was being read is lost, and the drive reports "open" and that the disc was changed
+    cd.discNext = index;
+    cd.tray = 1;
+    cd.trayDue = m_now + m_clock;
+    cd.status = 0x06;
+    cd.reading = false;
+    cd.buffered = 0;
+    cd.transferSize = cd.transferOffset = cd.transferSectors = 0;
+    cd.HIRQ |= kDCHG;
+    ++g_activity;
 }
 
 uint16 Machine::CdRead(uint32 address) {
@@ -51,9 +86,11 @@ uint16 Machine::CdRead(uint32 address) {
         // (a sector's data, read from the disc when the transfer comes to it)
         static uint8 sector[2048];
         static uint32 sectorFAD = 0xFFFFFFFF;
+        static uint8 sectorDisc = 0;
         const uint32 fad = cd.transferFAD[offset / 1024];
-        if (fad != sectorFAD) {
+        if (fad != sectorFAD || cd.disc != sectorDisc) {
             sectorFAD = fad;
+            sectorDisc = cd.disc;
             if (!satrecomp::ReadDiscSector(fad, sector)) {
                 std::fill(std::begin(sector), std::end(sector), 0);
             }
@@ -93,7 +130,7 @@ void Machine::CdWrite(uint32 address, uint16 value) {
 // The usual response: status, what is under the pickup (track 1's control bits, track and index), where
 void Machine::CdReport(uint8 status) {
     auto &cd = m_cd;
-    if (cd.status == 0x02) { // (stopped: no position)
+    if (cd.status == 0x02 || cd.status == 0x06) { // (stopped, or the tray open: no position)
         cd.CR[0] = static_cast<uint16>((status << 8) | 0xFF);
         cd.CR[1] = cd.CR[2] = cd.CR[3] = 0xFFFF;
         return;
@@ -176,6 +213,10 @@ void Machine::CdCommand() {
         flags |= kEHST;
         break;
     case 0x10: { // play from a frame address, for a number of sectors
+        if (cd.tray) { // (nothing to play while the disc is being changed)
+            CdReport(cd.status);
+            break;
+        }
         const uint32 start = ((cd.command[0] & 0xFF) << 16) | cd.command[1];
         const uint32 end = ((cd.command[2] & 0xFF) << 16) | cd.command[3];
         if (start != 0xFFFFFF) {
@@ -190,6 +231,10 @@ void Machine::CdCommand() {
     case 0x11: { // seek: to a frame address and pause, or stop, or pause where it is
         const uint32 target = ((cd.command[0] & 0xFF) << 16) | cd.command[1];
         cd.reading = false;
+        if (cd.tray) {
+            CdReport(cd.status);
+            break;
+        }
         if (target == 0xFFFFFF) {
             cd.status = 0x01;
         } else if (target & 0x800000) {
@@ -312,6 +357,20 @@ void Machine::CdCommand() {
 void Machine::CdPeriodic() {
     auto &cd = m_cd;
     cd.periodicDue += m_clock / 150;
+    if (cd.tray && m_now >= cd.trayDue) {
+        if (cd.tray == 1) { // (ChangeDisc) the other disc is in and the tray closes: the drive reads it
+            cd.disc = cd.discNext;
+            m_disc = m_discs[cd.disc];
+            cd.status = 0x00;
+            cd.tray = 2;
+            cd.trayDue = m_now + m_clock / 2;
+        } else { // ... and is ready, paused at its start, as after power on
+            cd.status = 0x01;
+            cd.fad = 150;
+            cd.tray = 0;
+        }
+        ++g_activity;
+    }
     cd.HIRQ |= kSCDQ; // (with every periodic report, the drive stopped too: Fighters Megamix's file library waits for it)
     if (cd.responseTaken) {
         CdReport(cd.status | 0x20); // the periodic report (marked as one)

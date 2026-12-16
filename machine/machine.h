@@ -60,7 +60,25 @@ public:
         m_fineHi = hi & 0x07FFFFFF;
     }
     void SetDisc(const Disc &disc) {
-        m_disc = disc;
+        SetDiscs({disc});
+    }
+    // A game of several discs: every disc the player has (their tables of contents), the first in the drive at power
+    // on. A reset leaves in the drive the disc that is in it.
+    void SetDiscs(std::vector<Disc> discs);
+    // Which of them is in the drive (an index into SetDiscs' list; part of a save state)
+    uint8 DiscIn() const {
+        return m_cd.disc;
+    }
+    // The disc changed as a player changes it: the tray opens (the drive says so, and that the disc was changed),
+    // the other disc goes in, and a second later the tray closes and the drive reads the new disc's table of
+    // contents. Nothing for an index SetDiscs did not give.
+    void ChangeDisc(uint8 index);
+    // The game gives the machine to the BIOS's CD player (SYS_EXECDMP, runtime/hle_bios.cpp): the picture goes, the
+    // sound stops, the slave CPU is turned off; the native BIOS then starts the disc in the drive
+    void LeaveForCdPlayer();
+    // The tray is open, or the drive has not yet read the disc put in (ChangeDisc)
+    bool DiscChanging() const {
+        return m_cd.tray != 0;
     }
     // The buttons a player holds (Saturn control pad layout, 1 = pressed), asked when the game reads the pads
     std::function<uint16(int player)> readPad;
@@ -217,7 +235,8 @@ private:
     void Write16(uint32 address, uint16 value) override;
 
     // --- CD drive (0x05890000) ---
-    Disc m_disc;
+    Disc m_disc;               // the disc in the drive (m_discs[m_cd.disc])
+    std::vector<Disc> m_discs; // every disc there is (SetDiscs)
     struct {
         uint16 HIRQ = 0x0BE1, HIRQMask = 0, CR[4] = {0x0043, 0x4442, 0x4C4F, 0x434B}; // ("CDBLOCK")
         uint16 command[4] = {};
@@ -234,6 +253,10 @@ private:
         uint32 transferSize = 0, transferOffset = 0; // in words
         uint32 actualSize = 0; // words, as worked out by "calculate actual size"
         uint64 periodicDue = 0;
+        uint8 disc = 0;     // which of m_discs is in the drive
+        uint8 discNext = 0; // ... going in (ChangeDisc)
+        uint8 tray = 0;     // 0 closed, 1 open (ChangeDisc), 2 closed and the new disc being read
+        uint64 trayDue = 0; // when the tray goes on to its next step
     } m_cd;
     void CdReset();
     uint16 CdRead(uint32 address);

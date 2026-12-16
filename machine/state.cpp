@@ -5,6 +5,8 @@
 
 #include "../runtime/state.h"
 
+#include <algorithm>
+
 namespace satrecomp::machine {
 
 void SH2::Serialize(Archive &ar) {
@@ -69,6 +71,10 @@ void Machine::Serialize(Archive &ar) {
         // (the RAM vectors keep their place, but in case: what points into them)
         ramHigh = m_ramHigh.data();
         ramLow = m_ramLow.data();
+        // (the disc the state was saved with is in the drive: SetDiscs' list must have it, the port sees to that)
+        m_cd.disc = std::min<uint8>(m_cd.disc, static_cast<uint8>(m_discs.size() - 1));
+        m_cd.discNext = std::min<uint8>(m_cd.discNext, static_cast<uint8>(m_discs.size() - 1));
+        m_disc = m_discs[m_cd.disc];
         ++g_codeEpoch; // (work RAM is other RAM now: translations are compared with it again)
         ++g_activity;
     }

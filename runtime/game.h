@@ -173,6 +173,12 @@ struct Game {
     // game made in it is the one to go to), and what the VDP1 draws then is that picture. The game goes on as
     // if none of this had happened. Not given: the port offers none of this.
     bool (*betweenRuns)() = nullptr;
+    // A game of several discs (game.cfg's `discs`; DiscInDrive): the disc the game asks the player for now, by its
+    // number, or 0 when it asks for none. After every frame (not one run ahead) the port changes to it by itself
+    // when the player gave that disc (ChangeDisc), so that a player who gave every disc never changes one; when the
+    // player did not, it says which disc is needed. Not given: the disc is changed only when the player says (the
+    // menu's Change disc).
+    int (*wantedDisc)() = nullptr;
 };
 // Filled in by RegisterGame (lift.h)
 Game &TheGame();
@@ -238,6 +244,22 @@ void SetBetweenFraction(double t);
 uint64_t FrameNumber();
 void SetFrameNumber(uint64_t frame);
 void SetRunningAhead(bool on);
+// A game of several discs: the port is given each disc the player has (--disc, more than once), and knows each by
+// the number its header gives it (the device field, "CD-n/m": n; 1 for a disc whose header says nothing).
+// The number of the disc in the drive; 0 while the tray is open or the disc put in has not been read yet
+int DiscInDrive();
+// The numbers of the discs the player gave
+std::vector<int> DiscsGiven();
+// Changes the disc as the player would (the drive's tray opens, that disc goes in, and the tray closes a second
+// later). False when the player gave no disc of that number, or it is in the drive already.
+bool ChangeDisc(int number);
+struct DiscHooks {
+    std::function<int()> inDrive;
+    std::function<std::vector<int>()> given;
+    std::function<bool(int number)> change;
+};
+void SetDiscHooks(DiscHooks hooks); // (the port's)
+
 // Where a game's sources may write a file of their own for the player (a table to read outside the game):
 // `name` in the folder settings.ini is in. Empty when the game was started without one.
 std::string DataFilePath(const std::string &name);
