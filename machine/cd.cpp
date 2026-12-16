@@ -8,8 +8,15 @@
 // its partitions, and the selector's filters send each sector to one by their frame address ranges (Virtual On
 // keeps files it loaded in partitions of their own and reads them later); a mode 2 sector's subheader conditions
 // are not looked at. As the drive starts, every sector goes to partition 0.
+//
+// CD music. A play from the start of an audio track (by its track and index, as Virtual On's CD library asks for
+// it) is the music player's (runtime/music.h, which a game's lifted CD routines use too): it plays the tracks
+// into the sound chip's CD audio input, as many times as the play's mode says (15: until stopped), and the drive
+// reads no sectors for them. The status reports where the music is; a seek pauses it ("no change") or stops it;
+// a play with "no change" as its start goes on from the pause.
 #include "machine.h"
 #include "lift.h"
+#include "music.h"
 
 #include <algorithm>
 #include <cstdio>
@@ -33,6 +40,14 @@ namespace {
         kSCDQ = 0x0400, // subcode read
     };
     constexpr uint32 kBufferSectors = 200;
+    // A sector length's bytes (command 60), and where they start in the whole sector (2352 bytes: sync, header,
+    // a mode 2 sector's subheader, its data): 2048 is the data alone, after the header (mode 1) or the subheader
+    // (mode 2: the header's last byte says which)
+    constexpr uint32 kSectorBytes[4] = {2048, 2336, 2340, 2352};
+    uint32 SectorStart(uint8 length, const uint8 *whole) {
+        static constexpr uint32 kStart[4] = {0, 16, 12, 0};
+        return length == 0 ? (whole[15] == 1 ? 16u : 24u) : kStart[length];
+    }
 } // namespace
 
 void Machine::CdReset() {
@@ -56,8 +71,9 @@ uint16 Machine::CdRead(uint32 address) {
         // (a sector's data, read from the disc when the transfer comes to it)
         static uint8 sector[2048];
         static uint32 sectorFAD = 0xFFFFFFFF;
-        if (cd.transferPool[offset / 1024] != 0xFF) { // (a sector the game put there)
-            const uint8 *data = cd.pool[cd.transferPool[offset / 1024]] + (offset % 1024) * 2;
+        if (cd.transferPool[offset / cd.sectorWords] != 0xFF) { // (a sector the game put there, as long as the get length says)
+            const uint8 *whole = cd.pool[cd.transferPool[offset / cd.sectorWords]];
+            const uint8 *data = whole + SectorStart(cd.getLength, whole) + (offset % cd.sectorWords) * 2;
             return static_cast<uint16>((data[0] << 8) | data[1]);
         }
         const uint32 fad = cd.transferFAD[offset / 1024];
@@ -88,7 +104,8 @@ void Machine::CdWrite(uint32 address, uint16 value) {
     if (address < 0x90000 || address >= 0x98000 || (address & 0xFFFF) < 0x08) { // the data port: a sector being put
         if (cd.putting && cd.transferOffset < cd.transferSize) {
             const uint32 offset = cd.transferOffset++;
-            uint8 *data = cd.pool[cd.putPool[offset / 1024]] + (offset % 1024) * 2;
+            uint8 *whole = cd.pool[cd.putPool[offset / cd.sectorWords]];
+            uint8 *data = whole + SectorStart(cd.putLength, whole) + (offset % cd.sectorWords) * 2;
             data[0] = static_cast<uint8>(value >> 8);
             data[1] = static_cast<uint8>(value);
         }
@@ -111,6 +128,13 @@ void Machine::CdWrite(uint32 address, uint16 value) {
 // The usual response: status, what is under the pickup (track 1's control bits, track and index), where
 void Machine::CdReport(uint8 status) {
     auto &cd = m_cd;
+    if (cd.music) { // (where the music is)
+        for (const Disc::Track &t : m_disc.tracks) {
+            if (t.number == music::CurrentTrack()) {
+                cd.fad = t.startFAD + music::CurrentSector();
+            }
+        }
+    }
     if (cd.status == 0x02) { // (stopped: no position)
         cd.CR[0] = static_cast<uint16>((status << 8) | 0xFF);
         cd.CR[1] = cd.CR[2] = cd.CR[3] = 0xFFFF;
@@ -182,7 +206,7 @@ void Machine::CdCommand() {
     case 0x06: // end of a data transfer: how much was taken (or put: the sectors put go into their partition now)
         if (cd.putting) {
             cd.putting = false;
-            for (uint32 i = 0; i < cd.transferSize / 1024 && cd.buffered < kBufferSectors; i++) {
+            for (uint32 i = 0; i < cd.transferSize / cd.sectorWords && cd.buffered < kBufferSectors; i++) {
                 cd.bufferFAD[cd.buffered] = 0;
                 cd.bufferPart[cd.buffered] = cd.putPartition;
                 cd.bufferPool[cd.buffered++] = cd.putPool[i];
@@ -204,9 +228,40 @@ void Machine::CdCommand() {
         cd.transferSectors = 0;
         flags |= kEHST;
         break;
-    case 0x10: { // play from a frame address, for a number of sectors
+    case 0x10: { // play from a frame address, for a number of sectors (or audio tracks: CD music, above)
         const uint32 start = ((cd.command[0] & 0xFF) << 16) | cd.command[1];
         const uint32 end = ((cd.command[2] & 0xFF) << 16) | cd.command[3];
+        const uint8 mode = static_cast<uint8>(cd.command[2] >> 8);
+        // (a track and index: the start of an audio track; or the start of one by its frame address)
+        int track = 0;
+        for (const Disc::Track &t : m_disc.tracks) {
+            const bool byTrack = start != 0 && !(start & 0x800000) && (start >> 8) == t.number;
+            const bool byAddress = start != 0xFFFFFF && (start & 0x800000) && (start & 0x7FFFFF) == t.startFAD;
+            if ((byTrack || byAddress) && t.control == 0 && music::IsAudioTrack(t.number)) {
+                track = t.number;
+                cd.fad = t.startFAD;
+            }
+        }
+        if (track) {
+            // (to the end of the track the end position names, or of the first one)
+            const int last = (end & 0x800000) || end == 0 || end == 0xFFFFFF ? track : std::max<int>(track, end >> 8);
+            music::Play(track, last, mode == 0xFF ? 0 : mode & 0x0F);
+            cd.music = true;
+            cd.reading = false;
+            cd.status = 0x03;
+            CdReport(0x04);
+            break;
+        }
+        if (start == 0xFFFFFF && cd.music && music::GetState() == music::State::Paused) {
+            music::Resume();
+            cd.status = 0x03;
+            CdReport(cd.status);
+            break;
+        }
+        if (cd.music) {
+            music::Stop();
+            cd.music = false;
+        }
         if (start != 0xFFFFFF) {
             cd.fad = start & 0x7FFFFF;
         }
@@ -219,6 +274,16 @@ void Machine::CdCommand() {
     case 0x11: { // seek: to a frame address and pause, or stop, or pause where it is
         const uint32 target = ((cd.command[0] & 0xFF) << 16) | cd.command[1];
         cd.reading = false;
+        if (cd.music) {
+            if (target == 0xFFFFFF) {
+                music::Pause(); // (a play from "no change" goes on)
+                cd.status = 0x01;
+                CdReport(cd.status);
+                break;
+            }
+            music::Stop();
+            cd.music = false;
+        }
         if (target == 0xFFFFFF) {
             cd.status = 0x01;
         } else if (target & 0x800000) {
@@ -277,7 +342,13 @@ void Machine::CdCommand() {
         break;
     }
     case 0x42: // a filter's subheader conditions (only a mode 2 sector has a subheader)
-    case 0x60: // the sector length
+    case 0x60: // the sector lengths, for getting sectors and for putting them (0xFF: as it was)
+        if (command == 0x60 && (cd.command[0] & 0xFF) < 4) {
+            cd.getLength = static_cast<uint8>(cd.command[0] & 0xFF);
+        }
+        if (command == 0x60 && (cd.command[1] >> 8) < 4) {
+            cd.putLength = static_cast<uint8>(cd.command[1] >> 8);
+        }
         CdReport(cd.status);
         flags |= kESEL;
         break;
@@ -357,12 +428,17 @@ void Machine::CdCommand() {
         uint32 positions[kBufferSectors];
         const uint32 count = CdSectorRange(positions);
         if (command != 0x62) {
+            bool put = count > 0;
             for (uint32 i = 0; i < count; i++) {
                 cd.transferFAD[i] = cd.bufferFAD[positions[i]];
                 cd.transferPool[i] = cd.bufferPool[positions[i]];
+                put = put && cd.transferPool[i] != 0xFF;
             }
+            // (the disc's sectors are their 2048 bytes of data whatever the get length: only those the game put
+            // come as long as it says)
+            cd.sectorWords = static_cast<uint16>(put ? kSectorBytes[cd.getLength] / 2 : 1024);
             cd.transferSectors = count;
-            cd.transferSize = count * 1024;
+            cd.transferSize = count * cd.sectorWords;
             cd.transferOffset = 0;
             flags |= kDRDY;
         }
@@ -383,13 +459,16 @@ void Machine::CdCommand() {
         cd.putPartition = static_cast<uint8>(cd.command[2] >> 8);
         cd.transferSectors = 0;
         cd.transferSize = cd.transferOffset = 0;
+        cd.sectorWords = static_cast<uint16>(kSectorBytes[cd.putLength] / 2);
         for (uint32 i = 0; i < wanted; i++) {
             const uint8 place = CdFreePool();
             if (place == 0xFF) {
                 break;
             }
             cd.putPool[i] = place;
-            cd.transferSize += 1024; // (so that the next CdFreePool sees this place taken)
+            std::fill(std::begin(cd.pool[place]), std::end(cd.pool[place]), 0);
+            cd.pool[place][15] = 2; // (a sector of data alone: mode 2, as a put of 2048 bytes has no header)
+            cd.transferSize += cd.sectorWords; // (so that the next CdFreePool sees this place taken)
         }
         CdReport(cd.status);
         flags |= kDRDY;
@@ -431,6 +510,11 @@ void Machine::CdPeriodic() {
     auto &cd = m_cd;
     cd.periodicDue += m_clock / 150;
     cd.HIRQ |= kSCDQ; // (with every periodic report, the drive stopped too: Fighters Megamix's file library waits for it)
+    if (cd.music && music::GetState() == music::State::Stopped) {
+        cd.music = false; // (the music played to its end: the drive pauses there)
+        cd.status = 0x01;
+        cd.HIRQ |= kPEND;
+    }
     if (cd.responseTaken) {
         CdReport(cd.status | 0x20); // the periodic report (marked as one)
     }
@@ -521,7 +605,7 @@ uint8 Machine::CdFreePool() const {
         }
     }
     if (cd.putting) {
-        for (uint32 i = 0; i < cd.transferSize / 1024; i++) {
+        for (uint32 i = 0; i < cd.transferSize / cd.sectorWords; i++) {
             used[cd.putPool[i]] = true;
         }
     }
