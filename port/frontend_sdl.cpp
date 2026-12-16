@@ -144,16 +144,20 @@ bool WaitForRefresh() {
     // The CRT's mode: 240 lines whatever the picture's, as a Saturn's signal is (its frame is 263 lines at 15.7 kHz in
     // every mode: a picture of 224 lines is that many of them in the middle, and a TV never changes mode for it), at
     // the rate of a frame of 263 lines at the dot clock's line rate (59.83 Hz with 352 dots a line, 59.76 with 320).
+    // A PAL game's: 288 lines, at the rate of a frame of 313 lines at 15,625 Hz (49.92 Hz).
     // An interlaced or high-resolution picture goes on the same lines, so the CRT's mode is only made again when the
     // game changes its dot clock (recomp-common's ArcadeScreen::SetBoard)
-    constexpr int kCrtLines = 240;
+    constexpr int kCrtLines = 240, kCrtLinesPal = 288;
+    int CrtLines(const Port &port) {
+        return port.Pal() ? kCrtLinesPal : kCrtLines;
+    }
     constexpr int kCrtSettle = 30;   // (passes of the loop a new rate is kept before the mode is made again for it)
     constexpr uint64_t kCrtBoot = 300; // (and not in the game's first frames, while it sets up its video: five seconds)
     recomp::sdl::ArcadeBoard CrtBoard(const Port &port) {
         int columns = 320;
         double rate = 0;
         port.ScreenMode(columns, rate, true);
-        return {columns, kCrtLines, rate};
+        return {columns, CrtLines(port), rate};
     }
     // A picture made smaller (each pixel the average of those it covers): the menu drawn on the Saturn's own pixels on
     // a CRT, which a super resolution stretches as it does the game's
@@ -320,7 +324,9 @@ int RunWindowed(Port &port) {
     // (before its first frames the game has the dot clock a reset gives, 320 dots a line, and the games so far take 352
     // in their first two seconds: the CRT's first mode at that rate, followed only after kCrtBoot, so as not to be made
     // again as the game starts; a game that keeps 320 has it made again then)
-    recomp::sdl::ArcadeScreen arcade(port.frame == 0 ? recomp::sdl::ArcadeBoard{352, kCrtLines, 28636364.0 / 1820 / 263} : CrtBoard(port));
+    recomp::sdl::ArcadeScreen arcade(port.frame == 0 ? (port.Pal() ? recomp::sdl::ArcadeBoard{352, kCrtLinesPal, 28437500.0 / 1820 / 313}
+                                                                    : recomp::sdl::ArcadeBoard{352, kCrtLines, 28636364.0 / 1820 / 263})
+                                                     : CrtBoard(port));
     bool onCrt = false;
     if (CrtOutput()) {
         const recomp::sdl::ArcadeBoard board = arcade.Board();
@@ -1361,11 +1367,12 @@ int RunWindowed(Port &port) {
             int columns = 320;
             double rate = 0;
             port.ScreenMode(columns, rate, true);
-            crtGrid.assign(static_cast<size_t>(columns) * kCrtLines, 0);
-            crtPicture.Draw(crtGrid.data(), columns, kCrtLines);
-            showInstead(crtGrid.data(), static_cast<uint32_t>(columns), kCrtLines);
+            const int crtLines = CrtLines(port);
+            crtGrid.assign(static_cast<size_t>(columns) * crtLines, 0);
+            crtPicture.Draw(crtGrid.data(), columns, crtLines);
+            showInstead(crtGrid.data(), static_cast<uint32_t>(columns), crtLines);
             if (shaded) {
-                showShaded(crtGrid.data(), static_cast<uint32_t>(columns), kCrtLines, false);
+                showShaded(crtGrid.data(), static_cast<uint32_t>(columns), crtLines, false);
             } else if (port.gpu) {
                 port.gpu->Present(window);
             } else {

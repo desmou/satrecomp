@@ -141,6 +141,8 @@ struct Port {
     // columns at low resolution (320 or 352: a high-resolution picture's halved), and the rate of its frames: with
     // `progressive`, of a frame of 263 lines (a CRT's mode is made at it, interlaced or not), else as they come now
     void ScreenMode(int &columns, double &rate, bool progressive) const;
+    // A PAL game (game.cfg's video = pal): 50 frames a second of 313 lines, for a CRT's mode
+    bool Pal() const;
     bool quit = false; // the player chose the menu's "Quit game": the run stops
     bool MenuPicture(std::vector<uint32_t> &pixels, uint32_t &width, uint32_t &height);
     std::string menuTest; // tests: "FRAME:KEYS[:shot.png]": open the menu at that frame and press (u d l r a s)

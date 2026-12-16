@@ -684,6 +684,11 @@ bool Port::Init() {
         sat.SetDisc(disc);
     }
     sat.readPad = [this](int player) { return static_cast<uint16_t>(pad[player & 1].load() & 0xFFF8); };
+#ifdef GAME_VIDEO
+    // (a PAL game: game.cfg's video = pal)
+    sat.SetPal(std::string(GAME_VIDEO) == "pal");
+    satrecomp::SetPal(sat.Pal());
+#endif
 
     // The native BIOS starts the disc (runtime/hle_bios.h)
     if (!opt.biosPath.empty()) {
@@ -1120,11 +1125,19 @@ void Port::ScreenMode(int &columns, double &rate, bool progressive) const {
     const uint32_t width = videoRenderer ? videoRenderer->PictureWidth() : 320;
     columns = static_cast<int>(width > 352 ? width / 2 : width);
 #ifdef SATRECOMP_OWN_MACHINE
-    rate = saturn->LineRate() / (progressive ? 263.0 : saturn->FrameLines());
+    rate = saturn->LineRate() / (progressive ? saturn->ProgressiveLines() : saturn->FrameLines());
 #else
     // (the reference build: the line rate of the dot clock the picture's columns go with; frames of 263 lines)
     (void)progressive;
     rate = columns == 352 ? 28636364.0 / 1820 / 263 : 26846591.0 / 1708 / 263;
+#endif
+}
+
+bool Port::Pal() const {
+#ifdef SATRECOMP_OWN_MACHINE
+    return saturn && saturn->Pal();
+#else
+    return false;
 #endif
 }
 

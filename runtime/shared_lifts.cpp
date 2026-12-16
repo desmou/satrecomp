@@ -285,7 +285,10 @@ PerAddresses PerAt(Guest &g) {
     const uint32_t work = g.Read32(g.PC() + 0x210) - 0x28;
     return {work + 0x0C, work, work + 0x1D, work + 0x22, work + 0x23, g.PC() + 0x30C, g.PC() + 0x2E0};
 }
-constexpr uint8_t kAreaCode = 0x04; // (North America: the disc's)
+// (the area code: North America, or Europe on a PAL machine)
+uint8_t AreaCode() {
+    return satrecomp::IsPal() ? 0x0C : 0x04;
+}
 
 struct Smpc {
     bool resetDisabled = false, soundOff = false;
@@ -304,7 +307,7 @@ uint8_t Bcd(unsigned value) {
 // every run is the same
 void ClockInto(uint8_t *out, uint64_t frames) {
     static const unsigned kDays[12] = {31, 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31};
-    uint64_t seconds = frames * 1001 / 60000;
+    uint64_t seconds = satrecomp::IsPal() ? frames / 50 : frames * 1001 / 60000;
     uint64_t days = seconds / 86400;
     seconds %= 86400;
     unsigned year = 1994, month = 0, weekday = static_cast<unsigned>((6 + days) % 7);
@@ -390,7 +393,7 @@ bool PerSendCommand(Guest &g) {
         status[0] = static_cast<uint8_t>(0x80 | (g_smpc.resetDisabled ? 0x40 : 0));
         ClockInto(&status[4], g_smpc.requests);
         status[12] = 0x00;
-        status[13] = kAreaCode;
+        status[13] = AreaCode();
         status[14] = static_cast<uint8_t>(0x7C | (g_smpc.soundOff ? 0x01 : 0));
         status[15] = 0x00;
         sr = wantControllers ? 0x60 : 0x40;
