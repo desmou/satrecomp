@@ -88,10 +88,6 @@ public:
     bool DiscChanging() const {
         return m_cd.tray != 0;
     }
-    // Another disc put in the drive (a game on several discs), as the drive has it once the lid is shut again: the
-    // new disc read, paused at its start, the buffer empty, and the "disc changed" flag set. (The time the lid is
-    // open is left out: the drive says at once what it says once it has read the new disc.)
-    void ChangeDisc(const Disc &disc);
     // The buttons a player holds (Saturn control pad layout, 1 = pressed), asked when the game reads the pads
     std::function<uint16(int player)> readPad;
     // A 3D Control Pad in analog mode in that port, in place of the digital pad, when this gives true: its stick (x

@@ -17,6 +17,7 @@
 #include <cstdint>
 #include <functional>
 #include <string>
+#include <utility>
 #include <vector>
 
 namespace port {
@@ -50,11 +51,15 @@ public:
     }
     // The Controls page's Edit touch layout (touch.h): offered while this is set (before Open)
     bool touchEditable = false;
+    // A game of several discs (port.h, discs): the discs the player gave, each its number and name, the one in the
+    // drive first; asked when the menu opens. With more than one, the Game tab has a Change disc page with a row for
+    // each of the others, whose action is ChangeDisc (the disc chosen: ChosenDisc).
+    std::function<std::vector<std::pair<int, std::string>>()> discs;
+    int ChosenDisc() const {
+        return m_chosenDisc;
+    }
     // The "Mute" row: the frontend plays nothing while this is set (--mute starts with it set)
     bool muted = false;
-    // A game on several discs: how many the player gave, and the number of the one in the drive (the Game page's
-    // Change disc, offered when there is more than one; set before Open)
-    int discs = 1, discIn = 1;
     int Slot() const {
         return m_menu.Slot();
     }
@@ -114,6 +119,8 @@ private:
     std::vector<size_t> m_of;       // (each menu feature row's place in the game's features)
     std::vector<std::string> m_ids; // (each menu feature's id, for the hotkeys)
     std::vector<Action> m_commands; // (what each of the config's commands does, by place)
+    std::vector<int> m_commandDisc; // (the disc each ChangeDisc command puts in, by place; 0 for the others)
+    int m_chosenDisc = 0;
 };
 
 } // namespace port

@@ -171,6 +171,7 @@ void Menu::Configure(bool withStates) {
         }
     }
     m_commands.clear();
+    m_commandDisc.clear();
     if (touchEditable) {
         // The touch pad's layout editor, on the Controls page beside the Touch controls setting
         config.commands.push_back({"Controls", "Edit touch layout",
@@ -189,14 +190,24 @@ void Menu::Configure(bool withStates) {
                                "output on, on Windows."});
     m_commands.push_back(Action::CrtPicture);
 #endif
-    if (discs > 1) {
-        // A game on several discs: the next one put in, on the Game page
-        config.commands.push_back({layout::kGame, "Change disc",
-                                   "Disc " + std::to_string(discIn) + " is in the drive. This puts the next one in, as opening the lid "
-                                   "and changing the disc does: a game that watches the lid goes back to the console's start screen, "
-                                   "which starts the new disc, and Reset game starts it otherwise. A game that asks for its other disc "
-                                   "is given it at once without this."});
-        m_commands.push_back(Action::ChangeDisc);
+    // A game of several discs: a Change disc page under Game, a row for each disc given that is not in the drive
+    // (the drive's tray opens, the disc goes in, and the game sees the change as on a Saturn)
+    if (discs) {
+        const std::vector<std::pair<int, std::string>> given = discs();
+        if (given.size() > 1) {
+            config.pages.push_back({"Change disc", layout::kGame,
+                                    "Puts another of the game's discs in the drive (" + given.front().second + " is in now). Where "
+                                    "the port knows when the game asks for one, it changes the disc by itself.", false});
+            for (size_t i = 1; i < given.size(); i++) {
+                config.commands.push_back({"Change disc", "Put in " + given[i].second,
+                                           "Opens the drive, puts " + given[i].second + " in and closes it, as you would on a Saturn. "
+                                           "What the game does then is its own: many go back to the CD player and "
+                                           "start the new disc."});
+                m_commands.push_back(Action::ChangeDisc);
+                m_commandDisc.resize(m_commands.size(), 0);
+                m_commandDisc.back() = given[i].first;
+            }
+        }
     }
     if (satrecomp::TheGame().exportPictures) {
         // A Pictures page under Game (after Cheats and Sound), with its two commands (Press: the first exports, the
@@ -308,7 +319,12 @@ Menu::Action Menu::ActionOf(const recomp::Menu::Chosen &chosen) {
     case recomp::Menu::Chosen::Quit: return Action::Quit;
     case recomp::Menu::Chosen::Reset: return Action::ResetGame;
     case recomp::Menu::Chosen::ResetOptions: return Action::ResetOptions;
-    case recomp::Menu::Chosen::Command: return chosen.id >= 0 && chosen.id < static_cast<int>(m_commands.size()) ? m_commands[static_cast<size_t>(chosen.id)] : Action::None;
+    case recomp::Menu::Chosen::Command:
+        if (chosen.id < 0 || chosen.id >= static_cast<int>(m_commands.size())) {
+            return Action::None;
+        }
+        m_chosenDisc = static_cast<size_t>(chosen.id) < m_commandDisc.size() ? m_commandDisc[static_cast<size_t>(chosen.id)] : 0;
+        return m_commands[static_cast<size_t>(chosen.id)];
     case recomp::Menu::Chosen::Action: return chosen.id == kSetResetPoint ? Action::SetResetPoint : Action::GoToResetPoint;
     default: return Action::None;
     }
