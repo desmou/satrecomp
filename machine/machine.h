@@ -224,8 +224,19 @@ private:
         uint8 status = 0x01;  // 0 busy, 1 pause, 2 standby, 3 play, 4 seek, ...
         uint32 fad = 150;     // where the drive's pickup is
         uint32 playEnd = 0;
-        uint32 buffered = 0;  // sectors read into the buffer and not taken
+        uint32 buffered = 0;  // sectors read into the buffer and not taken, in all partitions
         uint32 bufferFAD[200] = {}; // ... their frame addresses, oldest first
+        uint8 bufferPartition[200] = {}; // ... and the partition each is in
+        // The selector: the drive's sectors go to one filter (the CD device connection); a filter passes a sector to
+        // a partition of the buffer (its true connection) or on to another filter (its false connection); 0xFF:
+        // nowhere. A Mode 1 sector has no subheader, so its file, channel, submode and coding are all 0.
+        struct Filter {
+            uint32 start, count;          // the range of frame addresses (mode bit 6)
+            uint8 mode;                   // 1 file, 2 channel, 4 submode, 8 coding, 0x10 reversed, 0x40 range
+            uint8 file, channel, submodeMask, submodeValue, codingMask, codingValue;
+            uint8 trueConnection, falseConnection;
+        } filters[24] = {};
+        uint8 deviceConnection = 0;
         bool reading = false;
         bool responseTaken = true; // the last command's response has been read
         uint16 transfer[204] = {}; // words waiting at the data port: the TOC, or
@@ -241,7 +252,10 @@ private:
     void CdCommand();
     void CdReport(uint8 status);
     void CdPeriodic();
-    void CdSectorRange(uint32 &first, uint32 &count);
+    uint32 CdSectorRange(uint32 *indices);
+    uint32 CdPartitionCount(uint8 partition) const;
+    void CdRemove(const uint32 *indices, uint32 count);
+    void CdResetFilters();
     void CdResumeIfRoom();
 };
 
