@@ -278,8 +278,9 @@ LABEL:                          \
     SN_HW_BEGIN()               \
     (void)c.__VA_ARGS__;
 
-// A branch with a delay slot: before and after its slot instruction
+// A branch with a delay slot: before and after its slot instruction. (A yield asked for by the slot
+// instruction, a write that signals the other CPU, stays pending, as it does in the interpreter.)
 #define SN_SLOT_BEGIN(TARGET) c.SetupDelaySlot(TARGET);
 #define SN_SLOT_END()           \
     c.m_delaySlot = false;      \
-    c.m_intrFlags.pending = c.INTC.pending.level > c.SR.ILevel;
+    c.m_intrFlags.pending = c.m_yieldRequest || c.INTC.pending.level > c.SR.ILevel;
