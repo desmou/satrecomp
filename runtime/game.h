@@ -116,6 +116,18 @@ struct Game {
     // the player), and while the left stick is in use gives the game a 3D Control Pad in that mode with the gamepad's
     // stick and triggers, and the digital pad otherwise (Port::stick, Machine::readAnalog). nullptr: not offered.
     const char *analogPad = nullptr;
+    // Port 2 has nothing in it while nobody plays player 2 (no gamepad is theirs and no keys are chosen for them),
+    // as on a Saturn with one pad: for a game that asks both players something when two pads are connected (its
+    // first screen, which controller each has) and waits for both. The input movie has it (port.h, kPadAbsent).
+    // Not set: both ports always have a pad.
+    bool secondPortEmpty = false;
+    // Whether a player's gamepad is to be the Saturn Twin Stick now (the game's own controller choice, say): the
+    // left stick and the d-pad are then the left lever (the directions), the right stick the right lever (up Y,
+    // down B, left X, right Z), the left trigger and shoulder button the left lever's trigger and button (L, R),
+    // the right trigger and shoulder button the right lever's (A, C), and Start Start, as the Twin Stick reports
+    // them (Sega's STN-50, the Twin Stick user's manual). Asked as the controllers are read, on the host's side
+    // (not the game's: a flag the game's frame hook keeps, not memory read now). Not given: never.
+    bool (*twinStick)(int player) = nullptr;
     // The disc's music, for a custom soundtrack (port/soundtrack.h); none: its files go by the tracks' numbers alone
     std::vector<Song> songs;
     std::vector<SongDisc> songDiscs;

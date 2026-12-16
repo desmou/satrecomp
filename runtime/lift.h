@@ -119,7 +119,8 @@ void AskForDisc(int number);
 // A PAL machine (machine::Machine::SetPal): for what the lifts report about the system (the area code, the clock)
 void SetPal(bool pal);
 bool IsPal();
-// The buttons a player holds right now (Saturn control pad layout, 1 = pressed; player 0 or 1).
+// The buttons a player holds right now (Saturn control pad layout, 1 = pressed; player 0 or 1). Bit 0 of player
+// 2's: nothing is in port 2 (port.h kPadAbsent; Game::secondPortEmpty), never a button.
 using PadReader = std::function<uint16_t(int player)>;
 void SetPadReader(PadReader reader);
 uint16_t ReadPad(int player);

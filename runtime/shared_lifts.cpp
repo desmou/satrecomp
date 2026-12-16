@@ -251,7 +251,7 @@ bool Am2ReadPads(Guest &g) {
     const uint32_t kHeldBefore[2] = {kPads + 6, kPads + 30};
     for (int player = 0; player < 2; player++) {
         const uint16_t before = g.Read16(kHeld[player]);
-        const uint16_t held = satrecomp::ReadPad(player);
+        const uint16_t held = satrecomp::ReadPad(player) & 0xFFF8; // (not kPadAbsent)
         g.Write16(kHeldBefore[player], before);
         g.Write16(kHeld[player], held);
         g.Write16(kPressed[player], static_cast<uint16_t>((before ^ held) & held));
@@ -401,12 +401,17 @@ bool PerSendCommand(Guest &g) {
             control ^= 0x80; // (the handler asks the chip to go on to the controllers)
         }
     }
-    // Controllers: each port reports one device, a digital pad, with two bytes of buttons (0 = pressed)
+    // Controllers: each port reports one device, a digital pad, with two bytes of buttons (0 = pressed); port 2
+    // perhaps nothing (ReadPad's bit 0: port.h kPadAbsent, Game::secondPortEmpty)
     uint8_t raw[32];
     memset(raw, 0xFF, sizeof(raw));
     if (wantControllers) {
         for (int player = 0; player < 2; player++) {
             const uint16_t held = satrecomp::ReadPad(player);
+            if (player == 1 && (held & 0x0001)) {
+                raw[4] = 0xF0; // (nothing connected; the rest stays 0xFF)
+                break;
+            }
             raw[player * 4] = 0xF1;
             raw[player * 4 + 1] = 0x02;
             raw[player * 4 + 2] = static_cast<uint8_t>(~(held >> 8));
