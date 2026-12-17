@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+- **Mesh as transparency** (the Display page, `mesh_transparency`; GPU renderer; off by default; docs/FEATURES.md): a
+  polygon or sprite the VDP1 draws as mesh, on every other pixel, is drawn whole at half strength over what is behind
+  it, as a television of the time blurred it. The GPU's VDP1 framebuffers gain a second channel for the mesh quads;
+  off, it stays empty and every picture is as before. (The Metal text of `quad.frag` and `compose.frag` in
+  `shaders.inc` comes from an older SPIRV-Cross, 2021.01, and has not been run on a Mac.)
 - **A filter on the data the CD drive reads** (`SetDiscSectorFilter`, `runtime/lift.h`; docs/FEATURES.md): a game's
   sources may rewrite each data sector as the drive reads it, so a file of theirs, of the same size, is loaded in place
   of the disc's.

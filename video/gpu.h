@@ -45,6 +45,11 @@ public:
     void SetScale(uint32_t scale) {
         m_fixedScale = scale;
     }
+    // Mesh as transparency (the Display page): a mesh polygon, which the VDP1 draws on every other pixel, drawn
+    // whole at half strength over what is under it, from the next frame drawn. Off: as the VDP1 draws it.
+    void SetMeshBlend(bool on) {
+        m_meshBlend = on;
+    }
 
     // Does a frame's VDP1 work and makes the picture, in Output()
     void Draw(const Frame &frame);
@@ -181,7 +186,8 @@ private:
     uint32_t m_plainWidth = 0, m_plainHeight = 0;
     bool m_hudChanged = false;
     SDL_GPUDevice *m_device = nullptr;
-    SDL_GPUGraphicsPipeline *m_quadPipeline = nullptr, *m_composePipeline = nullptr;
+    SDL_GPUGraphicsPipeline *m_quadPipeline = nullptr, *m_meshPipeline = nullptr, *m_composePipeline = nullptr;
+    bool m_meshBlend = false;
     SDL_GPUSampler *m_nearest = nullptr;
     SDL_GPUTexture *m_sprites[2] = {}; // the VDP1's two framebuffers: [0] on display, [1] drawn to
     SDL_GPUTexture *m_keptSprites[2] = {}; // (run-ahead's copy of them, and the size it is of)

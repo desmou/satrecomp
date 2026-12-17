@@ -54,7 +54,8 @@ Fighting Vipers, 15,000 frames of menus and fights:
   swaps as events in order.
 - `gpu.{h,cpp}`, `shaders/`: the SDL_GPU backend (Metal now; the shaders are generated as SPIR-V too,
   for Vulkan). `quad.frag` draws a quad's pixels into a target several times the original resolution
-  that holds what the VDP1's framebuffer holds, a 16-bit value per pixel. It finds each pixel's place
+  that holds what the VDP1's framebuffer holds, a 16-bit value per pixel (and in a second channel, with
+  mesh as transparency, a mesh quad's: docs/FEATURES.md, The Display page). It finds each pixel's place
   in the quad by the hardware's own rule (lines from edge A-D to edge B-C: a bilinear stretch) and
   picks the texel the hardware's stepping would (shrinking, stretching, high speed shrink).
   `compose.frag` reads that target as the VDP2 reads the framebuffer and puts it together with the

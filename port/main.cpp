@@ -144,6 +144,11 @@ static void RegisterPortFeatures() {
                              "picture waits for the screen's next refresh, with no tearing (the newest picture is shown, so "
                              "the game keeps its speed). With the GPU renderer; set on the launcher.",
                              0, {"Off", "On"}});
+    // (mesh_transparency: video/gpu.h SetMeshBlend)
+    game.features.push_back({"mesh_transparency", "Display", "Mesh as transparency",
+                             "The Saturn draws some see-through things (shadows, glass, effects) as a checkerboard: every "
+                             "other pixel, which a television of its time blurred together. On: each drawn whole at half "
+                             "strength over what is behind it, as it looked then. With the GPU renderer."});
     // (in-between pictures: video/renderer.h SetBetween; shown by port/frontend_sdl.cpp. For a game whose sources
     // name what its sprites are: runtime/game.h, MotionName.)
     if (game.smoothMotion) {
@@ -990,6 +995,9 @@ void Port::RunFrame() {
     // (widescreen switched in the menu: from this frame on)
     if (gpu && satrecomp::FeatureOn("widescreen") != wideShown) {
         ApplyWidescreen(!wideShown);
+    }
+    if (gpu) {
+        gpu->SetMeshBlend(satrecomp::FeatureOn("mesh_transparency"));
     }
 #ifdef SATRECOMP_OWN_MACHINE
     if (frame == 0 && powerOn.empty()) {

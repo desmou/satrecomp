@@ -415,6 +415,13 @@ how the port always drew it):
   `SATRECOMP_PRESENT_BURST=1` puts twelve up running, once, and says how long each took (those that took no
   time found the queue empty); `SATRECOMP_NO_REFRESH_WAIT=1` uses the queue on Windows too;
   `SATRECOMP_SCREEN_RATE=N` takes the screen's rate as given.
+- **Mesh as transparency** (`mesh_transparency`; GPU renderer; off by default): a polygon or sprite drawn as mesh
+  (the VDP1 draws it on every other pixel, a checkerboard that a television of the time blurred: shadows, glass,
+  effects) drawn whole at half strength over what is behind it. The VDP1's framebuffers as the GPU draws them have
+  a second channel for it: a mesh quad goes into that alone, the framebuffer's own value left under it, and a quad
+  drawn after it over the same pixel clears it; the picture is put together once with each and the two mixed half
+  and half (`video/gpu.h`, `SetMeshBlend`). The game's own framebuffer, as the software renderer and the game see
+  it, is not changed. Off, the second channel stays empty and the picture is as before.
 
 `SATRECOMP_WINDOW_KEYS` takes `FEATURE=name=value` too (as the menu would set it), and `SHOT=` of a shaded window
 is what the preset drew. With `SATRECOMP_TOUCH_MOUSE=1` the left mouse button is a finger (the touch controls are

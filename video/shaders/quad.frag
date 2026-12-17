@@ -2,7 +2,9 @@
 // SPDX-License-Identifier: GPL-3.0-only
 // Copyright (C) 2026 Tommy McLeroy. Part of satrecomp: https://github.com/tmcleroy/satrecomp
 // A VDP1 quad's pixels. The target holds what the VDP1's framebuffer holds: a 16-bit value per pixel, an RGB
-// colour (bit 15 set) or palette data with priority bits, 0 for nothing.
+// colour (bit 15 set) or palette data with priority bits, 0 for nothing. That is its red; green is 0 but with
+// mesh as transparency (scale.y 1): a mesh quad's value there, drawn on every pixel through a pipeline that
+// writes green alone (video/gpu.cpp), so that the picture shows it half and half with what is under it.
 layout(location = 0) flat in vec4 v_ab;
 layout(location = 1) flat in vec4 v_cd;
 layout(location = 2) flat in vec4 v_clip;
@@ -13,10 +15,10 @@ layout(location = 5) flat in uvec4 v_gouraud;
 layout(set = 2, binding = 0) uniform usampler2D vram; // VDP1 video memory, 1024 bytes a row
 
 layout(set = 3, binding = 0, std140) uniform FragmentUniforms {
-    vec4 scale; // x: target pixels per VDP1 pixel
+    vec4 scale; // x: target pixels per VDP1 pixel; y: 1 with mesh as transparency
 };
 
-layout(location = 0) out uint out_word;
+layout(location = 0) out uvec2 out_word;
 
 float cross2(vec2 a, vec2 b) {
     return a.x * b.y - a.y * b.x;
@@ -95,7 +97,7 @@ void main() {
     uint mode = v_tex.z & 0xFFFFu;
     uint flags = v_tex.z >> 16;
     if ((flags & 8u) != 0u) { // erasing: the value as it is
-        out_word = v_tex.w;
+        out_word = uvec2(v_tex.w, 0u);
         return;
     }
     vec2 uv;
@@ -103,7 +105,8 @@ void main() {
         discard;
     }
     ivec2 pixel = ivec2(floor(p));
-    if ((mode & 0x100u) != 0u && ((pixel.x ^ pixel.y) & 1) != 0) { // mesh: every other pixel
+    bool meshBlend = (mode & 0x100u) != 0u && scale.y > 0.5;
+    if ((mode & 0x100u) != 0u && !meshBlend && ((pixel.x ^ pixel.y) & 1) != 0) { // mesh: every other pixel
         discard;
     }
 
@@ -196,5 +199,5 @@ void main() {
     if ((mode & 3u) == 2u) { // half luminance
         color = (color & 0x8000u) | ((color >> 1) & 0x3DEFu);
     }
-    out_word = color;
+    out_word = uvec2(color, meshBlend ? color : 0u);
 }
