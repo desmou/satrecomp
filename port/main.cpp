@@ -140,6 +140,25 @@ bool Movie::Save(const std::string &path) const {
 
 static_assert(satrecomp::MotionName(0) >> 24 == satrecomp::video::Renderer::kMotionMark);
 
+// Whether the game can be shown wider than 4:3 at all: not for one whose game.cfg says `widescreen = no` (a game
+// whose scenes are pictures drawn beforehand, as wide as the hardware's picture: the sides would have nothing)
+static bool WidescreenOffered() {
+#ifdef GAME_WIDESCREEN
+    return std::string(GAME_WIDESCREEN) != "no";
+#else
+    return true;
+#endif
+}
+
+// A game for a PAL Saturn (game.cfg's video = pal): 50 frames a second, so the features' words give its rates
+static bool PalGame() {
+#ifdef GAME_VIDEO
+    return std::string(GAME_VIDEO) == "pal";
+#else
+    return false;
+#endif
+}
+
 // The port's own features, beside the game's: in the launcher's list (but for widescreen, whose switch is the
 // launcher's own) and the menu, as the game's are
 static void RegisterPortFeatures() {
@@ -148,7 +167,9 @@ static void RegisterPortFeatures() {
                              "Shows the game a frame or two further on than it is, so that what you press is seen sooner (input lag "
                              "taken away). The game runs exactly as without it; it takes two or three times the processor.",
                              0, {"Off", "1 frame", "2 frames"}});
-    if (game.wideExperimental) {
+    if (!WidescreenOffered()) {
+        // (no widescreen row: game.cfg's widescreen = no)
+    } else if (game.wideExperimental) {
         game.features.push_back({"widescreen", "Display", "Widescreen (experimental)",
                                  "16:9, with more of the stage at the sides. Experimental: parts of the game are drawn wrongly or "
                                  "not in the middle with it. The launcher's switch changes with it.",
@@ -186,6 +207,18 @@ static void RegisterPortFeatures() {
                                  "time with the screen (the game a fraction of a percent faster or slower for it). Needs high "
                                  "resolution; the menu on the picture stops it while it shows.",
                                  0, {"Off", "120 a second", "180 a second", "240 a second"}});
+    } else if (game.betweenRuns && PalGame()) {
+        // (the same, for a game of a PAL Saturn's 50 frames a second, which draws 25 pictures a second: twice and four
+        // times that)
+        game.features.push_back({"smooth_motion", "Display", "Smooth motion",
+                                 "Pictures in between the game's own 25 a second in its 3D, drawn by the game itself with what "
+                                 "moves part of the way, so that walking and turning go smoothly: 50 a second, or 100 for a "
+                                 "screen of 100 Hz or more. The game itself runs as ever. The newest picture is shown a frame "
+                                 "(1/50 s) later. Each picture in between is the game's frames run again, which takes the "
+                                 "computer time: 100 needs a fast one. Where the screen's rate is that many, the pictures keep "
+                                 "time with the screen. Needs high resolution; not with run-ahead; the menu on the picture "
+                                 "stops it while it shows.",
+                                 0, {"Off", "50 a second", "100 a second"}});
     } else if (game.betweenRuns) {
         // (a game that draws its in-between pictures itself: Port::BetweenRunsBefore, BetweenRunsAfter. They can
         // make up to 7 a picture, 240 a second for a game of 30, but each costs about two frames' work again.)
@@ -202,12 +235,18 @@ static void RegisterPortFeatures() {
     }
     // (fps_counter: port/frontend_sdl.cpp counts, port/hud.h SetHudCounter draws)
     game.features.push_back({"fps_counter", "Display", "FPS counter",
-                             "Rates over the last second in the picture's top left corner. FPS (amber): pictures sent to "
-                             "the screen. GAME (green): the Saturn's frames run, 60 at full speed. NEW (blue, with the GPU "
-                             "renderer): how many of the pictures sent were new ones of the sprites and polygons, the "
-                             "game's own and smooth motion's in-between ones (a game that draws 30 a second: 30 without "
-                             "smooth motion, 60 or 120 with it while the camera moves). What the scroll screens alone "
-                             "change (a film, say) is not counted as new.",
+                             PalGame() ? "Rates over the last second in the picture's top left corner. FPS (amber): pictures sent "
+                                         "to the screen. GAME (green): the Saturn's frames run, 50 at full speed (a PAL Saturn). "
+                                         "NEW (blue, with the GPU renderer): how many of the pictures sent were new ones of the "
+                                         "sprites and polygons, the game's own and smooth motion's in-between ones (a game that "
+                                         "draws 25 a second: 25 without smooth motion, 50 or 100 with it while something moves). "
+                                         "What the scroll screens alone change (a film, say) is not counted as new."
+                                       : "Rates over the last second in the picture's top left corner. FPS (amber): pictures sent to "
+                                         "the screen. GAME (green): the Saturn's frames run, 60 at full speed. NEW (blue, with the GPU "
+                                         "renderer): how many of the pictures sent were new ones of the sprites and polygons, the "
+                                         "game's own and smooth motion's in-between ones (a game that draws 30 a second: 30 without "
+                                         "smooth motion, 60 or 120 with it while the camera moves). What the scroll screens alone "
+                                         "change (a film, say) is not counted as new.",
                              0, {"Off", "On"}});
     // (display_shader: Port::ShaderPreset, shading.h; the presets are in shaders/ beside the program, kShaderPresets,
     // made with librashader by tools/librashader.sh)
@@ -743,6 +782,10 @@ bool Port::Init() {
     satrecomp::RegisterGame(); // (the game's own sources: lifted routines, features, widescreen layout)
     RegisterPortFeatures();
     menu.settingsPath = opt.settingsPath;
+    if (!WidescreenOffered() && opt.aspect > 1.34f) {
+        fprintf(stderr, "widescreen: not for this game (its scenes are as wide as the hardware's picture): 4:3\n");
+        opt.aspect = 4.0f / 3.0f;
+    }
     // (widescreen as the launcher said, by --widescreen, whatever settings.ini has: launcher.ini keeps it)
     satrecomp::LoadFeatures(opt.settingsPath, opt.features + (opt.aspect > 1.34f ? ",widescreen" : ",-widescreen"));
 

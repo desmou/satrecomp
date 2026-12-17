@@ -204,7 +204,7 @@ lists them: what a game has still to name, if it moves with a background).
 
 A game whose picture is its 3D seen by a camera, made every other frame, can have its in-between pictures drawn
 by itself instead (`Game::betweenRuns`, `runtime/game.h`; the port's `smooth_motion` for it is Off, 60 or 120 a
-second, and nothing above applies: `Frame::between` stays 0). Its 3D moves in perspective, so nothing of a
+second, or 50 or 100 for a PAL game (game.cfg's `video = pal`, 25 pictures a second), and nothing above applies: `Frame::between` stays 0). Its 3D moves in perspective, so nothing of a
 picture can be moved as a whole; but a picture depends on the camera alone, and the game's drawing is the
 game's. So after a frame in which the VDP1 drew a new picture (`Machine::Vdp1Drawings`), the port runs the
 frames that made it again from a copy of the machine taken before the frame the picture before was drawn in,

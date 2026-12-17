@@ -310,6 +310,8 @@ const launcher::Description& launcher::describe() {
             {"high_resolution", "High resolution", "Polygons drawn at the window's resolution. Off: the original's.", true, nullptr},
             {"widescreen", "Widescreen", "16:9: fights show more at the sides. Needs high resolution.", false, "high_resolution"},
         };
+        if (!LAUNCHER_WIDESCREEN) // (game.cfg's widescreen = no: a game that cannot be wide)
+            d.display.pop_back();
         // (where the players talk, game.cfg's community_url and the rest: a card on the Game page under Play)
         if (std::strlen(LAUNCHER_COMMUNITY_URL) > 0) {
             d.community_url = LAUNCHER_COMMUNITY_URL;
