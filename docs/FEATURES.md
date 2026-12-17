@@ -383,9 +383,12 @@ staff roll). The other way round, a screen with no 3D floor is shown wide when t
 (`Game::wideScene`): for a game whose sources fill what the sides then show.
 
 A game that cannot be shown wider at all says so in its `game.cfg`, `widescreen = no`: one whose scenes are
-pictures drawn beforehand, no wider than the hardware's picture (Deep Fear's rooms are pictures 336 dots across,
-for a picture of 320), so that the sides would have nothing of the scene. The port then offers no widescreen
-row, `--widescreen` gives a 4:3 picture (and says so), and the launcher shows no widescreen switch.
+pictures drawn beforehand, no wider than the hardware's picture, so that the sides would have nothing of the
+scene. The port then offers no widescreen row, `--widescreen` gives a 4:3 picture (and says so), and the launcher
+shows no widescreen switch. A game can offer the switch all the same and keep every frame at 4:3 with black at the
+sides (`Game::pillarbox`; Deep Fear, whose rooms are pictures 336 dots across for a picture of 320); its own words
+for the menu's row then say what the player will see (`Game::wideHelp`, in place of the toolkit's "more at the
+sides").
 
 ## The Display page
 

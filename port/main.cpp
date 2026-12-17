@@ -172,12 +172,15 @@ static void RegisterPortFeatures() {
         // (no widescreen row: game.cfg's widescreen = no)
     } else if (game.wideExperimental) {
         game.features.push_back({"widescreen", "Display", "Widescreen (experimental)",
-                                 "16:9, with more of the stage at the sides. Experimental: parts of the game are drawn wrongly or "
-                                 "not in the middle with it. The launcher's switch changes with it.",
+                                 game.wideHelp ? game.wideHelp
+                                               : "16:9, with more of the stage at the sides. Experimental: parts of the game are "
+                                                 "drawn wrongly or not in the middle with it. The launcher's switch changes with it.",
                                  satrecomp::kFeatureFirstPage});
     } else {
         game.features.push_back({"widescreen", "Display", "Widescreen",
-                                 "16:9: fights show more at the sides. The launcher's switch changes with it. Needs high resolution.",
+                                 game.wideHelp ? game.wideHelp
+                                               : "16:9: fights show more at the sides. The launcher's switch changes with it. Needs "
+                                                 "high resolution.",
                                  satrecomp::kFeatureFirstPage});
     }
     // (the Display page: how the picture is fitted to the window, video/gpu.h SetFit; the first choice of each
