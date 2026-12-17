@@ -715,7 +715,8 @@ void Machine::SmpcStatusReport() {
     }
 }
 
-// The peripherals' data: for each port, what is connected (one control pad) and its buttons
+// The peripherals' data: for each port, what is connected (one control pad, or a 3D Control Pad in analog mode) and its
+// buttons (and the 3D pad's stick and triggers)
 void Machine::SmpcPeripheralReport() {
     auto &s = m_smpc;
     const bool first = s.reportOffset == 0;
@@ -723,10 +724,17 @@ void Machine::SmpcPeripheralReport() {
         s.reportSize = 0;
         for (int player = 0; player < 2; player++) {
             const uint16 buttons = static_cast<uint16>(~(readPad ? readPad(player) : 0) | 0x0007); // (0 = pressed)
-            s.report[s.reportSize++] = 0xF1; // one peripheral, connected directly
-            s.report[s.reportSize++] = 0x02; // a digital pad: two bytes
+            uint32 axes = 0;
+            const bool analog = readAnalog && readAnalog(player, axes);
+            s.report[s.reportSize++] = 0xF1;                  // one peripheral, connected directly
+            s.report[s.reportSize++] = analog ? 0x16 : 0x02;  // a 3D Control Pad in analog mode, six bytes; a digital pad, two
             s.report[s.reportSize++] = static_cast<uint8>(buttons >> 8);
             s.report[s.reportSize++] = static_cast<uint8>(buttons);
+            if (analog) {
+                for (int i = 0; i < 4; i++) {
+                    s.report[s.reportSize++] = static_cast<uint8>(axes >> (8 * i)); // x, y, r, l
+                }
+            }
         }
     }
     const size_t length = std::min<size_t>(32, s.reportSize - s.reportOffset);

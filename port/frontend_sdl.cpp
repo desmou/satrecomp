@@ -24,6 +24,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <cstdlib>
 #include <condition_variable>
 #include <deque>
 #include <functional>
@@ -108,6 +109,50 @@ bool WaitForRefresh() {
         if (y < -kDead) pad |= kPadUp;
         if (y > kDead) pad |= kPadDown;
         return pad;
+    }
+
+    // The 3D Control Pad's analog mode (Game::analogPad, the Analog stick feature): the stick and triggers as the
+    // machine takes them (Port::stick), while the left stick is in use. The pad's mode switch, as it were: the stick
+    // pushed past kStickUsed turns the analog mode on, and it stays on until the stick has been let go for kStickRest
+    // ms or the d-pad (or a key for a direction) is pressed, which a game in analog mode leaves aside.
+    struct StickMode {
+        bool on = false;
+        uint64_t lastUsed = 0; // (SDL_GetTicks)
+    };
+    uint64_t ReadStick(SDL_Gamepad *gp, StickMode &mode, bool digitalDirections, uint16_t pad) {
+        constexpr int kStickUsed = 9000, kStickInner = 4000;
+        constexpr uint64_t kStickRest = 600;
+        const int x = SDL_GetGamepadAxis(gp, SDL_GAMEPAD_AXIS_LEFTX), y = SDL_GetGamepadAxis(gp, SDL_GAMEPAD_AXIS_LEFTY);
+        const uint64_t now = SDL_GetTicks();
+        if (std::abs(x) > kStickUsed || std::abs(y) > kStickUsed) {
+            mode.on = true;
+            mode.lastUsed = now;
+        } else if (mode.on && now - mode.lastUsed > kStickRest) {
+            mode.on = false;
+        }
+        if (digitalDirections) {
+            mode.on = false;
+        }
+        if (!mode.on) {
+            return 0;
+        }
+        // (the stick from its middle out, with a little left at rest: 0x80 in the middle, 0 and 0xFF at the edges)
+        const float fx = x / 32767.0f, fy = y / 32767.0f;
+        const float length = std::min(1.0f, std::sqrt(fx * fx + fy * fy));
+        const float inner = kStickInner / 32767.0f;
+        const float scale = length <= inner ? 0.0f : (length - inner) / (1.0f - inner) / std::max(length, 1e-6f);
+        // (a stick that is pushed is never exactly in the middle on either axis, as a real pad's is not: a game may
+        // take an axis at 0x80 for a stick at rest, as Deep Fear does)
+        auto axis = [&](float v) {
+            const int at = std::clamp(static_cast<int>(std::lround(128.0f + v * 127.5f)), 0, 255);
+            return static_cast<uint64_t>(at == 0x80 && scale > 0.0f ? 0x81 : at);
+        };
+        // (a trigger as far as it is pressed, or all the way while the pad's L or R is held, by whatever it is bound to)
+        auto trigger = [&](SDL_GamepadAxis which, bool pressed) {
+            return pressed ? 0xFFull : static_cast<uint64_t>(std::clamp(SDL_GetGamepadAxis(gp, which) * 255 / 32767, 0, 255));
+        };
+        return kStickOn | axis(fx * scale) | axis(fy * scale) << 8 | trigger(SDL_GAMEPAD_AXIS_RIGHT_TRIGGER, (pad & kPadR) != 0) << 16 |
+               trigger(SDL_GAMEPAD_AXIS_LEFT_TRIGGER, (pad & kPadL) != 0) << 24;
     }
 
     // The Arcade monitor page (recomp-common's arcade_screen.h, as cps2recomp has it; port/main.cpp's crt_output and
@@ -597,6 +642,7 @@ int RunWindowed(Port &port) {
     // (the game is left from its "Quit game"). While it is open the game stands still and the pad, the keys and the
     // mouse work the menu; buttons held as it closes do not reach the game until let go.
     uint16_t previousPad = 0, heldAtClose = 0;
+    StickMode stickModes[kPlayers];
     recomp::sdl::MenuChord chord;  // a gamepad's Start and Back together
     recomp::MenuRepeat menuRepeat; // (the arrows held go on through the rows and the choices)
     std::vector<uint32_t> menuBase, menuPicture;
@@ -1239,6 +1285,9 @@ int RunWindowed(Port &port) {
                 pads[0] |= ReadKeyboard(keys, 0);
                 pads[1] |= ReadKeyboard(keys, 1);
             }
+            constexpr uint16_t kDirections = kPadUp | kPadDown | kPadLeft | kPadRight;
+            const uint16_t keyDirections[kPlayers] = {static_cast<uint16_t>(pads[0] & kDirections),
+                                                      static_cast<uint16_t>(pads[1] & kDirections)};
             if (padsDirty) {
                 recomp::AssignPads(padChoices, gamepads.data(), static_cast<int>(gamepads.size()), kPlayers, playerPads);
                 padsDirty = false;
@@ -1246,6 +1295,20 @@ int RunWindowed(Port &port) {
             for (int i = 0; i < kPlayers; i++) {
                 if (playerPads[i]) {
                     pads[i] |= ReadGamepad(playerPads[i], i);
+                }
+            }
+            // (the 3D Control Pad's analog mode while a player's stick is in use; the d-pad's buttons and the keys for
+            // the directions turn it off)
+            uint64_t sticks[kPlayers] = {0, 0};
+            if (satrecomp::TheGame().analogPad != nullptr && satrecomp::FeatureValue("analog_pad") == 0) {
+                for (int i = 0; i < kPlayers; i++) {
+                    if (playerPads[i]) {
+                        SDL_Gamepad *gp = playerPads[i];
+                        const bool dpad = SDL_GetGamepadButton(gp, SDL_GAMEPAD_BUTTON_DPAD_UP) || SDL_GetGamepadButton(gp, SDL_GAMEPAD_BUTTON_DPAD_DOWN) ||
+                                          SDL_GetGamepadButton(gp, SDL_GAMEPAD_BUTTON_DPAD_LEFT) ||
+                                          SDL_GetGamepadButton(gp, SDL_GAMEPAD_BUTTON_DPAD_RIGHT);
+                        sticks[i] = ReadStick(gp, stickModes[i], dpad || keyDirections[i] != 0, pads[i]);
+                    }
                 }
             }
             // (and the touch screen's, player 1's; its Menu button opens and closes the menu)
@@ -1322,6 +1385,9 @@ int RunWindowed(Port &port) {
             heldAtClose &= pads[0];
             port.pad[0] = pads[0] & ~heldAtClose;
             port.pad[1] = pads[1];
+            // (not while the menu is open: the game then has the digital pad, nothing pressed)
+            port.stick[0] = port.menu.IsOpen() ? 0 : sticks[0];
+            port.stick[1] = port.menu.IsOpen() ? 0 : sticks[1];
         }
 
         if (audio.stream && silent != port.menu.muted) {
