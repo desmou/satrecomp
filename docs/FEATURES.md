@@ -382,6 +382,11 @@ hardware's picture, black at the sides, when the game says so frame by frame (`G
 staff roll). The other way round, a screen with no 3D floor is shown wide when the game says so frame by frame
 (`Game::wideScene`): for a game whose sources fill what the sides then show.
 
+A game that cannot be shown wider at all says so in its `game.cfg`, `widescreen = no`: one whose scenes are
+pictures drawn beforehand, no wider than the hardware's picture (Deep Fear's rooms are pictures 336 dots across,
+for a picture of 320), so that the sides would have nothing of the scene. The port then offers no widescreen
+row, `--widescreen` gives a 4:3 picture (and says so), and the launcher shows no widescreen switch.
+
 ## The Display page
 
 How the picture is put in the window (`port/main.cpp` registers these for every game; the first choice of each is
