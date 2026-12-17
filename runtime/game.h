@@ -111,6 +111,9 @@ struct Game {
     // The sources ask for the gamepad to shake (Rumble, below): the port offers Rumble, with this for its
     // description (when it shakes, for the player). nullptr: not offered.
     const char *rumble = nullptr;
+    // The game reads the 3D Control Pad's analog mode: the port offers Control pad (Automatic, Saturn pad, 3D Control
+    // Pad) on the Controls page, with this for what the stick does in the game. nullptr: not offered, always a control pad.
+    const char *analogPad = nullptr;
     // The disc's music, for a custom soundtrack (port/soundtrack.h); none: its files go by the tracks' numbers alone
     std::vector<Song> songs;
     std::vector<SongDisc> songDiscs;

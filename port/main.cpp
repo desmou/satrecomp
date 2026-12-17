@@ -206,6 +206,18 @@ static void RegisterPortFeatures() {
     if (game.rumble) {
         game.features.push_back({"rumble", "Controls", "Rumble", game.rumble, 0, {"On", "Off"}});
     }
+    // (control_pad: machine.h's readAnalog, Port::AnalogPad; for a game that reads the 3D Control Pad. Its first choice,
+    // Automatic, is the pad a Saturn player with a gamepad would have plugged in)
+    if (game.analogPad) {
+        static const std::string padText =
+            std::string("The pad plugged into the Saturn. Automatic: the 3D Control Pad, its mode switch set by what you "
+                        "last used: the left stick puts it in analog mode, the D-pad or the keyboard in digital. Saturn pad: "
+                        "the Saturn's own control pad; the left stick works as its D-pad. 3D Control Pad: always in analog "
+                        "mode, its stick and triggers the gamepad's. ") +
+            game.analogPad + " Recordings play with the control pad.";
+        game.features.push_back({"control_pad", "Controls", "Control pad", padText.c_str(), 0,
+                                 {"Automatic", "Saturn pad", "3D Control Pad"}});
+    }
     // (touch_controls: touch.h; the on-screen pad of a phone or a touch screen)
     game.features.push_back({"touch_controls", "Controls", "Touch controls",
                              "The on-screen buttons for a touch screen. Automatic: shown on a phone until a gamepad or a key "
@@ -319,6 +331,25 @@ void Port::SetWideSplitsOn() {
         videoRenderer->SetWideViewClip(static_cast<uint32_t>(std::max(satrecomp::TheGame().wideViewClip, 0)));
         videoRenderer->SetBetween(gpu && !satrecomp::TheGame().betweenRuns ? SmoothPerFrame() : 0);
     }
+}
+
+bool Port::AnalogPad(int player) const {
+    // (tests: SATRECOMP_3D_PAD=XX,YY[,RR,LL], hex: player 1 has a 3D Control Pad, its stick and triggers held there all
+    // along, a recording or not)
+    static const char *const test = getenv("SATRECOMP_3D_PAD");
+    if (test && satrecomp::TheGame().analogPad) {
+        if ((player & 1) == 0) {
+            unsigned x = 0x80, y = 0x80, r = 0, l = 0;
+            sscanf(test, "%x,%x,%x,%x", &x, &y, &r, &l);
+            const_cast<Port *>(this)->analog[0] = (x & 0xFF) | (y & 0xFF) << 8 | (r & 0xFF) << 16 | (l & 0xFF) << 24;
+        }
+        return (player & 1) == 0;
+    }
+    if (!satrecomp::TheGame().analogPad || !opt.moviePlay.empty() || !opt.movieRecord.empty() || opt.autoSeed) {
+        return false;
+    }
+    const int choice = satrecomp::FeatureValue("control_pad");
+    return choice == 2 || (choice == 0 && analogMode[player & 1].load());
 }
 
 DiscFiles &Port::CurrentDisc() {
@@ -831,6 +862,16 @@ bool Port::Init() {
         sat.SetDiscs(std::move(tables));
     }
     sat.readPad = [this](int player) { return static_cast<uint16_t>(pad[player & 1].load() & 0xFFF8); };
+    sat.readAnalog = [this](int player, uint8_t axes[4]) {
+        if (!AnalogPad(player)) {
+            return false;
+        }
+        const uint32_t now = analog[player & 1].load();
+        for (int i = 0; i < 4; i++) {
+            axes[i] = static_cast<uint8_t>(now >> (8 * i));
+        }
+        return true;
+    };
 
     // The native BIOS starts the disc (runtime/hle_bios.h)
     if (!opt.biosPath.empty()) {

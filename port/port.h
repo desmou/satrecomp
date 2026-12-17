@@ -103,6 +103,14 @@ struct Port {
 
     // Pad states (pressed bits) for the current frame
     std::atomic<uint16_t> pad[2] = {0, 0};
+    // The 3D Control Pad's stick and triggers, from each player's gamepad (X | Y << 8 | R << 16 | L << 24: machine.h,
+    // readAnalog), and where Control pad's Automatic has put the pad's mode switch: analog when the player last moved
+    // the stick, digital when they last pressed the D-pad (the game reads the D-pad's walking only in digital mode)
+    std::atomic<uint32_t> analog[2] = {0x8080, 0x8080};
+    std::atomic<bool> analogMode[2] = {false, false};
+    // The Saturn has a 3D Control Pad in its analog mode on that player's port (the game reads one, Game::analogPad, and
+    // the Control pad setting says so). Never while a recording plays or is made: recordings hold the buttons alone.
+    bool AnalogPad(int player) const;
     uint64_t frame = 0;
 
     Movie playMovie;

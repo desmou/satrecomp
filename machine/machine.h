@@ -82,6 +82,9 @@ public:
     }
     // The buttons a player holds (Saturn control pad layout, 1 = pressed), asked when the game reads the pads
     std::function<uint16(int player)> readPad;
+    // A 3D Control Pad in its analog mode on that port: true, with its stick and triggers in `axes` (X, 0 left to 255
+    // right; Y, 0 up to 255 down; R and L, 0 let go to 255 held down). Asked with readPad; unset or false: a control pad
+    std::function<bool(int player, uint8 axes[4])> readAnalog;
     // Seconds since 1970, for the SMPC's clock (asked when the game reads it)
     std::function<int64_t()> readClock;
 

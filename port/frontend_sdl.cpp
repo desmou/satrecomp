@@ -23,6 +23,7 @@
 #include <SDL3/SDL.h>
 
 #include <algorithm>
+#include <cstdlib>
 #include <cmath>
 #include <condition_variable>
 #include <deque>
@@ -91,7 +92,9 @@ bool WaitForRefresh() {
         return pad;
     }
 
-    uint16_t ReadGamepad(SDL_Gamepad *gp, int player) {
+    // `stickIsPad`: the left stick works as the D-pad (with a 3D Control Pad plugged in it is that pad's stick instead:
+    // ReadAnalog)
+    uint16_t ReadGamepad(SDL_Gamepad *gp, int player, bool stickIsPad = true) {
         const int kDead = 16000; // how far a stick or a trigger must go to count
         uint16_t pad = 0;
         for (int action = 0; action < ActionCount(); action++) {
@@ -101,6 +104,9 @@ bool WaitForRefresh() {
                 pad |= ActionBits(action);
             }
         }
+        if (!stickIsPad) {
+            return pad;
+        }
         const int x = SDL_GetGamepadAxis(gp, SDL_GAMEPAD_AXIS_LEFTX);
         const int y = SDL_GetGamepadAxis(gp, SDL_GAMEPAD_AXIS_LEFTY);
         if (x < -kDead) pad |= kPadLeft;
@@ -108,6 +114,21 @@ bool WaitForRefresh() {
         if (y < -kDead) pad |= kPadUp;
         if (y > kDead) pad |= kPadDown;
         return pad;
+    }
+
+    // The 3D Control Pad's stick and triggers from a gamepad's left stick and triggers (Port::analog: X | Y << 8 |
+    // R << 16 | L << 24). The stick rests at 0x80, with a little play round it so that a worn stick keeps still; a
+    // trigger is held all the way down when the button bound to R or L is (`buttons`)
+    uint32_t ReadAnalog(SDL_Gamepad *gp, uint16_t buttons) {
+        auto stickAxis = [&](SDL_GamepadAxis which) {
+            const int at = SDL_GetGamepadAxis(gp, which);
+            return std::abs(at) < 3000 ? 0x80u : static_cast<uint32_t>(std::clamp((at + 32768) >> 8, 0, 255));
+        };
+        auto trigger = [&](SDL_GamepadAxis which, bool held) {
+            return held ? 255u : static_cast<uint32_t>(std::clamp(SDL_GetGamepadAxis(gp, which) >> 7, 0, 255));
+        };
+        return stickAxis(SDL_GAMEPAD_AXIS_LEFTX) | stickAxis(SDL_GAMEPAD_AXIS_LEFTY) << 8 |
+               trigger(SDL_GAMEPAD_AXIS_RIGHT_TRIGGER, buttons & kPadR) << 16 | trigger(SDL_GAMEPAD_AXIS_LEFT_TRIGGER, buttons & kPadL) << 24;
     }
 
     // The Arcade monitor page (recomp-common's arcade_screen.h, as cps2recomp has it; port/main.cpp's crt_output and
@@ -1237,10 +1258,29 @@ int RunWindowed(Port &port) {
                 recomp::AssignPads(padChoices, gamepads.data(), static_cast<int>(gamepads.size()), kPlayers, playerPads);
                 padsDirty = false;
             }
+            // (a game that reads the 3D Control Pad: Control pad's Automatic sets its mode switch to analog when the
+            // left stick moves and to digital when the D-pad or a direction key is pressed: Port::analogMode)
+            uint32_t sticks[kPlayers] = {0x8080, 0x8080};
+            const uint16_t kDirections = kPadUp | kPadDown | kPadLeft | kPadRight;
             for (int i = 0; i < kPlayers; i++) {
+                uint16_t buttons = pads[i];
                 if (playerPads[i]) {
-                    pads[i] |= ReadGamepad(playerPads[i], i);
+                    buttons |= ReadGamepad(playerPads[i], i, false);
+                    const int x = SDL_GetGamepadAxis(playerPads[i], SDL_GAMEPAD_AXIS_LEFTX);
+                    const int y = SDL_GetGamepadAxis(playerPads[i], SDL_GAMEPAD_AXIS_LEFTY);
+                    if (std::abs(x) > 16000 || std::abs(y) > 16000) {
+                        port.analogMode[i] = true;
+                    } else if (buttons & kDirections) {
+                        port.analogMode[i] = false;
+                    }
+                    sticks[i] = ReadAnalog(playerPads[i], buttons);
+                    if (!port.AnalogPad(i)) {
+                        buttons |= ReadGamepad(playerPads[i], i);
+                    }
+                } else if (buttons & kDirections) {
+                    port.analogMode[i] = false;
                 }
+                pads[i] = buttons;
             }
             // (and the touch screen's, player 1's; its Menu button opens and closes the menu)
             touch.SetMode(satrecomp::FeatureValue("touch_controls"));
@@ -1316,6 +1356,9 @@ int RunWindowed(Port &port) {
             heldAtClose &= pads[0];
             port.pad[0] = pads[0] & ~heldAtClose;
             port.pad[1] = pads[1];
+            for (int i = 0; i < kPlayers; i++) {
+                port.analog[i] = port.menu.IsOpen() ? 0x8080u : sticks[i]; // (the menu's: nothing reaches the game)
+            }
         }
 
         if (audio.stream && silent != port.menu.muted) {

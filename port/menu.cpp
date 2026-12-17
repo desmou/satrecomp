@@ -47,7 +47,7 @@ namespace {
             "run_ahead", "rewind", "music_carries_on", "quick_rounds",                                         // Game
             "display_shader", "display_shape", "display_scaling", "widescreen", "free_camera",                // Display
             "custom_soundtrack",                                                                              // Sound
-            "touch_controls",
+            "control_pad", "touch_controls",
         };
         for (size_t i = 0; i < std::size(kOrder); i++) {
             if (name == kOrder[i]) {
