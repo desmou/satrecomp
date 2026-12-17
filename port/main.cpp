@@ -274,9 +274,15 @@ static void RegisterPortFeatures() {
     if (game.rumble) {
         game.features.push_back({"rumble", "Controls", "Rumble", game.rumble, 0, {"On", "Off"}});
     }
-    // (analog_pad: frontend_sdl.cpp, Port::stick; on unless turned off, as rumble is)
+    // (analog_pad: frontend_sdl.cpp, Port::stick; Automatic unless chosen otherwise, as rumble is on: its first
+    // choice, 0, is Automatic. The game's words say what it does with the stick, the port's what each choice gives it)
     if (game.analogPad) {
-        game.features.push_back({"analog_pad", "Controls", "Analog stick", game.analogPad, 0, {"On", "Off"}});
+        static std::string analogText;
+        analogText = std::string(game.analogPad) +
+                     " Automatic: the 3D Control Pad while the stick is in use, and the Saturn's pad again once the d-pad or a "
+                     "key for a direction is pressed. Saturn pad: the stick is the d-pad. 3D Control Pad: always the 3D "
+                     "Control Pad in its analog mode; the d-pad and the keys for the directions push its stick all the way.";
+        game.features.push_back({"analog_pad", "Controls", "Controller", analogText.c_str(), 0, {"Automatic", "Saturn pad", "3D Control Pad"}});
     }
     // (touch_controls: touch.h; the on-screen pad of a phone or a touch screen)
     game.features.push_back({"touch_controls", "Controls", "Touch controls",

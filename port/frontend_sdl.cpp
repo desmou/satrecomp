@@ -111,7 +111,7 @@ bool WaitForRefresh() {
         return pad;
     }
 
-    // The 3D Control Pad's analog mode (Game::analogPad, the Analog stick feature): the stick and triggers as the
+    // The 3D Control Pad's analog mode (Game::analogPad, the Controller feature): the stick and triggers as the
     // machine takes them (Port::stick), while the left stick is in use. The pad's mode switch, as it were: the stick
     // pushed past kStickUsed turns the analog mode on, and it stays on until the stick has been let go for kStickRest
     // ms or the d-pad (or a key for a direction) is pressed, which a game in analog mode leaves aside.
@@ -119,10 +119,17 @@ bool WaitForRefresh() {
         bool on = false;
         uint64_t lastUsed = 0; // (SDL_GetTicks)
     };
-    uint64_t ReadStick(SDL_Gamepad *gp, StickMode &mode, bool digitalDirections, uint16_t pad) {
+    // `always` (the 3D Control Pad chosen, not Automatic): in analog mode whatever is pressed, and with the stick at
+    // rest the d-pad's and the keys' directions (`directions`) push it all the way. `gp` may then be none (keys alone).
+    uint64_t ReadStick(SDL_Gamepad *gp, StickMode &mode, bool digitalDirections, uint16_t pad, bool always = false,
+                       uint16_t directions = 0) {
         constexpr int kStickUsed = 9000, kStickInner = 4000;
         constexpr uint64_t kStickRest = 600;
-        const int x = SDL_GetGamepadAxis(gp, SDL_GAMEPAD_AXIS_LEFTX), y = SDL_GetGamepadAxis(gp, SDL_GAMEPAD_AXIS_LEFTY);
+        int x = gp ? SDL_GetGamepadAxis(gp, SDL_GAMEPAD_AXIS_LEFTX) : 0, y = gp ? SDL_GetGamepadAxis(gp, SDL_GAMEPAD_AXIS_LEFTY) : 0;
+        if (always && std::abs(x) <= kStickInner && std::abs(y) <= kStickInner && directions) {
+            x = (directions & kPadLeft) ? -32767 : (directions & kPadRight) ? 32767 : 0;
+            y = (directions & kPadUp) ? -32767 : (directions & kPadDown) ? 32767 : 0;
+        }
         const uint64_t now = SDL_GetTicks();
         if (std::abs(x) > kStickUsed || std::abs(y) > kStickUsed) {
             mode.on = true;
@@ -132,6 +139,9 @@ bool WaitForRefresh() {
         }
         if (digitalDirections) {
             mode.on = false;
+        }
+        if (always) {
+            mode.on = true;
         }
         if (!mode.on) {
             return 0;
@@ -149,7 +159,7 @@ bool WaitForRefresh() {
         };
         // (a trigger as far as it is pressed, or all the way while the pad's L or R is held, by whatever it is bound to)
         auto trigger = [&](SDL_GamepadAxis which, bool pressed) {
-            return pressed ? 0xFFull : static_cast<uint64_t>(std::clamp(SDL_GetGamepadAxis(gp, which) * 255 / 32767, 0, 255));
+            return pressed ? 0xFFull : gp ? static_cast<uint64_t>(std::clamp(SDL_GetGamepadAxis(gp, which) * 255 / 32767, 0, 255)) : 0ull;
         };
         return kStickOn | axis(fx * scale) | axis(fy * scale) << 8 | trigger(SDL_GAMEPAD_AXIS_RIGHT_TRIGGER, (pad & kPadR) != 0) << 16 |
                trigger(SDL_GAMEPAD_AXIS_LEFT_TRIGGER, (pad & kPadL) != 0) << 24;
@@ -1308,14 +1318,21 @@ int RunWindowed(Port &port) {
             // (the 3D Control Pad's analog mode while a player's stick is in use; the d-pad's buttons and the keys for
             // the directions turn it off)
             uint64_t sticks[kPlayers] = {0, 0};
-            if (satrecomp::TheGame().analogPad != nullptr && satrecomp::FeatureValue("analog_pad") == 0) {
+            // (the Controller choice: 0 Automatic, 1 the Saturn's pad, 2 the 3D Control Pad always)
+            const int controller = satrecomp::TheGame().analogPad != nullptr ? satrecomp::FeatureValue("analog_pad") : 1;
+            if (controller == 0 || controller == 2) {
                 for (int i = 0; i < kPlayers; i++) {
-                    if (playerPads[i]) {
-                        SDL_Gamepad *gp = playerPads[i];
-                        const bool dpad = SDL_GetGamepadButton(gp, SDL_GAMEPAD_BUTTON_DPAD_UP) || SDL_GetGamepadButton(gp, SDL_GAMEPAD_BUTTON_DPAD_DOWN) ||
-                                          SDL_GetGamepadButton(gp, SDL_GAMEPAD_BUTTON_DPAD_LEFT) ||
-                                          SDL_GetGamepadButton(gp, SDL_GAMEPAD_BUTTON_DPAD_RIGHT);
-                        sticks[i] = ReadStick(gp, stickModes[i], dpad || keyDirections[i] != 0, pads[i]);
+                    SDL_Gamepad *gp = playerPads[i];
+                    const auto held = [&](SDL_GamepadButton button) { return gp && SDL_GetGamepadButton(gp, button); };
+                    const uint16_t dpad = (held(SDL_GAMEPAD_BUTTON_DPAD_UP) ? kPadUp : 0) | (held(SDL_GAMEPAD_BUTTON_DPAD_DOWN) ? kPadDown : 0) |
+                                          (held(SDL_GAMEPAD_BUTTON_DPAD_LEFT) ? kPadLeft : 0) | (held(SDL_GAMEPAD_BUTTON_DPAD_RIGHT) ? kPadRight : 0);
+                    if (controller == 2) {
+                        // (the keys alone too: player 1's, or player 2's if any were chosen)
+                        if (gp || i == 0 || keyDirections[i]) {
+                            sticks[i] = ReadStick(gp, stickModes[i], false, pads[i], true, static_cast<uint16_t>(dpad | keyDirections[i]));
+                        }
+                    } else if (gp) {
+                        sticks[i] = ReadStick(gp, stickModes[i], dpad != 0 || keyDirections[i] != 0, pads[i]);
                     }
                 }
             }
