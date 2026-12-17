@@ -471,6 +471,23 @@ Saturn buttons run together, then a title). They are actions of their own on the
 in `settings.ini` (`port/bindings.h`, `ParseCombos`), with no key or button until the player gives them one; held,
 they press each of their buttons. The launcher and the game read them from the same `game.cfg`.
 
+## One pad, and the Twin Stick
+
+**Port 2 empty.** A game that sets `Game::secondPortEmpty` has nothing in port 2 while nobody plays player 2 (no
+gamepad is theirs and no keys are chosen for them), as a Saturn with one pad: for a game that asks each connected
+player something on its first screen and waits for both (Virtual On asks which controller each has). The input
+movie keeps it in player 2's word (`port.h`, `kPadAbsent`, never a button), so a recording replays it; a movie
+without it has both ports connected, as before.
+
+**The Twin Stick.** Sega's Twin Stick (STN-50) reports itself as a pad: the left lever is the d-pad, the right
+lever Y, B, X and Z (up, down, left, right), the levers' triggers L and A and their buttons R and C. A game that
+knows when a player has one (`Game::twinStick(player)`: Virtual On's own controller choice) gets it from a
+gamepad's two sticks: the left stick and the d-pad the left lever, the right stick the right lever, the triggers
+the levers' triggers and the shoulder buttons their buttons. Player 1's keyboard matches it: the left lever on
+W, A, S, D with its trigger E and button Q, the right lever on I, J, K, L with its trigger U and button O, Return
+Start. Meanwhile the player's own buttons and keys are not looked at (the Twin Stick has no others), and those
+keys count as the game's (O and P are not the frame step's and the pause's). Player 2's keys stay as chosen.
+
 ## The look controls (a game's free camera)
 
 The window fills in `Look()` (`runtime/game.h`) every frame: a gamepad's right stick, and the keys I, J, K, L,

@@ -120,7 +120,8 @@ struct Game {
     // left stick and the d-pad are then the left lever (the directions), the right stick the right lever (up Y,
     // down B, left X, right Z), the left trigger and shoulder button the left lever's trigger and button (L, R),
     // the right trigger and shoulder button the right lever's (A, C), and Start Start, as the Twin Stick reports
-    // them (Sega's STN-50, the Twin Stick user's manual). Asked as the controllers are read, on the host's side
+    // them (Sega's STN-50, the Twin Stick user's manual). Player 1's keyboard then matches it (W A S D, E and Q;
+    // I J K L, U and O; port/frontend_sdl.cpp, kTwinKeys). Asked as the controllers are read, on the host's side
     // (not the game's: a flag the game's frame hook keeps, not memory read now). Not given: never.
     bool (*twinStick)(int player) = nullptr;
     // The disc's music, for a custom soundtrack (port/soundtrack.h); none: its files go by the tracks' numbers alone

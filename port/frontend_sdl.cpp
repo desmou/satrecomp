@@ -68,8 +68,43 @@ bool WaitForRefresh() {
         return PadInputBound(g_bindings, {button, -1});
     }
 
+    // The keyboard as the Saturn Twin Stick, player 1's (runtime/game.h, Game::twinStick), to match the gamepad's
+    // (ReadTwinStick): the left lever on W A S D, its trigger E (L) and button Q (R); the right lever on I J K L (up
+    // Y, left X, down B, right Z), its trigger U (A) and button O (C); Return Start. Meanwhile player 1's own keys
+    // are not looked at, and these count as bound (so O and P, say, are the game's, not the frame step's)
+    struct TwinKey {
+        SDL_Scancode key;
+        uint16_t bit;
+    };
+    constexpr TwinKey kTwinKeys[] = {
+        {SDL_SCANCODE_W, kPadUp}, {SDL_SCANCODE_S, kPadDown}, {SDL_SCANCODE_A, kPadLeft}, {SDL_SCANCODE_D, kPadRight},
+        {SDL_SCANCODE_E, kPadL},  {SDL_SCANCODE_Q, kPadR},    {SDL_SCANCODE_I, kPadY},    {SDL_SCANCODE_K, kPadB},
+        {SDL_SCANCODE_J, kPadX},  {SDL_SCANCODE_L, kPadZ},    {SDL_SCANCODE_U, kPadA},    {SDL_SCANCODE_O, kPadC},
+        {SDL_SCANCODE_RETURN, kPadStart},
+    };
+    bool TwinKeys() {
+        const satrecomp::Game &game = satrecomp::TheGame();
+        return game.twinStick && game.twinStick(0);
+    }
+    uint16_t ReadTwinKeys(const bool *keys) {
+        uint16_t pad = 0;
+        for (const TwinKey &twin : kTwinKeys) {
+            if (keys[twin.key]) {
+                pad |= twin.bit;
+            }
+        }
+        return pad;
+    }
+
     // Some player has this key bound
     bool KeyBound(SDL_Scancode code) {
+        if (TwinKeys()) {
+            for (const TwinKey &twin : kTwinKeys) {
+                if (twin.key == code) {
+                    return true;
+                }
+            }
+        }
         for (int player = 0; player < kBoundPlayers; player++) {
             for (int action = 0; action < ActionCount(); action++) {
                 if (g_bindings.key[player][action] == code) {
@@ -1265,7 +1300,7 @@ int RunWindowed(Port &port) {
             uint16_t pads[kPlayers] = {0, 0};
             const bool *keys = SDL_GetKeyboardState(nullptr);
             if (!(SDL_GetModState() & SDL_KMOD_ALT)) {
-                pads[0] |= ReadKeyboard(keys, 0);
+                pads[0] |= TwinKeys() ? ReadTwinKeys(keys) : ReadKeyboard(keys, 0);
                 pads[1] |= ReadKeyboard(keys, 1);
             }
             if (padsDirty) {
