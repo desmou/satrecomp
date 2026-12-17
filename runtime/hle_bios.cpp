@@ -431,6 +431,11 @@ namespace {
         Access::Write16(c, 0xFFFFFEE0, 1);
         W32(c, kScu + 0xC4, 1);
         Access::Write16(c, 0x25F80000, static_cast<uint16_t>(g.clockMode));
+        // (an input capture the slave signalled before is old news: the clock change has stopped the slave. Left
+        // set, with the interrupt let through here and no handler at its vector, it would interrupt the master
+        // again and again as soon as the game lowers its mask: Virtual On's attract, after a game, stayed black.
+        // The timer's other flags stay as they are.)
+        Access::Write8(c, 0xFFFFFE11, Access::Read8(c, 0xFFFFFE11) & 0x0F);
         Access::Write8(c, 0xFFFFFE10, 0x81);
         InitScu(c);
         Access::SetVBR(c, kRam);
