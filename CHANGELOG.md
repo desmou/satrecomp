@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- **One pad, and the Twin Stick** (docs/FEATURES.md): `Game::secondPortEmpty` leaves port 2 empty while nobody plays
+  player 2, as a Saturn with one pad; `Game::twinStick` reads a player's gamepad as Sega's Twin Stick (the two sticks
+  the two levers, the triggers and shoulder buttons the levers' triggers and buttons), and player 1's keyboard as
+  one too (W A S D with E and Q, I J K L with U and O).
 - **Mesh as transparency** (the Display page, `mesh_transparency`; GPU renderer; off by default; docs/FEATURES.md): a
   polygon or sprite the VDP1 draws as mesh, on every other pixel, is drawn whole at half strength over what is behind
   it, as a television of the time blurred it. The GPU's VDP1 framebuffers gain a second channel for the mesh quads;
