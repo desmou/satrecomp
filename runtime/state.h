@@ -59,6 +59,10 @@ public:
         }
         Bytes(values.data(), static_cast<size_t>(count) * sizeof(T));
     }
+    // Reading: whether anything was written after what has been read (what a later build adds at the end)
+    bool More() const {
+        return !m_saving && m_ok && m_at < m_data.size();
+    }
     // A mark between parts: reading stops making sense if it is not where it was written
     void Mark(uint32_t mark) {
         uint32_t value = mark;
