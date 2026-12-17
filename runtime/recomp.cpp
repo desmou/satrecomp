@@ -18,6 +18,7 @@
 #include "access.h"
 #include "block_native.h"
 #include "hle_bios.h"
+#include "game.h"
 #include "lift.h"
 #include "state.h"
 #include "blocks.h"
@@ -226,6 +227,7 @@ namespace {
     DiscFileReader g_extraDiscFileReader;
     DiscFileLister g_discFileLister;
     DiscSectorReader g_discSectorReader;
+    DiscChanger g_discChanger;
     DiscSectorFilter g_discSectorFilter;
     bool g_inDiscSectorFilter = false;
     PadReader g_padReader;
@@ -1703,6 +1705,18 @@ void SetDiscFileLister(DiscFileLister lister) {
 }
 std::vector<std::string> DiscFileNames(bool extra) {
     return g_discFileLister ? g_discFileLister(extra) : std::vector<std::string>{};
+}
+
+void SetDiscChanger(DiscChanger changer) {
+    g_discChanger = std::move(changer);
+}
+int DiscInDrive() {
+    return g_discChanger.inDrive ? g_discChanger.inDrive() : 1;
+}
+void AskForDisc(int number) {
+    if (g_discChanger.ask && !RunningAhead()) {
+        g_discChanger.ask(number);
+    }
 }
 
 void SetDiscSectorReader(DiscSectorReader reader) {

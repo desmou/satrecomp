@@ -111,6 +111,54 @@ std::string find_extra_disc(const std::string& disc) {
     return {};
 }
 
+// A game on several discs (game.cfg's discs): a disc's number as its header says it ("CD-2/2": 2; 1 if it does not
+// say), and the other discs of the set beside the player's (in its folder, the folders in that and the folders beside
+// it: images of the same product number that name another disc), one of each number. Only read, as the player's.
+int disc_number(const char header[256]) {
+    int number = 0, of = 0;
+    const std::string device(header + 0x38, 8);
+    return std::sscanf(device.c_str(), "CD-%d/%d", &number, &of) == 2 && number >= 1 && number <= of ? number : 1;
+}
+
+std::vector<std::string> find_other_discs(const std::string& disc) {
+    char header[256];
+    if (LAUNCHER_DISCS < 2 || disc.empty() || !read_disc_header(disc, header)) {
+        return {};
+    }
+    const std::string product = trimmed(header + 0x20, 10);
+    std::vector<int> numbers = {disc_number(header)};
+    std::error_code error;
+    const std::filesystem::path folder = std::filesystem::path(disc).parent_path();
+    std::vector<std::filesystem::path> folders = {folder};
+    for (const std::filesystem::path& above : {folder, folder.parent_path()}) {
+        for (const auto& entry : std::filesystem::directory_iterator(above, error)) {
+            if (entry.is_directory(error) && entry.path() != folder) {
+                folders.push_back(entry.path());
+            }
+        }
+    }
+    std::vector<std::string> found;
+    for (const std::filesystem::path& where : folders) {
+        std::vector<std::filesystem::path> images;
+        for (const auto& entry : std::filesystem::directory_iterator(where, error)) {
+            const std::string ext = lower_extension(entry.path().string());
+            if (entry.is_regular_file(error) && is_disc_image(ext) && ext != ".bin") {
+                images.push_back(entry.path());
+            }
+        }
+        std::sort(images.begin(), images.end());
+        for (const std::filesystem::path& image : images) {
+            char other[256];
+            if (read_disc_header(image.string(), other) && trimmed(other + 0x20, 10) == product &&
+                std::find(numbers.begin(), numbers.end(), disc_number(other)) == numbers.end()) {
+                numbers.push_back(disc_number(other));
+                found.push_back(image.string());
+            }
+        }
+    }
+    return found;
+}
+
 // A disc image: .cue (with its .bin files), .iso or .chd, the ones the port reads (port/disc_image.cpp). Reads the
 // disc's header to tell which game and release it is. The launcher only ever reads it: never copies, moves or
 // changes it.
@@ -161,6 +209,13 @@ launcher::FileCheck check_disc(const std::string& path) {
         check.result = Result::Good;
         check.message = LAUNCHER_DISC_NAME ", verified.";
     }
+    if (check.result != Result::NotUsable && LAUNCHER_DISCS > 1) {
+        const size_t others = find_other_discs(path).size();
+        check.message += " Disc " + std::to_string(disc_number(header)) + " of " + std::to_string(LAUNCHER_DISCS) +
+                         (others + 1 >= LAUNCHER_DISCS ? std::string("; the other found beside it.")
+                                                       : std::string("; the other isn't beside it (in the same folder, or one beside it): the game "
+                                                                     "asks for it when it needs it, and stops there without it."));
+    }
     if (check.result != Result::NotUsable && std::strlen(LAUNCHER_EXTRA_DISC_PRODUCT) > 0) {
         check.message += find_extra_disc(path).empty()
             ? " (" LAUNCHER_EXTRA_DISC_NAME " isn't beside it: what the game takes from that disc is left out.)"
@@ -176,6 +231,10 @@ std::vector<std::string> arguments(const launcher::Launch& launch) {
     if (const std::string extra = find_extra_disc(launch.file); !extra.empty()) {
         args.push_back("--extra-disc");
         args.push_back(extra);
+    }
+    for (const std::string& other : find_other_discs(launch.file)) {
+        args.push_back("--other-disc");
+        args.push_back(other);
     }
     if (launch.on("fullscreen")) {
         args.push_back("--fullscreen");

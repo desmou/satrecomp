@@ -28,6 +28,10 @@ public:
     bool Ok() const {
         return m_ok;
     }
+    // What was read cannot be used (by the reader's own judgement): Ok is false from now on
+    void Fail() {
+        m_ok = false;
+    }
     void Bytes(void *p, size_t size) {
         if (m_saving) {
             const uint8_t *bytes = static_cast<const uint8_t *>(p);

@@ -175,6 +175,20 @@ in its header) and `extra_disc_name` let the launcher find it beside the player'
 a folder in it), say so under the disc, and start the game with it. Only read, like the first. Fighting
 Vipers takes Pepsiman from its Japanese release this way.
 
+**A game on several discs.** The player gives the others with `--other-disc PATH` (any number of times; a disc
+of another game, or the same disc again, is left out with a word on stderr). The drive holds one at a time, and
+the game's files, sectors and CD tracks are read from the one in it. A game's sources answer its "insert disc 2"
+screen with `AskForDisc(2)` (`runtime/lift.h`): at the end of the frame the port puts that disc in and starts the
+console again from it, as a player changes the disc and resets; without that disc the screen stays, and a note
+says which disc the game wants. `DiscInDrive()` gives the number of the disc in it (its header's `CD-n/m`). The
+menu's Game page has **Change disc** (the next disc put in, as opening the lid does: the drive says the disc
+changed, and a game that watches it goes back to the console's start screen); Reset game starts the disc in the
+drive. The BIOS's CD player (`SYS_EXECDMP`, 0x0600026C), where a game goes on a soft reset, starts the console
+again from the disc in the drive too. A save state holds which disc was in, and puts it back (`game.cfg`'s
+`discs`; a state of a disc the game was not given is refused). With `discs = 2` in `game.cfg`, the launcher
+looks for the other discs beside the player's (in the same folder, a folder in it, or one beside it: the same
+product number, another `CD-n/m`) and starts the game with them. Deep Fear's two discs work this way.
+
 **Data of the game's own sources in place of the disc's.** A game that reads through the CD drive (satrecomp's
 own machine) can give the drive other bytes for a file than the disc has, of the same size, by
 `SetDiscSectorFilter` (`runtime/lift.h`): it is handed every data sector the drive reads, by frame address, and may

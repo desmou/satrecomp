@@ -113,6 +113,7 @@ namespace {
         kBupLast = kBupFirst + 9,
         kIntFirst,                  // SCU interrupts, vectors 0x40-0x5F
         kIntLast = kIntFirst + 31,
+        kCdPlayer,                  // SYS_EXECDMP: back to the console's CD player, which starts the disc in the drive
         kRoutineEnd,
         kUnimplemented = 0x2000,    // + the service's table offset: BIOS services not written yet
         kUnimplementedEnd = 0x2400,
@@ -148,6 +149,7 @@ namespace {
         uint32_t clockReturn = 0;
         uint32_t clockSR = 0;
         uint32_t bootWaited = 0; // how long the master has waited for the CD drive
+        bool restart = false;    // the game went back to the CD player (SYS_EXECDMP): the port starts it again
         // What the save unlocks (Game::saveUnlocks) added to the file the game last read, field by field:
         // the bits set or the amount added (empty: nothing, the game has its file as it is)
         std::vector<uint32_t> saveAdded;
@@ -279,7 +281,8 @@ namespace {
         Poke32(0x258, Address(kReturn));
         Poke32(0x25C, Address(kReturn));
         Poke32(0x260, 0x06000D00);
-        for (uint32_t a : {0x268u, 0x26Cu, 0x270u, 0x274u, 0x284u, 0x288u, 0x28Cu, 0x298u, 0x29Cu, 0x2C8u, 0x2CCu, 0x2D0u,
+        Poke32(0x26C, Address(kCdPlayer));
+        for (uint32_t a : {0x268u, 0x270u, 0x274u, 0x284u, 0x288u, 0x28Cu, 0x298u, 0x29Cu, 0x2C8u, 0x2CCu, 0x2D0u,
                            0x2D4u, 0x2D8u, 0x2DCu, 0x328u, 0x32Cu, 0x35Cu}) {
             Poke32(a, kUnimplemented + a);
         }
@@ -754,6 +757,12 @@ bool Active() {
     return g.saturn != nullptr;
 }
 
+bool TakeRestart() {
+    const bool restart = g.restart;
+    g.restart = false;
+    return restart;
+}
+
 void Serialize(Archive &ar) {
     ar.Mark(0x42494F53);
     ar.Pod(g.clockChanging);
@@ -863,6 +872,16 @@ bool Run(SH2 &c, uint32_t offset) {
     case kReturn: Return(c); break;
     case kIdle:
     case kClockWait: cycles = 64; break; // (the CPU stays here)
+    case kCdPlayer:
+        // SYS_EXECDMP: the console's CD player, which starts the disc in the drive (a game goes back to it on a soft
+        // reset: Deep Fear when its "insert disc 2" picture is answered with A+B+C+Start). The port starts the
+        // console again at the end of the frame (TakeRestart); till then the CPU stays here, interrupts masked.
+        if (!RunningAhead()) {
+            g.restart = true;
+        }
+        Access::SetSR(c, 0xF0);
+        cycles = 64;
+        break;
     case kIntReturn:
         LeaveInterrupt(c);
         cycles = 40;

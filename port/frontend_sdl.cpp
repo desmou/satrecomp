@@ -712,9 +712,9 @@ int RunWindowed(Port &port) {
         noteShown = text;
         SetHudNote(text);
     };
-    auto note = [&](const std::string &text) {
+    auto note = [&](const std::string &text, uint64_t seconds = 1) {
         showNote(text);
-        noteUntil = SDL_GetTicksNS() + 1'500'000'000ull;
+        noteUntil = SDL_GetTicksNS() + seconds * 1'000'000'000ull + 500'000'000ull;
     };
     auto resetPoint = [&](bool set) {
         std::string error;
@@ -1439,6 +1439,11 @@ int RunWindowed(Port &port) {
         port.stepping = paused; // (a frame at a time: no run-ahead)
         for (int run = 0; run < runs && !port.quit && (port.opt.frames == 0 || port.frame < port.opt.frames); run++) {
             port.RunFrame();
+        }
+        if (!port.noteAsked.empty()) {
+            // (the port's own: a disc changed, a disc the game asks for missing)
+            note(port.noteAsked, port.noteAsked.size() > 20 ? 6 : 1);
+            port.noteAsked.clear();
         }
         // (what the game's sources asked to shake in those frames: runtime/game.h Rumble; a new ask replaces one
         // still going, so a stronger one is never cut short by a weaker one asked for a moment later)

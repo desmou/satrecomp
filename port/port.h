@@ -6,6 +6,7 @@
 #include "backend.h" // (which machine: runtime/backend.h)
 
 #include "disc_files.h"
+#include "hle_bios.h"
 #include "menu.h"
 #include "soundtrack.h"
 
@@ -52,6 +53,9 @@ struct Options {
     std::string biosPath;
     std::string discPath;
     std::string extraDiscPath; // another disc of the game: files not on discPath are read from it (optional)
+    // A game on several discs: its other discs (--other-disc, any number; empty ones left out), put in the drive when
+    // the game asks for one, or from the menu's Change disc
+    std::vector<std::string> otherDiscPaths;
     std::string soundtrack;   // a custom soundtrack's folder (soundtrack.h; none: "soundtrack" beside settings.ini)
     std::string backupPath;   // internal backup memory image (created when missing)
     std::string moviePlay;    // input movie to replay
@@ -116,8 +120,30 @@ struct Port {
     FILE *hashFile = nullptr;
     bool temporaryBackup = false;
     uint64_t audioHash = 0xcbf29ce484222325ull; // of every sound sample so far
-    DiscFiles discFiles;
+    DiscFiles discFiles;      // the disc given with --disc
     DiscFiles extraDiscFiles; // (--extra-disc: open when one was given and could be read)
+    // A game on several discs: the others given (--other-disc) that could be read and are of this game, and the disc
+    // in the drive (discFiles or one of them), which the game's files, sectors and CD tracks are read from
+    std::vector<std::unique_ptr<DiscFiles>> otherDiscs;
+    DiscFiles *drive = &discFiles;
+    // A disc's number, as its header says it ("CD-2/2": 2; 1 if it does not say)
+    static int DiscNumber(const DiscFiles &disc);
+    // The disc of that number put in the drive (the CD drive told, as when the lid is opened and shut again): false
+    // if the player did not give it
+    bool PutDiscIn(int number);
+    // The console started again, from the disc in the drive (the BIOS's CD player starting it: the game going back
+    // to it, the game asking for its other disc, the menu's Reset game for a game on several discs). As at power
+    // on; the save memory stays as it is.
+    void Restart();
+    int discAsked = 0;     // the disc the game asked for (lift.h, AskForDisc): put in at the end of the frame
+    int discMissing = 0;   // the last disc the game asked for that was not given (said once)
+    int stateDisc = 0;     // a state being loaded was saved with this disc in the drive, which was not given
+    std::string noteAsked; // a note for the top of the picture, for a while (the frontend shows it, then clears it)
+    // What the BIOS reads from the disc in the drive to start it; false if that cannot be read
+    bool BootImageOf(satrecomp::hle::BootImage &image) const;
+    // At the end of a frame: the disc the game asked for put in, and the console started again when that or the
+    // game asked for it
+    void DiscChanges();
     bool haveExtraDisc = false;
     Soundtrack soundtrack; // (a custom soundtrack: soundtrack.h)
     void OpenSoundtrack();
