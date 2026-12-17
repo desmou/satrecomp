@@ -64,6 +64,13 @@ if (EXISTS "${GAME_CFG}")
         set(GAME_CUSTOM_SOUNDTRACK 1)
     endif ()
 endif ()
+# (a game of several discs, game.cfg's `discs`: their names, in their numbers' order; the launcher finds the others
+# beside the one the player chose and gives the game them all)
+set(GAME_DISCS "")
+if (EXISTS "${GAME_CFG}")
+    file(STRINGS "${GAME_CFG}" GAME_DISCS REGEX "^discs[ \t]*=")
+    string(REGEX REPLACE "^discs[ \t]*=[ \t]*" "" GAME_DISCS "${GAME_DISCS}")
+endif ()
 # (where the game's players talk, game.cfg's `community_url` (a Discord invite, say), `community_title`,
 # `community_detail` and `community_button`: a card on the launcher's Game page under Play,
 # recomp-common's Description::community_url; no url: none)
@@ -80,6 +87,7 @@ target_compile_definitions(launcher PRIVATE
     LAUNCHER_DISC_NAME="${DISC_NAME}" LAUNCHER_DISC_PRODUCT="${DISC_PRODUCT}" LAUNCHER_DISC_VERSION="${DISC_VERSION}"
     "SATRECOMP_COMBOS=\"${GAME_COMBOS}\""
     "LAUNCHER_EXTRA_DISC_PRODUCT=\"${GAME_EXTRA_DISC_PRODUCT}\"" "LAUNCHER_EXTRA_DISC_NAME=\"${GAME_EXTRA_DISC_NAME}\""
+    "LAUNCHER_DISCS=\"${GAME_DISCS}\""
     "LAUNCHER_COMMUNITY_URL=\"${GAME_COMMUNITY_URL}\"" "LAUNCHER_COMMUNITY_TITLE=\"${GAME_COMMUNITY_TITLE}\""
     "LAUNCHER_COMMUNITY_DETAIL=\"${GAME_COMMUNITY_DETAIL}\"" "LAUNCHER_COMMUNITY_BUTTON=\"${GAME_COMMUNITY_BUTTON}\"")
 # (the disc check reads the disc image as the game does, .chd too: port/disc_image.cpp, with libchdr)

@@ -111,6 +111,72 @@ std::string find_extra_disc(const std::string& disc) {
     return {};
 }
 
+// A game of several discs (game.cfg's `discs`, LAUNCHER_DISCS): which of them a disc is, by the number in its header
+// ("CD-n/m"; 0 if none), and the name game.cfg gives that number
+int disc_number(const char header[256]) {
+    const std::string field = trimmed(header + 0x38, 8);
+    int number = 0;
+    return std::sscanf(field.c_str(), "CD-%d/", &number) == 1 ? number : 0;
+}
+
+std::string disc_name(int number) {
+    std::string names = LAUNCHER_DISCS;
+    for (int at = 1; !names.empty(); at++) {
+        const size_t comma = names.find(',');
+        std::string name = names.substr(0, comma);
+        while (!name.empty() && name.front() == ' ') {
+            name.erase(name.begin());
+        }
+        if (at == number) {
+            return name;
+        }
+        names = comma == std::string::npos ? std::string() : names.substr(comma + 1);
+    }
+    return "Disc " + std::to_string(number);
+}
+
+// The game's other discs, looked for beside the player's: in its folder, the folders in that, and the folders beside
+// its folder (where each disc of a set sits in a folder of its own). The first of each number found; only read.
+std::vector<std::string> find_other_discs(const std::string& disc) {
+    std::vector<std::string> found;
+    char header[256];
+    if (std::strlen(LAUNCHER_DISCS) == 0 || disc.empty() || !read_disc_header(disc, header)) {
+        return found;
+    }
+    std::vector<int> numbers = {disc_number(header)};
+    std::error_code error;
+    const std::filesystem::path folder = std::filesystem::path(disc).parent_path();
+    std::vector<std::filesystem::path> folders = {folder};
+    for (const std::filesystem::path& top : {folder, folder.parent_path()}) {
+        for (const auto& entry : std::filesystem::directory_iterator(top, error)) {
+            if (entry.is_directory(error) && entry.path() != folder) {
+                folders.push_back(entry.path());
+            }
+        }
+    }
+    for (const std::filesystem::path& where : folders) {
+        std::vector<std::filesystem::path> images;
+        for (const auto& entry : std::filesystem::directory_iterator(where, error)) {
+            if (entry.is_regular_file(error) && is_disc_image(lower_extension(entry.path().string()))) {
+                images.push_back(entry.path());
+            }
+        }
+        std::sort(images.begin(), images.end());
+        for (const std::filesystem::path& image : images) {
+            char other[256];
+            if (!read_disc_header(image.string(), other) || trimmed(other + 0x20, 10) != LAUNCHER_DISC_PRODUCT) {
+                continue;
+            }
+            const int number = disc_number(other);
+            if (number > 0 && std::find(numbers.begin(), numbers.end(), number) == numbers.end()) {
+                numbers.push_back(number);
+                found.push_back(image.string());
+            }
+        }
+    }
+    return found;
+}
+
 // A disc image: .cue (with its .bin files), .iso or .chd, the ones the port reads (port/disc_image.cpp). Reads the
 // disc's header to tell which game and release it is. The launcher only ever reads it: never copies, moves or
 // changes it.
@@ -161,6 +227,18 @@ launcher::FileCheck check_disc(const std::string& path) {
         check.result = Result::Good;
         check.message = LAUNCHER_DISC_NAME ", verified.";
     }
+    if (check.result != Result::NotUsable && std::strlen(LAUNCHER_DISCS) > 0) {
+        // (a game of several discs: which this is, and which of the others are beside it)
+        std::string others;
+        for (const std::string& other : find_other_discs(path)) {
+            char header2[256];
+            if (read_disc_header(other, header2)) {
+                others += (others.empty() ? "" : ", ") + disc_name(disc_number(header2));
+            }
+        }
+        check.message = disc_name(disc_number(header)) + " of " + check.message +
+                        (others.empty() ? " The game's other discs aren't beside it: it will ask for them." : " Found beside it: " + others + ".");
+    }
     if (check.result != Result::NotUsable && std::strlen(LAUNCHER_EXTRA_DISC_PRODUCT) > 0) {
         check.message += find_extra_disc(path).empty()
             ? " (" LAUNCHER_EXTRA_DISC_NAME " isn't beside it: what the game takes from that disc is left out.)"
@@ -173,6 +251,11 @@ launcher::FileCheck check_disc(const std::string& path) {
 std::vector<std::string> arguments(const launcher::Launch& launch) {
     std::vector<std::string> args = {"--disc", launch.file, "--backup", (launch.folder / "saves" / "backup.bin").string(),
                                      "--settings", (launch.folder / "settings.ini").string()};
+    for (const std::string& other : find_other_discs(launch.file)) {
+        // (a game of several discs: the others too, the chosen one staying in the drive at first)
+        args.push_back("--disc");
+        args.push_back(other);
+    }
     if (const std::string extra = find_extra_disc(launch.file); !extra.empty()) {
         args.push_back("--extra-disc");
         args.push_back(extra);
