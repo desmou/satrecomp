@@ -7,7 +7,7 @@
 // Sprite shadows darken what is below them.
 layout(location = 0) in vec2 uv;
 
-layout(set = 2, binding = 0) uniform usampler2D sprites; // the VDP1 framebuffer on display
+layout(set = 2, binding = 0) uniform usampler2D sprites; // the VDP1 framebuffer on display (green: video/gpu.cpp)
 layout(set = 2, binding = 1) uniform sampler2D colors;   // colour RAM, 2048 colours in a row (alpha 1: highest bit set)
 layout(set = 2, binding = 2) uniform sampler2D rbg0;     // layers: colour; in alpha priority (0: nothing), and
                                                          // 128 more if the pixel is mixed with the one below
@@ -238,7 +238,8 @@ vec4 layerPixel(sampler2D now, sampler2D before, int screen, vec2 at, ivec2 cell
     return texelFetch(before, clamp(ivec2(floor(from - moved.zw)), ivec2(0), last), 0);
 }
 
-vec3 pixel(vec2 at) {
+// The picture at a place, with `word` the sprite layer's value there
+vec3 pixelWith(vec2 at, uint word) {
     ivec2 cell = clamp(ivec2(floor(at * size.xy)), ivec2(0), ivec2(size.xy) - 1);
     if (cell.x < misc.z || cell.x >= int(size.x) - misc.z) {
         return vec3(0.0);
@@ -249,7 +250,6 @@ vec3 pixel(vec2 at) {
     }
 
     // The sprite layer's pixel
-    uint word = texelFetch(sprites, clamp(ivec2(floor(at * size.zw)), ivec2(0), ivec2(size.zw) - 1), 0).r;
     int type = sprite.x;
     bool mixed = sprite.y != 0;
     bool windowUsed = (sprite.z & 1) != 0;
@@ -337,6 +337,18 @@ vec3 pixel(vec2 at) {
         }
     }
     return clamp(color + colorOffset[top].rgb, 0.0, 1.0);
+}
+
+// The picture at a place. Where a mesh polygon is over the sprite layer (mesh as transparency: its value in
+// green), the picture with it and the picture without it, half and half, as the Saturn's every other pixel
+// looks from afar.
+vec3 pixel(vec2 at) {
+    uvec2 words = texelFetch(sprites, clamp(ivec2(floor(at * size.zw)), ivec2(0), ivec2(size.zw) - 1), 0).rg;
+    vec3 color = pixelWith(at, words.x);
+    if (words.y != 0u) {
+        color = (color + pixelWith(at, words.y)) * 0.5;
+    }
+    return color;
 }
 
 void main() {
