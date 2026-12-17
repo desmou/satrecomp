@@ -154,6 +154,9 @@ struct Game {
     // The game's sources' widescreen is not finished: the menu says so ("Widescreen (experimental)", and its
     // description that parts of the game may be drawn wrongly).
     bool wideExperimental = false;
+    // What the menu's Widescreen row says, for the player, where the toolkit's own words (more at the sides) are not
+    // what the game shows. nullptr: those words.
+    const char *wideHelp = nullptr;
     void (*frame)() = nullptr;                                     // after every frame the game ran
     void (*state)(Archive &ar) = nullptr;                          // the game sources' own state, for save states
     // A training session is on (the game's own idea of one): the training aids (kFeatureTraining) work only
