@@ -502,17 +502,20 @@ the game gets its input as always (Fighting Vipers: `games/fighting_vipers/src/c
 ## The 3D Control Pad
 
 A game whose sources set `Game::analogPad` (`runtime/game.h`: the feature's description, what the game does with
-the stick) knows the 3D Control Pad's analog mode, and the port offers Analog stick (the Controls page; on until
-turned off). While a player's left stick is pushed (and for 0.6 s after it is let go) the game is given a 3D
+the stick) knows the 3D Control Pad's analog mode, and the port offers Controller (the Controls page): Automatic
+(the first choice, so a settings.ini without it has it), Saturn pad, or 3D Control Pad. Automatic: while a
+player's left stick is pushed (and for 0.6 s after it is let go) the game is given a 3D
 Control Pad in analog mode in that port (the SMPC's peripheral ID 0x16, six bytes: the buttons, then the stick's x
 and y, 0x80 in the middle, and the right and left triggers, 0 to 0xFF), and the digital pad otherwise; pressing the
 d-pad, or a key for a direction, gives it the digital pad at once. So the pad's mode switch is worked for the
 player, as a game in analog mode leaves the d-pad aside. A stick that is pushed is never exactly in the middle on
 either axis, as a real pad's is not (Deep Fear takes an axis at 0x80 for a stick at rest). A trigger is as far as
-it is pressed, or all the way while the pad's L or R is held. With the feature off the stick is the d-pad, as it
-always was (`Port::stick`, `Machine::readAnalog`, `frontend_sdl.cpp`, `ReadStick`).
+it is pressed, or all the way while the pad's L or R is held. Saturn pad: the stick is the d-pad, as it always
+was. 3D Control Pad: the game is given the 3D Control Pad in analog mode always, the keys alone too; with the stick
+at rest the d-pad and the keys for the directions push it all the way, as the game leaves the d-pad's own bits
+aside (`Port::stick`, `Machine::readAnalog`, `frontend_sdl.cpp`, `ReadStick`).
 
 An input recording made while it is in use has two more columns on every line, each player's stick (`-` for the
-digital pad, or x, y, r and l in two hex digits each), and plays back the same with the feature on or off;
+digital pad, or x, y, r and l in two hex digits each), and plays back the same whatever the choice;
 recordings without them are of the digital pad throughout. A game without `Game::analogPad` is given the digital
 pad always.
