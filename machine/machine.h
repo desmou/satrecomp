@@ -73,6 +73,10 @@ public:
     // the other disc goes in, and a second later the tray closes and the drive reads the new disc's table of
     // contents. Nothing for an index SetDiscs did not give.
     void ChangeDisc(uint8 index);
+    // That disc in the drive as at power on, the tray closed and no change seen: for a machine just put back to its
+    // power-on state (the port's Reset game), so that the disc started is the one the player had in, as a Saturn's
+    // reset button starts it. Nothing for an index SetDiscs did not give.
+    void PutDiscIn(uint8 index);
     // The game gives the machine to the BIOS's CD player (SYS_EXECDMP, runtime/hle_bios.cpp): the picture goes, the
     // sound stops, the slave CPU is turned off; the native BIOS then starts the disc in the drive
     void LeaveForCdPlayer();

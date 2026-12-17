@@ -1597,7 +1597,16 @@ bool Port::ResetGame(std::string &error) {
         error = "The game cannot be reset yet.";
         return false;
     }
-    return LoadStateData(powerOn, error);
+    // (a game of several discs: the disc in the drive stays in and is the one started, as with a Saturn's reset
+    // button; the power-on state is from before the machine's first instruction, so the start-up image is read then)
+    const uint8_t inDrive = saturn->DiscIn();
+    if (!LoadStateData(powerOn, error)) {
+        return false;
+    }
+    if (discs.size() > 1) {
+        saturn->PutDiscIn(inDrive);
+    }
+    return true;
 }
 bool Port::GoToResetPoint(std::string &error) {
     if (resetPoint.empty()) {
