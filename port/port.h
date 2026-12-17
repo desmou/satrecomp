@@ -86,10 +86,17 @@ struct Options {
     std::string shader;       // a shader preset to draw through, whatever the Display page says
 };
 
+// The 3D Control Pad's analog mode in a port (Game::analogPad): kStickOn and its stick and triggers as
+// Machine::readAnalog gives them; 0 for the digital pad
+constexpr uint64_t kStickOn = 1ull << 32;
+
 // An input movie: pad states that change at given frame numbers. Text format, one change per line:
-//   <frame> <pad1 hex> <pad2 hex>
+//   <frame> <pad1 hex> <pad2 hex> [<stick1> <stick2>]
+// A stick is `-` for the digital pad, or the 3D Control Pad's analog mode: x, y, r and l, two hex digits each (a
+// recording made with it in use has the two on every line; one without them is of the digital pad throughout).
 struct Movie {
     std::map<uint64_t, std::pair<uint16_t, uint16_t>> changes;
+    std::map<uint64_t, std::pair<uint64_t, uint64_t>> sticks; // (at the frames of changes, in a recording with them)
     bool Load(const std::string &path);
     bool Save(const std::string &path) const;
 };
@@ -106,11 +113,14 @@ struct Port {
 
     // Pad states (pressed bits) for the current frame
     std::atomic<uint16_t> pad[2] = {0, 0};
+    // The 3D Control Pad's analog mode (kStickOn and its stick and triggers), or 0 for the digital pad
+    std::atomic<uint64_t> stick[2] = {0, 0};
     uint64_t frame = 0;
 
     Movie playMovie;
     Movie recMovie;
     uint16_t lastRec[2] = {0, 0};
+    uint64_t lastStick[2] = {0, 0};
     uint64_t autoState = 0;
 
     // Audio sink, set by the frontend (called on the emulation thread for every 44.1 kHz stereo sample)

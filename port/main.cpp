@@ -81,13 +81,26 @@ bool Movie::Load(const std::string &path) {
         return false;
     }
     char line[256];
+    // (a stick: `-`, the digital pad, or x y r l in two hex digits each)
+    auto stick = [](const char *text) -> uint64_t {
+        unsigned x, y, r, l;
+        if (sscanf(text, "%2x%2x%2x%2x", &x, &y, &r, &l) != 4) {
+            return 0;
+        }
+        return kStickOn | x | y << 8 | r << 16 | static_cast<uint64_t>(l) << 24;
+    };
     while (fgets(line, sizeof(line), f)) {
         unsigned long long frame;
         unsigned p1 = 0, p2 = 0;
-        if (line[0] == '#' || sscanf(line, "%llu %x %x", &frame, &p1, &p2) < 2) {
+        char s1[16] = "", s2[16] = "";
+        const int fields = line[0] == '#' ? 0 : sscanf(line, "%llu %x %x %15s %15s", &frame, &p1, &p2, s1, s2);
+        if (fields < 2) {
             continue;
         }
         changes[frame] = {static_cast<uint16_t>(p1), static_cast<uint16_t>(p2)};
+        if (fields >= 4) {
+            sticks[frame] = {stick(s1), fields >= 5 ? stick(s2) : 0};
+        }
     }
     fclose(f);
     return true;
@@ -98,9 +111,28 @@ bool Movie::Save(const std::string &path) const {
     if (!f) {
         return false;
     }
-    fprintf(f, "# satrecomp input movie: frame pad1 pad2 (pressed bits, hex)\n");
+    auto stick = [](uint64_t value) {
+        char text[16] = "-";
+        if (value & kStickOn) {
+            snprintf(text, sizeof(text), "%02x%02x%02x%02x", static_cast<unsigned>(value & 0xFF), static_cast<unsigned>(value >> 8 & 0xFF),
+                     static_cast<unsigned>(value >> 16 & 0xFF), static_cast<unsigned>(value >> 24 & 0xFF));
+        }
+        return std::string(text);
+    };
+    if (sticks.empty()) {
+        fprintf(f, "# satrecomp input movie: frame pad1 pad2 (pressed bits, hex)\n");
+    } else {
+        fprintf(f, "# satrecomp input movie: frame pad1 pad2 (pressed bits, hex) stick1 stick2 (the 3D Control Pad's analog mode: x y r "
+                   "l, hex; - the digital pad)\n");
+    }
     for (auto &[frame, pads] : changes) {
-        fprintf(f, "%llu %04x %04x\n", static_cast<unsigned long long>(frame), pads.first, pads.second);
+        fprintf(f, "%llu %04x %04x", static_cast<unsigned long long>(frame), pads.first, pads.second);
+        if (!sticks.empty()) {
+            const auto it = sticks.find(frame);
+            const std::pair<uint64_t, uint64_t> both = it != sticks.end() ? it->second : std::pair<uint64_t, uint64_t>{0, 0};
+            fprintf(f, " %s %s", stick(both.first).c_str(), stick(both.second).c_str());
+        }
+        fprintf(f, "\n");
     }
     fclose(f);
     return true;
@@ -201,6 +233,10 @@ static void RegisterPortFeatures() {
     // without it, or a Pure preset, has it on)
     if (game.rumble) {
         game.features.push_back({"rumble", "Controls", "Rumble", game.rumble, 0, {"On", "Off"}});
+    }
+    // (analog_pad: frontend_sdl.cpp, Port::stick; on unless turned off, as rumble is)
+    if (game.analogPad) {
+        game.features.push_back({"analog_pad", "Controls", "Analog stick", game.analogPad, 0, {"On", "Off"}});
     }
     // (touch_controls: touch.h; the on-screen pad of a phone or a touch screen)
     game.features.push_back({"touch_controls", "Controls", "Touch controls",
@@ -723,6 +759,11 @@ bool Port::Init() {
     });
     sat.SetDisc(TableOfContents(*drive));
     sat.readPad = [this](int player) { return static_cast<uint16_t>(pad[player & 1].load() & 0xFFF8); };
+    sat.readAnalog = [this](int player, uint32_t &axes) {
+        const uint64_t value = stick[player & 1].load();
+        axes = static_cast<uint32_t>(value);
+        return satrecomp::TheGame().analogPad != nullptr && (value & kStickOn) != 0;
+    };
 #ifdef GAME_VIDEO
     // (a PAL game: game.cfg's video = pal)
     sat.SetPal(std::string(GAME_VIDEO) == "pal");
@@ -917,6 +958,10 @@ void Port::RunFrame() {
             pad[0] = it->second.first;
             pad[1] = it->second.second;
         }
+        if (auto at = playMovie.sticks.find(frame); at != playMovie.sticks.end()) {
+            stick[0] = at->second.first;
+            stick[1] = at->second.second;
+        }
     }
     if (opt.autoSeed && frame >= opt.autoFrom) {
         // Exploration: random input that changes a few times a second, with Start tapped now and then so the
@@ -954,8 +999,15 @@ void Port::RunFrame() {
     }
     if (!opt.movieRecord.empty()) {
         uint16_t now[2] = {pad[0].load(), pad[1].load()};
-        if (frame == 0 || now[0] != lastRec[0] || now[1] != lastRec[1]) {
+        const uint64_t sticks[2] = {stick[0].load(), stick[1].load()};
+        if (frame == 0 || now[0] != lastRec[0] || now[1] != lastRec[1] || sticks[0] != lastStick[0] || sticks[1] != lastStick[1]) {
             recMovie.changes[frame] = {now[0], now[1]};
+            // (the sticks on every line once one has been used: the lines before it get theirs when saved)
+            if ((sticks[0] | sticks[1]) != 0 || !recMovie.sticks.empty()) {
+                recMovie.sticks[frame] = {sticks[0], sticks[1]};
+            }
+            lastStick[0] = sticks[0];
+            lastStick[1] = sticks[1];
             lastRec[0] = now[0];
             lastRec[1] = now[1];
         }

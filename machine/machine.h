@@ -76,6 +76,10 @@ public:
     void ChangeDisc(const Disc &disc);
     // The buttons a player holds (Saturn control pad layout, 1 = pressed), asked when the game reads the pads
     std::function<uint16(int player)> readPad;
+    // A 3D Control Pad in analog mode in that port, in place of the digital pad, when this gives true: its stick (x
+    // and y: 0 at the left and the top, 0x80 in the middle, 0xFF at the right and the bottom) and its triggers (r and
+    // l: 0 let go, 0xFF all the way), as x | y << 8 | r << 16 | l << 24; the buttons as readPad gives them
+    std::function<bool(int player, uint32 &axes)> readAnalog;
     // Seconds since 1970, for the SMPC's clock (asked when the game reads it)
     std::function<int64_t()> readClock;
 
