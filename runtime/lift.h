@@ -104,6 +104,18 @@ bool ReadDiscSector(uint32_t frameAddress, uint8_t *out);
 // filtered.)
 using DiscSectorFilter = std::function<void(uint32_t frameAddress, uint8_t *data)>;
 void SetDiscSectorFilter(DiscSectorFilter filter);
+// A game on several discs (game.cfg's discs; the port's --other-disc). DiscInDrive: the number of the disc in the
+// drive, as its header says it ("CD-2/2": 2; 1 for a game on one disc). AskForDisc: the game asks for another (its
+// "insert disc 2" screen), and the port puts that disc in, if the player gave it, and starts the console again from
+// it at the end of the frame, as a player changes the disc and resets; nothing in frames run ahead. The port
+// provides both (SetDiscChanger).
+struct DiscChanger {
+    std::function<int()> inDrive;
+    std::function<void(int number)> ask;
+};
+void SetDiscChanger(DiscChanger changer);
+int DiscInDrive();
+void AskForDisc(int number);
 // A PAL machine (machine::Machine::SetPal): for what the lifts report about the system (the area code, the clock)
 void SetPal(bool pal);
 bool IsPal();

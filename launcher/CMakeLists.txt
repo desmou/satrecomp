@@ -50,6 +50,15 @@ if (EXISTS "${GAME_CFG}")
     file(STRINGS "${GAME_CFG}" GAME_EXTRA_DISC_NAME REGEX "^extra_disc_name[ \t]*=")
     string(REGEX REPLACE "^extra_disc_name[ \t]*=[ \t]*" "" GAME_EXTRA_DISC_NAME "${GAME_EXTRA_DISC_NAME}")
 endif ()
+# (a game on several discs, game.cfg's `discs`: the launcher looks for the others beside the player's disc, by its
+# product number and the "CD-n/2" of their headers, and starts the game with each as --other-disc)
+set(GAME_DISCS 1)
+if (EXISTS "${GAME_CFG}")
+    file(STRINGS "${GAME_CFG}" GAME_DISCS_LINE REGEX "^discs[ \t]*=")
+    if (GAME_DISCS_LINE)
+        string(REGEX REPLACE "^discs[ \t]*=[ \t]*([0-9]+).*" "\\1" GAME_DISCS "${GAME_DISCS_LINE}")
+    endif ()
+endif ()
 # (the other games' discs a custom soundtrack knows the music of, game.cfg's `soundtrack_discs`: named on the Sound
 # card's soundtrack row, port/soundtrack.h)
 set(GAME_SOUNDTRACK_DISCS "")
@@ -79,7 +88,7 @@ target_compile_definitions(launcher PRIVATE
     "LAUNCHER_SOUNDTRACK_DISCS=\"${GAME_SOUNDTRACK_DISCS}\"" "LAUNCHER_CUSTOM_SOUNDTRACK=${GAME_CUSTOM_SOUNDTRACK}"
     LAUNCHER_DISC_NAME="${DISC_NAME}" LAUNCHER_DISC_PRODUCT="${DISC_PRODUCT}" LAUNCHER_DISC_VERSION="${DISC_VERSION}"
     "SATRECOMP_COMBOS=\"${GAME_COMBOS}\""
-    "LAUNCHER_EXTRA_DISC_PRODUCT=\"${GAME_EXTRA_DISC_PRODUCT}\"" "LAUNCHER_EXTRA_DISC_NAME=\"${GAME_EXTRA_DISC_NAME}\""
+    "LAUNCHER_EXTRA_DISC_PRODUCT=\"${GAME_EXTRA_DISC_PRODUCT}\"" "LAUNCHER_EXTRA_DISC_NAME=\"${GAME_EXTRA_DISC_NAME}\"" "LAUNCHER_DISCS=${GAME_DISCS}"
     "LAUNCHER_COMMUNITY_URL=\"${GAME_COMMUNITY_URL}\"" "LAUNCHER_COMMUNITY_TITLE=\"${GAME_COMMUNITY_TITLE}\""
     "LAUNCHER_COMMUNITY_DETAIL=\"${GAME_COMMUNITY_DETAIL}\"" "LAUNCHER_COMMUNITY_BUTTON=\"${GAME_COMMUNITY_BUTTON}\"")
 # (the disc check reads the disc image as the game does, .chd too: port/disc_image.cpp, with libchdr)

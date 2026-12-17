@@ -51,6 +51,20 @@ void Machine::CdResetFilters() {
     m_cd.deviceConnection = 0;
 }
 
+void Machine::ChangeDisc(const Disc &disc) {
+    m_disc = disc;
+    auto &cd = m_cd;
+    cd.reading = false;
+    cd.buffered = 0;
+    cd.transferSize = 0;
+    cd.transferOffset = 0;
+    cd.transferSectors = 0;
+    cd.fad = 150;
+    cd.status = 0x01;
+    cd.HIRQ |= kDCHG;
+    ++g_activity;
+}
+
 uint32 Machine::CdPartitionCount(uint8 partition) const {
     return static_cast<uint32>(std::count(m_cd.bufferPartition, m_cd.bufferPartition + m_cd.buffered, partition));
 }

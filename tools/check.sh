@@ -9,7 +9,8 @@
 #   check.sh [FRAMES] [MOVIE]
 # Environment: GAME, DISC, B (the build's folder; defaults as in build.mk); BACKUP, a backup memory image
 # that every run starts from (each from a copy of its own: for a recording that loads what an earlier one
-# saved); ARGS, more arguments for the game (such as --features -rumble).
+# saved); ARGS, more arguments for the game (such as --features -rumble); OTHER_DISC, another disc of a game on
+# several (--other-disc: a path may have spaces, ARGS not).
 set -e
 GAME=${GAME:-fighting_vipers}
 FRAMES=${1:-3000}
@@ -27,7 +28,7 @@ run() { # name, then environment settings
     fi
     # (ARGS split at its spaces, as the shell does)
     # shellcheck disable=SC2086
-    env "$@" "$PORT" --disc "$DISC" --headless --frames "$FRAMES" ${MOVIE:+--movie "$MOVIE"} \
+    env "$@" "$PORT" --disc "$DISC" ${OTHER_DISC:+--other-disc "$OTHER_DISC"} --headless --frames "$FRAMES" ${MOVIE:+--movie "$MOVIE"} \
         ${BACKUP:+--backup "$WORK/check/${TAG}_$name.bup"} $ARGS \
         --hash-log "$WORK/check/${TAG}_$name.txt" > "$WORK/check/${TAG}_$name.log" 2>&1 &
 }

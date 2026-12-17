@@ -189,6 +189,15 @@ void Menu::Configure(bool withStates) {
                                "output on, on Windows."});
     m_commands.push_back(Action::CrtPicture);
 #endif
+    if (discs > 1) {
+        // A game on several discs: the next one put in, on the Game page
+        config.commands.push_back({layout::kGame, "Change disc",
+                                   "Disc " + std::to_string(discIn) + " is in the drive. This puts the next one in, as opening the lid "
+                                   "and changing the disc does: a game that watches the lid goes back to the console's start screen, "
+                                   "which starts the new disc, and Reset game starts it otherwise. A game that asks for its other disc "
+                                   "is given it at once without this."});
+        m_commands.push_back(Action::ChangeDisc);
+    }
     if (satrecomp::TheGame().exportPictures) {
         // A Pictures page under Game (after Cheats and Sound), with its two commands (Press: the first exports, the
         // second shows the folder)

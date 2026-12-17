@@ -70,6 +70,10 @@ public:
     void SetDisc(const Disc &disc) {
         m_disc = disc;
     }
+    // Another disc put in the drive (a game on several discs), as the drive has it once the lid is shut again: the
+    // new disc read, paused at its start, the buffer empty, and the "disc changed" flag set. (The time the lid is
+    // open is left out: the drive says at once what it says once it has read the new disc.)
+    void ChangeDisc(const Disc &disc);
     // The buttons a player holds (Saturn control pad layout, 1 = pressed), asked when the game reads the pads
     std::function<uint16(int player)> readPad;
     // Seconds since 1970, for the SMPC's clock (asked when the game reads it)

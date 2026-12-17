@@ -34,6 +34,10 @@ void Install(Machine &saturn, BootImage image);
 
 bool Active();
 
+// The game went back to the console's CD player (SYS_EXECDMP), which starts the disc in the drive: true once after
+// that, for the port to start the console again (port/main.cpp, Port::Restart: with the disc in the drive now)
+bool TakeRestart();
+
 // Save states (state.h): what the native BIOS is in the middle of
 void Serialize(Archive &ar);
 

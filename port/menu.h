@@ -23,7 +23,7 @@ namespace port {
 
 class Menu {
 public:
-    enum class Action { None, Save, Load, SetResetPoint, GoToResetPoint, ResetGame, ResetOptions, ExportPictures, ShowPictures, EditTouch, CrtPicture, Quit };
+    enum class Action { None, Save, Load, SetResetPoint, GoToResetPoint, ResetGame, ResetOptions, ExportPictures, ShowPictures, EditTouch, CrtPicture, ChangeDisc, Quit };
 
     // withStates: show the save state rows and the reset point's
     void Open(bool withStates);
@@ -52,6 +52,9 @@ public:
     bool touchEditable = false;
     // The "Mute" row: the frontend plays nothing while this is set (--mute starts with it set)
     bool muted = false;
+    // A game on several discs: how many the player gave, and the number of the one in the drive (the Game page's
+    // Change disc, offered when there is more than one; set before Open)
+    int discs = 1, discIn = 1;
     int Slot() const {
         return m_menu.Slot();
     }
