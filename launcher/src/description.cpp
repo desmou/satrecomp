@@ -111,47 +111,66 @@ std::string find_extra_disc(const std::string& disc) {
     return {};
 }
 
-// A game on several discs (game.cfg's discs): a disc's number as its header says it ("CD-2/2": 2; 1 if it does not
-// say), and the other discs of the set beside the player's (in its folder, the folders in that and the folders beside
-// it: images of the same product number that name another disc), one of each number. Only read, as the player's.
+// A game of several discs (game.cfg's `discs`, LAUNCHER_DISCS): which of them a disc is, by the number in its header
+// ("CD-n/m"; 0 if none), and the name game.cfg gives that number
 int disc_number(const char header[256]) {
-    int number = 0, of = 0;
-    const std::string device(header + 0x38, 8);
-    return std::sscanf(device.c_str(), "CD-%d/%d", &number, &of) == 2 && number >= 1 && number <= of ? number : 1;
+    const std::string field = trimmed(header + 0x38, 8);
+    int number = 0;
+    return std::sscanf(field.c_str(), "CD-%d/", &number) == 1 ? number : 0;
 }
 
-std::vector<std::string> find_other_discs(const std::string& disc) {
-    char header[256];
-    if (LAUNCHER_DISCS < 2 || disc.empty() || !read_disc_header(disc, header)) {
-        return {};
+std::string disc_name(int number) {
+    std::string names = LAUNCHER_DISCS;
+    for (int at = 1; !names.empty(); at++) {
+        const size_t comma = names.find(',');
+        std::string name = names.substr(0, comma);
+        while (!name.empty() && name.front() == ' ') {
+            name.erase(name.begin());
+        }
+        if (at == number) {
+            return name;
+        }
+        names = comma == std::string::npos ? std::string() : names.substr(comma + 1);
     }
-    const std::string product = trimmed(header + 0x20, 10);
+    return "Disc " + std::to_string(number);
+}
+
+// The game's other discs, looked for beside the player's: in its folder, the folders in that, and the folders beside
+// its folder (where each disc of a set sits in a folder of its own). The first of each number found; only read.
+std::vector<std::string> find_other_discs(const std::string& disc) {
+    std::vector<std::string> found;
+    char header[256];
+    if (std::strlen(LAUNCHER_DISCS) == 0 || disc.empty() || !read_disc_header(disc, header)) {
+        return found;
+    }
     std::vector<int> numbers = {disc_number(header)};
     std::error_code error;
     const std::filesystem::path folder = std::filesystem::path(disc).parent_path();
     std::vector<std::filesystem::path> folders = {folder};
-    for (const std::filesystem::path& above : {folder, folder.parent_path()}) {
-        for (const auto& entry : std::filesystem::directory_iterator(above, error)) {
+    for (const std::filesystem::path& top : {folder, folder.parent_path()}) {
+        for (const auto& entry : std::filesystem::directory_iterator(top, error)) {
             if (entry.is_directory(error) && entry.path() != folder) {
                 folders.push_back(entry.path());
             }
         }
     }
-    std::vector<std::string> found;
     for (const std::filesystem::path& where : folders) {
         std::vector<std::filesystem::path> images;
         for (const auto& entry : std::filesystem::directory_iterator(where, error)) {
             const std::string ext = lower_extension(entry.path().string());
-            if (entry.is_regular_file(error) && is_disc_image(ext) && ext != ".bin") {
+            if (entry.is_regular_file(error) && is_disc_image(ext) && ext != ".bin") { // (a .cue's tracks: the .cue is read)
                 images.push_back(entry.path());
             }
         }
         std::sort(images.begin(), images.end());
         for (const std::filesystem::path& image : images) {
             char other[256];
-            if (read_disc_header(image.string(), other) && trimmed(other + 0x20, 10) == product &&
-                std::find(numbers.begin(), numbers.end(), disc_number(other)) == numbers.end()) {
-                numbers.push_back(disc_number(other));
+            if (!read_disc_header(image.string(), other) || trimmed(other + 0x20, 10) != LAUNCHER_DISC_PRODUCT) {
+                continue;
+            }
+            const int number = disc_number(other);
+            if (number > 0 && std::find(numbers.begin(), numbers.end(), number) == numbers.end()) {
+                numbers.push_back(number);
                 found.push_back(image.string());
             }
         }
@@ -209,12 +228,17 @@ launcher::FileCheck check_disc(const std::string& path) {
         check.result = Result::Good;
         check.message = LAUNCHER_DISC_NAME ", verified.";
     }
-    if (check.result != Result::NotUsable && LAUNCHER_DISCS > 1) {
-        const size_t others = find_other_discs(path).size();
-        check.message += " Disc " + std::to_string(disc_number(header)) + " of " + std::to_string(LAUNCHER_DISCS) +
-                         (others + 1 >= LAUNCHER_DISCS ? std::string("; the other found beside it.")
-                                                       : std::string("; the other isn't beside it (in the same folder, or one beside it): the game "
-                                                                     "asks for it when it needs it, and stops there without it."));
+    if (check.result != Result::NotUsable && std::strlen(LAUNCHER_DISCS) > 0) {
+        // (a game of several discs: which this is, and which of the others are beside it)
+        std::string others;
+        for (const std::string& other : find_other_discs(path)) {
+            char header2[256];
+            if (read_disc_header(other, header2)) {
+                others += (others.empty() ? "" : ", ") + disc_name(disc_number(header2));
+            }
+        }
+        check.message = disc_name(disc_number(header)) + " of " + check.message +
+                        (others.empty() ? " The game's other discs aren't beside it: it will ask for them." : " Found beside it: " + others + ".");
     }
     if (check.result != Result::NotUsable && std::strlen(LAUNCHER_EXTRA_DISC_PRODUCT) > 0) {
         check.message += find_extra_disc(path).empty()
@@ -228,13 +252,14 @@ launcher::FileCheck check_disc(const std::string& path) {
 std::vector<std::string> arguments(const launcher::Launch& launch) {
     std::vector<std::string> args = {"--disc", launch.file, "--backup", (launch.folder / "saves" / "backup.bin").string(),
                                      "--settings", (launch.folder / "settings.ini").string()};
+    for (const std::string& other : find_other_discs(launch.file)) {
+        // (a game of several discs: the others too, the chosen one staying in the drive at first)
+        args.push_back("--disc");
+        args.push_back(other);
+    }
     if (const std::string extra = find_extra_disc(launch.file); !extra.empty()) {
         args.push_back("--extra-disc");
         args.push_back(extra);
-    }
-    for (const std::string& other : find_other_discs(launch.file)) {
-        args.push_back("--other-disc");
-        args.push_back(other);
     }
     if (launch.on("fullscreen")) {
         args.push_back("--fullscreen");
