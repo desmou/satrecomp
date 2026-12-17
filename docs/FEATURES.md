@@ -430,6 +430,15 @@ how the port always drew it):
   VIDEO.md, Drawn by the game itself). Its newest picture is seen a frame later, each picture in between costs
   about two frames' work again (the frames that made the picture, run again), and it is not offered with
   run-ahead at the same time: run-ahead on, it is off.
+  On a machine whose frames do not go a whole number of times into 60 or 120 (a PAL game, game.cfg's
+  `video = pal`: 50 frames a second), the pictures go up at the rate's own ticks instead
+  (`Port::SmoothTicksPerFrame`, `SmoothTicks`): at 60, 1 or 2 in a frame, at 120, 2 or 3. Each is drawn by the
+  game at its tick's moment, as far from the picture before to the new one as the tick is into the frames the
+  new picture is on display for (from the swap that shows it, `Gpu::DrawnSwapDelay`), so the moments go evenly
+  with the ticks whatever the two rates are; the frames' own pictures are not shown while those are. Its newest
+  picture is seen as many frames later as made it (two for a game of 25 pictures a second), and each tick costs
+  a run of those frames. On a screen of the rate chosen (within a hundredth) it keeps time with the screen as
+  above: the game at the screen's rate over the one chosen, 100% at 60.00 Hz and 99.9% at 59.94 Hz.
   For tests: `SATRECOMP_PRESENT_LOG=1` says every 600 pictures how far apart they went up;
   `SATRECOMP_PRESENT_BURST=1` puts twelve up running, once, and says how long each took (those that took no
   time found the queue empty); `SATRECOMP_NO_REFRESH_WAIT=1` uses the queue on Windows too;

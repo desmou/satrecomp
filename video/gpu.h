@@ -116,12 +116,22 @@ public:
     // swap that shows the picture), and the pairs get the erases and swaps the VDP1's do. Once the swap has put
     // that picture on display, the nth picture shown counting from that frame (a frame's in-between pictures
     // before its own) is the nth of them; after the last, the VDP1's own picture.
-    void SetGameDrawn(bool on, uint32_t perFrame) {
+    // `byTicks` (smooth motion at a rate's ticks, Port::SmoothTicksPerFrame): `perFrame` is the most a frame shows,
+    // and how many each frame from the swap on shows (and so has as its in-between pictures, Betweens) is given
+    // with the drawings (`shownPerFrame`); after those frames, or with no drawings, none.
+    void SetGameDrawn(bool on, uint32_t perFrame, bool byTicks = false) {
         m_gameDrawn = on;
         m_drawnPerFrame = on ? std::min(perFrame, kMostBetween) : 0;
+        m_drawnByTicks = on && byTicks;
     }
-    void SetDrawings(std::vector<Drawing> drawings) {
+    void SetDrawings(std::vector<Drawing> drawings, std::vector<uint32_t> shownPerFrame = {}) {
         m_drawings = std::move(drawings);
+        m_drawingsPerFrame = std::move(shownPerFrame);
+    }
+    // How many frames from SetDrawings the swap that shows them came, the last time (1: in the next frame; a game
+    // whose VDP1 changes framebuffers a frame after it has drawn, 2)
+    uint32_t DrawnSwapDelay() const {
+        return m_drawnSwapDelay;
     }
     // One's pixels (RGBA), for tests: the game's picture alone, or once it has been shown, with the readout
     bool ReadBetween(uint32_t index, std::vector<uint32_t> &pixels);
@@ -217,10 +227,15 @@ private:
     // (SetGameDrawn, SetDrawings: the drawings for the next frame; how many of the pairs hold drawings of the
     // picture in the framebuffer drawn to and in the one on display; how many frames that one has been on
     // display, less one)
-    bool m_gameDrawn = false;
+    bool m_gameDrawn = false, m_drawnByTicks = false;
     uint32_t m_drawnPerFrame = 0;
     std::vector<Drawing> m_drawings;
     uint32_t m_drawnBack = 0, m_drawnShown = 0, m_drawnFrames = 0;
+    // (byTicks: how many of the drawings each frame shows, of those to come and those in the pairs drawn to and on
+    // display)
+    std::vector<uint32_t> m_drawingsPerFrame, m_drawnBackPerFrame, m_drawnShownPerFrame;
+    // (DrawnSwapDelay, and the frames the drawings in the pairs drawn to have waited for their swap)
+    uint32_t m_drawnSwapDelay = 1, m_drawnBackAge = 0;
     SDL_GPUBuffer *m_vertices = nullptr;
     SDL_GPUTransferBuffer *m_transfer = nullptr, *m_download = nullptr;
     uint32_t m_vertexCapacity = 0, m_transferCapacity = 0, m_downloadCapacity = 0;

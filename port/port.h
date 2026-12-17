@@ -204,8 +204,15 @@ struct Port {
     void BetweenRunsBefore();
     void BetweenRunsAfter();
     // How many in-between pictures each frame shows before its own (smooth_motion: for a game that draws them
-    // itself, one less than its pictures a frame)
+    // itself, one less than its pictures a frame; none at a rate of its own, below)
     uint32_t SmoothPerFrame() const;
+    // Smooth motion drawn by the game itself at a rate of its own: where the machine's frames do not go a whole
+    // number of times into the rate chosen (60 or 120 a second, and a PAL Saturn's 50 frames a second), the
+    // pictures go up at the rate's ticks instead, each the game's moment at its tick: SmoothTicksPerFrame, the
+    // rate's ticks to a frame (0: none, a whole number of pictures a frame as above); SmoothTicks, how many of the
+    // ticks fall in a frame run (its number, as `frame` was when it began), 1 or 2 at 60, 2 or 3 at 120
+    double SmoothTicksPerFrame() const;
+    uint32_t SmoothTicks(uint64_t run) const;
     // Widescreen switched while playing (the port's "widescreen" feature, which the menu changes): the
     // picture's shape and how much more the renderer draws at the sides. GPU only.
     void ApplyWidescreen(bool on);
