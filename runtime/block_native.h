@@ -280,6 +280,8 @@ LABEL:                          \
 
 // A branch with a delay slot: before and after its slot instruction
 #define SN_SLOT_BEGIN(TARGET) c.SetupDelaySlot(TARGET);
+// (a yield the slot instruction asked for, by a write to the other CPU's MINIT / SINIT, stays asked for, as the
+// interpreter keeps it: the other CPU's turn comes next)
 #define SN_SLOT_END()           \
     c.m_delaySlot = false;      \
-    c.m_intrFlags.pending = c.INTC.pending.level > c.SR.ILevel;
+    c.m_intrFlags.pending = c.INTC.pending.level > c.SR.ILevel || c.m_yieldRequest;
