@@ -139,6 +139,16 @@ void Machine::PutDiscIn(uint8 index) {
     ++g_activity;
 }
 
+void Machine::PlaceDiscs(uint8 in, uint8 next) {
+    if (in >= m_discs.size() || next >= m_discs.size()) {
+        return;
+    }
+    m_cd.disc = in;
+    m_cd.discNext = next;
+    m_disc = m_discs[in];
+    ++g_activity;
+}
+
 uint16 Machine::CdRead(uint32 address) {
     auto &cd = m_cd;
     if (address < 0x90000 || address >= 0x98000 || (address & 0xFFFF) < 0x08) { // the data port (0x25818000, 0x25898000)

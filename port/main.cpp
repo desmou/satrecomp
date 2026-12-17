@@ -1510,6 +1510,7 @@ std::string Port::StatePath(int slot) const {
 #ifdef SATRECOMP_OWN_MACHINE
 namespace {
     constexpr uint32_t kStateMagic = 0x53525354, kStateVersion = 9; // (9: the CD music's place for a custom soundtrack)
+    constexpr uint32_t kStateDiscsMark = 0x44495343;                // (after the state: its discs by number)
 
     // Everything a later moment depends on, in one order for writing and reading
     void StateOf(Port &port, satrecomp::Archive &ar) {
@@ -1732,6 +1733,12 @@ void Port::SaveStateData(std::vector<uint8_t> &data) {
     char game[32] = GAME_ID;
     ar.Pod(game);
     StateOf(*this, ar);
+    // (then the numbers of the disc in the drive and of the one going in: the machine keeps their places in the list
+    // of discs given, and the list may come in another order next time, the disc chosen first. A build from before
+    // this reads no further.)
+    int32_t numbers[2] = {discs[saturn->DiscIn()]->DiscNumber(), discs[saturn->DiscNext()]->DiscNumber()};
+    ar.Mark(kStateDiscsMark);
+    ar.Pod(numbers);
 }
 
 bool Port::SetResetPoint(std::string &) {
@@ -1800,9 +1807,28 @@ bool Port::LoadStateData(const std::vector<uint8_t> &stored, std::string &error)
     if (ok) {
         StateOf(*this, ar);
         ok = ar.Ok();
-        if (!ok) {
+        // (the discs by number, put back where they are in this list; a state from before has them by place)
+        int missing = 0;
+        if (ok && ar.More()) {
+            int32_t numbers[2] = {};
+            ar.Mark(kStateDiscsMark);
+            ar.Pod(numbers);
+            const int in = DiscIndex(numbers[0]), next = DiscIndex(numbers[1]);
+            if (!ar.Ok()) {
+                ok = false;
+            } else if (in < 0 || next < 0) {
+                missing = in < 0 ? numbers[0] : numbers[1];
+            } else {
+                saturn->PlaceDiscs(static_cast<uint8_t>(in), static_cast<uint8_t>(next));
+            }
+        }
+        if (!ok || missing) {
             satrecomp::Archive back(before, false);
             StateOf(*this, back);
+        }
+        if (missing) {
+            error = "This state was saved with " + DiscName(missing) + ", which was not given.";
+            return false;
         }
     }
     if (!ok) {

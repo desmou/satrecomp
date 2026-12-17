@@ -85,6 +85,14 @@ public:
     // power-on state (the port's Reset game), so that the disc started is the one the player had in, as a Saturn's
     // reset button starts it. Nothing for an index SetDiscs did not give.
     void PutDiscIn(uint8 index);
+    // Which disc is going in (ChangeDisc; the one in the drive when no change is under way)
+    uint8 DiscNext() const {
+        return m_cd.discNext;
+    }
+    // A save state read back with the discs given in another order: the disc in the drive and the one going in, by
+    // their places in this list, as the state had them (the tray as it has it). Nothing for an index SetDiscs did not
+    // give.
+    void PlaceDiscs(uint8 in, uint8 next);
     // The game gives the machine to the BIOS's CD player (SYS_EXECDMP, runtime/hle_bios.cpp): the picture goes, the
     // sound stops, the slave CPU is turned off; the native BIOS then starts the disc in the drive
     void LeaveForCdPlayer();
