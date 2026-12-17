@@ -31,6 +31,7 @@
 #endif
 
 #include <algorithm>
+#include <cmath>
 #include <cstdlib>
 #include <optional>
 #include <map>
@@ -208,17 +209,17 @@ static void RegisterPortFeatures() {
                                  "resolution; the menu on the picture stops it while it shows.",
                                  0, {"Off", "120 a second", "180 a second", "240 a second"}});
     } else if (game.betweenRuns && PalGame()) {
-        // (the same, for a game of a PAL Saturn's 50 frames a second, which draws 25 pictures a second: twice and four
-        // times that)
+        // (the same, for a game of a PAL Saturn's 50 frames a second: 60 and 120 do not go into those a whole number
+        // of times, so the pictures go up at the rate's ticks, each the game's moment at its tick, SmoothTicksPerFrame)
         game.features.push_back({"smooth_motion", "Display", "Smooth motion",
-                                 "Pictures in between the game's own 25 a second in its 3D, drawn by the game itself with what "
-                                 "moves part of the way, so that walking and turning go smoothly: 50 a second, or 100 for a "
-                                 "screen of 100 Hz or more. The game itself runs as ever. The newest picture is shown a frame "
-                                 "(1/50 s) later. Each picture in between is the game's frames run again, which takes the "
-                                 "computer time: 100 needs a fast one. Where the screen's rate is that many, the pictures keep "
-                                 "time with the screen. Needs high resolution; not with run-ahead; the menu on the picture "
-                                 "stops it while it shows.",
-                                 0, {"Off", "50 a second", "100 a second"}});
+                                 "For a screen of 60 Hz or 120 Hz: a picture at each of the screen's refreshes, drawn by the "
+                                 "game itself with what moves part of the way between its own pictures, so that a game of 50 "
+                                 "frames a second moves smoothly on it. The game itself runs as ever. What moves is shown "
+                                 "two frames (1/25 s) later. Each picture is the game's frames run again, which takes the "
+                                 "computer time: 120 needs a fast one. Where the screen's rate is the one chosen, the "
+                                 "pictures keep time with the screen. Needs high resolution; not with run-ahead; the menu on "
+                                 "the picture stops it while it shows.",
+                                 0, {"Off", "60 a second", "120 a second"}});
     } else if (game.betweenRuns) {
         // (a game that draws its in-between pictures itself: Port::BetweenRunsBefore, BetweenRunsAfter. They can
         // make up to 7 a picture, 240 a second for a game of 30, but each costs about two frames' work again.)
@@ -239,7 +240,7 @@ static void RegisterPortFeatures() {
                                          "to the screen. GAME (green): the Saturn's frames run, 50 at full speed (a PAL Saturn). "
                                          "NEW (blue, with the GPU renderer): how many of the pictures sent were new ones of the "
                                          "sprites and polygons, the game's own and smooth motion's in-between ones (a game that "
-                                         "draws 25 a second: 25 without smooth motion, 50 or 100 with it while something moves). "
+                                         "draws 25 a second: 25 without smooth motion, 60 or 120 with it while something moves). "
                                          "What the scroll screens alone change (a film, say) is not counted as new."
                                        : "Rates over the last second in the picture's top left corner. FPS (amber): pictures sent to "
                                          "the screen. GAME (green): the Saturn's frames run, 60 at full speed. NEW (blue, with the GPU "
@@ -376,9 +377,39 @@ static bool ReadFile(const std::string &path, std::vector<uint8_t> &out) {
 uint32_t Port::SmoothPerFrame() const {
     const int value = std::max(satrecomp::FeatureValue("smooth_motion"), 0);
     if (satrecomp::TheGame().betweenRuns) {
+        if (SmoothTicksPerFrame() > 0) {
+            return 0; // (at the rate's ticks instead)
+        }
         return satrecomp::FeatureValue("run_ahead") > 0 ? 0 : static_cast<uint32_t>(std::max(value - 1, 0)); // (BetweenRunsBefore)
     }
     return static_cast<uint32_t>(value);
+}
+
+double Port::SmoothTicksPerFrame() const {
+    const int value = satrecomp::FeatureValue("smooth_motion");
+    if (!satrecomp::TheGame().betweenRuns || value <= 0 || satrecomp::FeatureValue("run_ahead") > 0) {
+        return 0;
+    }
+    int columns = 0;
+    double rate = 0;
+    ScreenMode(columns, rate, false);
+    if (rate <= 0) {
+        return 0;
+    }
+    // (60 a second for the first choice, 120 for the second; within a hundredth of a whole number a frame, as an
+    // NTSC Saturn's 59.83 frames a second are, that many pictures a frame)
+    const double perFrame = 60.0 * value / rate;
+    return std::fabs(perFrame - std::round(perFrame)) < perFrame / 100 ? 0 : perFrame;
+}
+
+// (the first of the rate's ticks at or after the start of a frame run: tick n comes n / perFrame frames in)
+static uint64_t FirstTick(uint64_t run, double perFrame) {
+    return static_cast<uint64_t>(std::ceil(static_cast<double>(run) * perFrame - 1e-6));
+}
+
+uint32_t Port::SmoothTicks(uint64_t run) const {
+    const double perFrame = SmoothTicksPerFrame();
+    return perFrame > 0 ? static_cast<uint32_t>(FirstTick(run + 1, perFrame) - FirstTick(run, perFrame)) : 0;
 }
 
 void Port::SetWideSplitsOn() {
@@ -1415,7 +1446,10 @@ void Port::BetweenRunsBefore() {
     // (nor while going on a frame at a time or at another speed, where none would be shown)
     const bool on = pictures > 0 && satrecomp::FeatureValue("run_ahead") <= 0 && !stepping && menu.FullSpeed();
     if (gpu) {
-        gpu->SetGameDrawn(on, on ? static_cast<uint32_t>(pictures - 1) : 0);
+        // (at a rate's ticks: as many in-between pictures a frame as there can be ticks in it, and no picture of
+        // the frame's own between them, SmoothTicksPerFrame)
+        const double ticks = on ? SmoothTicksPerFrame() : 0;
+        gpu->SetGameDrawn(on, on ? (ticks > 0 ? static_cast<uint32_t>(std::ceil(ticks)) : static_cast<uint32_t>(pictures - 1)) : 0, ticks > 0);
     }
     satrecomp::SetFrameNumber(frame);
     g_between.latched = on;
@@ -1453,13 +1487,36 @@ void Port::BetweenRunsAfter() {
     // again for each picture wanted between the two, and what the VDP1 draws is given to the GPU (before the swap
     // that shows the new picture). They are shown while it is on display, as many a frame as `pictures` for as
     // many frames as made it, its own the last.
+    // At a rate's ticks instead (SmoothTicksPerFrame), the new picture is on display for as many frames as made
+    // it, from the swap that shows it (in the next frame, or later: Gpu::DrawnSwapDelay, as the last time): a
+    // picture for each tick in them, the game's moment as far from the picture before to the new one as the
+    // tick is into those frames (0 at their start). So each tick shows the game's moment a
+    // set time before it, the frames that made a picture later, and the moments go evenly with the ticks
+    // whatever their rate is to the frames'. The new picture's own is not shown while those are.
     auto &game = satrecomp::TheGame();
     const uint64_t drawnIn = frame - 1, first = g_between.frame, frames = drawnIn - first;
     const uint64_t pictures = static_cast<uint64_t>(std::max(satrecomp::FeatureValue("smooth_motion"), 1));
+    const double ticks = SmoothTicksPerFrame();
     std::vector<satrecomp::video::Drawing> drawings;
+    std::vector<uint32_t> perFrame; // (at the ticks: how many of the drawings each of those frames shows)
     const bool wanted = game.betweenRuns(); // (asked of every new picture, so the game can tell which camera is whose)
     if (g_between.held && frames >= 1 && frames <= kBetweenFramesMost && g_between.loads == satrecomp::StateLoads() && wanted) {
         const uint64_t shown = frames * pictures;
+        std::vector<double> fractions;
+        if (ticks > 0) {
+            const uint64_t shownFrom = drawnIn + (gpu ? gpu->DrawnSwapDelay() : 1);
+            for (uint64_t run = shownFrom; run < shownFrom + frames; run++) {
+                perFrame.push_back(SmoothTicks(run));
+            }
+            for (uint64_t tick = FirstTick(shownFrom, ticks); tick < FirstTick(shownFrom + frames, ticks); tick++) {
+                const double at = static_cast<double>(tick) / ticks - static_cast<double>(shownFrom);
+                fractions.push_back(std::clamp(at / static_cast<double>(frames), 0.0, 1.0));
+            }
+        } else {
+            for (uint64_t n = 1; n < shown; n++) {
+                fractions.push_back(static_cast<double>(n) / static_cast<double>(shown));
+            }
+        }
         // (what the runs change, as for run-ahead: put back after them)
         static std::vector<uint8_t> now;
         now.clear();
@@ -1473,7 +1530,7 @@ void Port::BetweenRunsAfter() {
         const uint16_t pads[2] = {g_between.pads[0], g_between.pads[1]};
         satrecomp::SetRunningAhead(true); // (no sound comes out of them, nor anything else that happens once)
         g_between.running = true;
-        for (uint64_t n = 1; n < shown && drawings.size() < kBetweenMost; n++) {
+        for (size_t n = 0; n < fractions.size() && drawings.size() < kBetweenMost; n++) {
             {
                 satrecomp::Archive ar(g_between.state, false);
                 StateOf(*this, ar);
@@ -1481,7 +1538,7 @@ void Port::BetweenRunsAfter() {
             *videoRenderer = *g_between.renderer;
             videoRenderer->SetDrawingOnly(true); // (the VDP1's drawing is all that is wanted of these frames)
             satrecomp::PutDispatcherBack(g_between.slot);
-            satrecomp::SetBetweenFraction(static_cast<double>(n) / static_cast<double>(shown));
+            satrecomp::SetBetweenFraction(fractions[n]);
             for (uint64_t f = first; f <= drawnIn; f++) {
                 g_between.pads[0] = g_between.framePads[f % 8][0];
                 g_between.pads[1] = g_between.framePads[f % 8][1];
@@ -1516,7 +1573,7 @@ void Port::BetweenRunsAfter() {
         g_between.pads[1] = pads[1];
     }
     if (gpu) {
-        gpu->SetDrawings(std::move(drawings));
+        gpu->SetDrawings(std::move(drawings), std::move(perFrame));
     }
     // (the next picture's frames start where this frame did)
     std::swap(g_between.state, g_between.next);

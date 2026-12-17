@@ -471,6 +471,9 @@ void Gpu::Draw(const Frame &frame) {
         }
         SDL_SubmitGPUCommandBuffer(clear);
         m_drawnBack = m_drawnShown = 0; // (the pairs hold another moment's too)
+        m_drawnBackPerFrame.clear();
+        m_drawnShownPerFrame.clear();
+        m_drawnBackAge = 0;
     }
     // In-between pictures: `between` of them, each with a set of the quads of its own, moved; they can be made
     // when there are the layers of a frame before to go by
@@ -481,6 +484,8 @@ void Gpu::Draw(const Frame &frame) {
     // ... or those the game drew itself, of the picture the VDP1 drew last (SetDrawings): a set of quads each,
     // after those (each with a pair of its own: as many as there are)
     std::vector<Drawing> drawings;
+    std::vector<uint32_t> drawingsPerFrame = std::move(m_drawingsPerFrame);
+    m_drawingsPerFrame.clear();
     if (m_gameDrawn) {
         drawings = std::move(m_drawings);
         for (uint32_t i = 0; i < drawings.size(); i++) {
@@ -706,6 +711,10 @@ void Gpu::Draw(const Frame &frame) {
     }
     if (!drawings.empty()) {
         m_drawnBack = static_cast<uint32_t>(drawings.size()); // (none: what the swap left, none)
+        m_drawnBackPerFrame = std::move(drawingsPerFrame);
+        m_drawnBackAge = 1;
+    } else if (m_drawnBackAge) {
+        m_drawnBackAge++;
     }
     bool swapped = false;
     for (const Vdp1Event &event : frame.events) {
@@ -717,6 +726,12 @@ void Gpu::Draw(const Frame &frame) {
             m_betweenShown = m_betweenBack;
             m_drawnShown = m_drawnBack;
             m_drawnBack = 0;
+            m_drawnShownPerFrame = std::move(m_drawnBackPerFrame);
+            m_drawnBackPerFrame.clear();
+            if (m_drawnBackAge) {
+                m_drawnSwapDelay = m_drawnBackAge;
+                m_drawnBackAge = 0;
+            }
             m_drawnFrames = 0;
             m_ownPending = true;
             swapped = true;
@@ -811,7 +826,18 @@ void Gpu::Draw(const Frame &frame) {
         // that stays on display has not moved.
         // (Those the game drew itself: the frame's pictures are the next of those on display, after the last the
         // VDP1's own; nothing else of them has moved.)
-        m_betweenMade = m_gameDrawn ? m_drawnPerFrame : tween ? between : 0;
+        // (at a rate's ticks: as many as this frame's ticks, the next of the drawings; none after them)
+        uint32_t drawnFrom = 0, drawnMade = m_drawnPerFrame;
+        if (m_drawnByTicks) {
+            drawnMade = 0;
+            if (m_drawnFrames < m_drawnShownPerFrame.size()) {
+                drawnMade = std::min(m_drawnShownPerFrame[m_drawnFrames], m_drawnPerFrame);
+                for (uint32_t i = 0; i < m_drawnFrames; i++) {
+                    drawnFrom += m_drawnShownPerFrame[i];
+                }
+            }
+        }
+        m_betweenMade = m_gameDrawn ? drawnMade : tween ? between : 0;
         for (uint32_t picture = 0; picture <= m_betweenMade; picture++) {
             const bool own = picture == m_betweenMade;
             const float done = own || m_gameDrawn ? 1.0f : static_cast<float>(picture + 1) / static_cast<float>(between + 1);
@@ -820,8 +846,8 @@ void Gpu::Draw(const Frame &frame) {
             SDL_GPUTexture *sprites = !own && swapped && picture < m_betweenShown ? m_betweenSprites[picture][0] : m_sprites[0];
             // (a new picture: one in between, or the first to show the VDP1's picture since the swap)
             bool fresh = !own;
-            if (m_gameDrawn) {
-                const uint32_t drawn = m_drawnFrames * (m_drawnPerFrame + 1) + picture;
+            if (m_gameDrawn && !(m_drawnByTicks && own)) { // (at the ticks, the frame's own picture is the VDP1's)
+                const uint32_t drawn = m_drawnByTicks ? drawnFrom + picture : m_drawnFrames * (m_drawnPerFrame + 1) + picture;
                 sprites = drawn < m_drawnShown ? m_betweenSprites[drawn][0] : m_sprites[0];
                 fresh = drawn < m_drawnShown;
             }
