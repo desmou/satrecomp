@@ -6,8 +6,9 @@
 #   1. everything run by the SH-2 interpreter against the translated code (run block by block, as the
 #      interpreter does): the two must give the same state, which checks each against the other;
 #   2. the game as it is played, twice: every run must be the same.
-#   check.sh [FRAMES] [MOVIE]
-# Environment: GAME, DISC, B (the build's folder; defaults as in build.mk).
+#   check.sh [FRAMES] [MOVIE] [DISC...]
+# Environment: GAME, DISC, B (the build's folder; defaults as in build.mk). The discs after the movie are a game's
+# other discs, given to every run after DISC (a recording that changes discs).
 set -e
 GAME=${GAME:-fighting_vipers}
 FRAMES=${1:-3000}
@@ -16,12 +17,19 @@ WORK=work/$GAME
 PORT=${B:-build/$GAME}/$GAME
 DISC=${DISC:-$(ls disc/*.cue disc/*.iso 2>/dev/null | head -1)}
 TAG=$(basename "${MOVIE:-boot}" .txt)
+OTHERS=""
+if [ $# -gt 2 ]; then
+    shift 2
+    for other in "$@"; do # (each quoted for the eval below, a ' in it too)
+        OTHERS="$OTHERS --disc '$(printf '%s' "$other" | sed "s/'/'\\\\''/g")'"
+    done
+fi
 mkdir -p "$WORK/check"
 run() { # name, then environment settings
     name=$1
     shift
-    env "$@" "$PORT" --disc "$DISC" --headless --frames "$FRAMES" ${MOVIE:+--movie "$MOVIE"} \
-        --hash-log "$WORK/check/${TAG}_$name.txt" > "$WORK/check/${TAG}_$name.log" 2>&1 &
+    eval 'env "$@" "$PORT" --disc "$DISC"'"$OTHERS"' --headless --frames "$FRAMES" ${MOVIE:+--movie "$MOVIE"} \
+        --hash-log "$WORK/check/${TAG}_$name.txt" > "$WORK/check/${TAG}_$name.log" 2>&1 &'
 }
 run interpreter SATRECOMP_NO_BLOCKS=1 SATRECOMP_NO_CALLS=1
 run blocks SATRECOMP_NO_FUNCTIONS=1 SATRECOMP_NO_CALLS=1
