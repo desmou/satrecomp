@@ -227,7 +227,7 @@ namespace {
     DiscFileReader g_extraDiscFileReader;
     DiscFileLister g_discFileLister;
     DiscSectorReader g_discSectorReader;
-    DiscChanger g_discChanger;
+    std::function<void(int)> g_discAsker;
     DiscSectorFilter g_discSectorFilter;
     bool g_inDiscSectorFilter = false;
     PadReader g_padReader;
@@ -1707,15 +1707,12 @@ std::vector<std::string> DiscFileNames(bool extra) {
     return g_discFileLister ? g_discFileLister(extra) : std::vector<std::string>{};
 }
 
-void SetDiscChanger(DiscChanger changer) {
-    g_discChanger = std::move(changer);
-}
-int DiscInDrive() {
-    return g_discChanger.inDrive ? g_discChanger.inDrive() : 1;
+void SetDiscAsker(std::function<void(int number)> asker) {
+    g_discAsker = std::move(asker);
 }
 void AskForDisc(int number) {
-    if (g_discChanger.ask && !RunningAhead()) {
-        g_discChanger.ask(number);
+    if (g_discAsker && !RunningAhead()) {
+        g_discAsker(number);
     }
 }
 

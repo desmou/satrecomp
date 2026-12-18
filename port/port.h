@@ -150,6 +150,10 @@ struct Port {
     int wantedBefore = 0; // (the disc the game last asked for and got: asked for again only after it stops asking)
     DiscFiles extraDiscFiles; // (--extra-disc: open when one was given and could be read)
     std::string noteAsked; // a note for the top of the picture, for a while (the frontend shows it, then clears it)
+    // A game that asks for a disc and starts again from it (lift.h, AskForDisc): the disc asked for, put in at the end
+    // of the frame and the console started from it (DiscAsked); the last one asked for that was not given (said once)
+    int discAsked = 0, discMissing = 0;
+    void DiscAsked();
     bool haveExtraDisc = false;
     Soundtrack soundtrack; // (a custom soundtrack: soundtrack.h)
     void OpenSoundtrack();

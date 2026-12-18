@@ -578,6 +578,7 @@ bool Port::OpenDiscFiles() {
                                  return given;
                              },
                              [this](int number) { return ChangeDiscTo(number); }});
+    satrecomp::SetDiscAsker([this](int number) { discAsked = number; });
     // (the menu's Change disc page: the disc in the drive first, then the others in their numbers' order)
     menu.discs = [this] {
         std::vector<std::pair<int, std::string>> list;
@@ -1328,6 +1329,7 @@ void Port::RunFrame() {
     }
 #ifdef SATRECOMP_OWN_MACHINE
     BetweenRunsAfter();
+    DiscAsked();
 #endif
     UpdateZoom();
     UpdateHud();
@@ -1771,6 +1773,44 @@ bool Port::ResetGame(std::string &error) {
     }
     return true;
 }
+void Port::DiscAsked() {
+    if (!discAsked) {
+        return;
+    }
+    const int number = discAsked;
+    discAsked = 0;
+    const int index = DiscIndex(number);
+    if (index < 0) {
+        if (number != discMissing) {
+            discMissing = number;
+            fprintf(stderr, "satrecomp: the game asks for %s, which it was not given\n", DiscName(number).c_str());
+            noteAsked = "The game asks for " + DiscName(number) + ", which it was not given: quit, and start it with that disc too.";
+        }
+        return;
+    }
+    // (that disc in, at once, and the console started from it as at power on, as a player changes the disc and resets;
+    // the save memory stays as it is, and Reset game starts this disc from now on)
+    fprintf(stderr, "satrecomp: the game asked for %s: it is in, and the console starts again\n", DiscName(number).c_str());
+    noteAsked = DiscName(number);
+    for (char &ch : noteAsked) {
+        ch = static_cast<char>(std::toupper(static_cast<unsigned char>(ch)));
+    }
+    saturn->PutDiscIn(static_cast<uint8_t>(index));
+    DiscFiles &disc = CurrentDisc();
+    satrecomp::hle::BootImage image;
+    image.ip = disc.SystemArea();
+    image.firstReadAddress = static_cast<uint32_t>((image.ip[0xF0] << 24) | (image.ip[0xF1] << 16) | (image.ip[0xF2] << 8) | image.ip[0xF3]);
+    if (!disc.ReadFirstFile(image.firstRead)) {
+        noteAsked = "The disc in the drive cannot be read.";
+        return;
+    }
+    satrecomp::music::Stop();
+    satrecomp::hle::Install(*saturn, std::move(image));
+    saturn->Reset(true);
+    satrecomp::StateLoaded(); // (what the dispatcher keeps of where the CPUs were, and the code it has checked)
+    powerOn.clear();
+    SaveStateData(powerOn);
+}
 bool Port::GoToResetPoint(std::string &error) {
     if (resetPoint.empty()) {
         error = "No reset point has been set.";
@@ -1880,6 +1920,7 @@ bool Port::ResetGame(std::string &error) {
     error = "The reference build has no save states.";
     return false;
 }
+void Port::DiscAsked() {}
 #endif
 
 void Port::UpdateHud() {
