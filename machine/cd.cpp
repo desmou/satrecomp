@@ -225,10 +225,15 @@ void Machine::CdCommand() {
     case 0x10: { // play from a frame address, for a number of sectors
         const uint32 start = ((cd.command[0] & 0xFF) << 16) | cd.command[1];
         const uint32 end = ((cd.command[2] & 0xFF) << 16) | cd.command[3];
-        if (start != 0xFFFFFF) {
-            cd.fad = start & 0x7FFFFF;
+        const uint32 first = start != 0xFFFFFF ? start & 0x7FFFFF : cd.fad;
+        const uint32 last = (end & 0x800000) ? first + (end & 0x7FFFFF) : m_disc.leadOutFAD; // (the sector after the play)
+        // The play mode's top bit (0xFF: "as it was"): the pickup stays where it is when that is inside the new range,
+        // so a play can be made longer without its sectors read again (Deep Fear lengthens its music's play as it
+        // goes); without it, or outside the range, the play starts at its first sector
+        if (!(cd.command[2] & 0x8000) || cd.fad < first || cd.fad > last) {
+            cd.fad = first;
         }
-        cd.playEnd = (end & 0x800000) ? cd.fad + (end & 0x7FFFFF) : m_disc.leadOutFAD;
+        cd.playEnd = last;
         cd.status = 0x03;
         cd.reading = true;
         CdReport(0x04); // (it says "seeking" first)
