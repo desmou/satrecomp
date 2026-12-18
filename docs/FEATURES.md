@@ -435,10 +435,13 @@ how the port always drew it):
   screen of another rate the pictures go up by the clock, evenly apart, and tear or not as that screen has it.
   A readout or the menu on the picture, a pause and a speed other than full leave the in-between pictures out.
   A game whose sources set `Game::betweenRuns` instead (a 3D game that makes a picture every other frame) gets
-  pictures in between drawn by the game itself with the camera part of the way: Off, 60 or 120 a second (docs/
-  VIDEO.md, Drawn by the game itself). Its newest picture is seen a frame later, each picture in between costs
+  pictures in between drawn by the game itself with the camera part of the way (or each thing it draws: the
+  game's sources say, and `Game::betweenRunsAbout` describes it): Off, 60 or 120 a second (docs/VIDEO.md, Drawn
+  by the game itself). Its newest picture is seen a frame later, each picture in between costs
   about two frames' work again (the frames that made the picture, run again), and it is not offered with
-  run-ahead at the same time: run-ahead on, it is off.
+  run-ahead at the same time: run-ahead on, it is off. In time with the screen, a picture's runs are made
+  after the frame's first picture has gone up, so that their work and the frame's own fall in different
+  refreshes (`Port::BetweenRunsNow`).
   On a machine whose frames do not go a whole number of times into 60 or 120 (a PAL game, game.cfg's
   `video = pal`: 50 frames a second), the pictures go up at the rate's own ticks instead
   (`Port::SmoothTicksPerFrame`, `SmoothTicks`): at 60, 1 or 2 in a frame, at 120, 2 or 3. Each is drawn by the
@@ -449,6 +452,8 @@ how the port always drew it):
   a run of those frames. On a screen of the rate chosen (within a hundredth) it keeps time with the screen as
   above: the game at the screen's rate over the one chosen, 100% at 60.00 Hz and 99.9% at 59.94 Hz.
   For tests: `SATRECOMP_PRESENT_LOG=1` says every 600 pictures how far apart they went up;
+  `SATRECOMP_SPEED_LOG=1` says every 10 seconds how fast the game runs, and every 300 pictures how long a
+  picture's in-between runs took;
   `SATRECOMP_PRESENT_BURST=1` puts twelve up running, once, and says how long each took (those that took no
   time found the queue empty); `SATRECOMP_NO_REFRESH_WAIT=1` uses the queue on Windows too;
   `SATRECOMP_SCREEN_RATE=N` takes the screen's rate as given.

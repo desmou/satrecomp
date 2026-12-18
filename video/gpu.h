@@ -151,6 +151,13 @@ public:
     uint32_t DrawnSwapDelay() const {
         return m_drawnSwapDelay;
     }
+    // ... of a game whose rotation screen (its floor) changes with the swap that shows a picture (Game::betweenFloor):
+    // each of them shows the floor as far from the one shown with the picture before as its drawing is
+    // (Drawing::fraction), each line's ends that much of the way from where they were. A line shown in only one of
+    // the two, or drawn in the layer's image, is as the frame has it.
+    void SetBetweenFloor(bool on) {
+        m_betweenFloor = on;
+    }
     // One's pixels (RGBA), for tests: the game's picture alone, or once it has been shown, with the readout
     bool ReadBetween(uint32_t index, std::vector<uint32_t> &pixels);
     // A picture to show in place of the one drawn (the game's with a menu over it, while the game stands
@@ -255,6 +262,14 @@ private:
     std::vector<uint32_t> m_drawingsPerFrame, m_drawnBackPerFrame, m_drawnShownPerFrame;
     // (DrawnSwapDelay, and the frames the drawings in the pairs drawn to have waited for their swap)
     uint32_t m_drawnSwapDelay = 1, m_drawnBackAge = 0;
+    // (SetBetweenFloor: the drawings' fractions, in the framebuffers drawn to and on display; the floor's lines of the
+    // frame before, and those shown with the picture before the one on display; for each picture of a frame, the
+    // lines it is drawn with, and the buffer they go up in)
+    bool m_betweenFloor = false;
+    float m_backFraction[kMostBetween] = {}, m_shownFraction[kMostBetween] = {};
+    std::vector<float> m_floorBefore, m_floorFrom;
+    SDL_GPUTexture *m_betweenFloorLines[kMostBetween + 1] = {};
+    SDL_GPUTransferBuffer *m_floorTransfer = nullptr;
     SDL_GPUBuffer *m_vertices = nullptr;
     SDL_GPUTransferBuffer *m_transfer = nullptr, *m_download = nullptr;
     uint32_t m_vertexCapacity = 0, m_transferCapacity = 0, m_downloadCapacity = 0;
