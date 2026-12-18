@@ -2,6 +2,13 @@
 
 ## Unreleased
 
+- **Smooth motion drawn by the game itself, further** (docs/VIDEO.md, Drawn by the game itself): `Game::betweenFloor`
+  puts the floor (the rotation screen, drawn by the GPU line by line) part of the way in each in-between picture, for
+  a game whose floor changes with the swap that shows a picture; `Game::betweenRunsLater` starts the runs a frame or
+  more after the picture before was drawn, each run a frame's work less; `Game::betweenRunsAbout` is the game's own
+  description of the feature. In time with the screen, a picture's runs are made after the frame's first picture has
+  gone up (`Port::BetweenRunsNow`), so that their work and the frame's own fall in different refreshes.
+  `SATRECOMP_SPEED_LOG=1` also says how long a picture's runs take. A game that sets none of these runs as before.
 - **One pad, and the Twin Stick** (docs/FEATURES.md): `Game::secondPortEmpty` leaves port 2 empty while nobody plays
   player 2, as a Saturn with one pad; `Game::twinStick` reads a player's gamepad as Sega's Twin Stick (the two sticks
   the two levers, the triggers and shoulder buttons the levers' triggers and buttons), and player 1's keyboard as

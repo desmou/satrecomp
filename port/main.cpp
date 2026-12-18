@@ -31,6 +31,7 @@
 #endif
 
 #include <algorithm>
+#include <chrono>
 #include <cstdlib>
 #include <optional>
 #include <map>
@@ -163,14 +164,16 @@ static void RegisterPortFeatures() {
         // (a game that draws its in-between pictures itself: Port::BetweenRunsBefore, BetweenRunsAfter. They can
         // make up to 7 a picture, 240 a second for a game of 30, but each costs about two frames' work again.)
         game.features.push_back({"smooth_motion", "Display", "Smooth motion",
-                                 "Pictures in between the game's own 30 a second in its 3D, drawn by the game itself with the "
-                                 "camera part of the way, so that walking, turning and the camera's swings go smoothly: 60 a "
-                                 "second, or 120 for a screen of 120 Hz or more. What moves by itself still moves at the game's "
-                                 "own rate, and the game itself runs as ever. The newest picture is shown a frame (1/60 s) later. "
-                                 "Each picture in between is the game's frames run again, which takes the computer time: 120 "
-                                 "needs a fast one. Where the screen's rate is that many, the pictures keep time with the "
-                                 "screen. Needs high resolution; not with run-ahead; the menu on the picture stops it while it "
-                                 "shows.",
+                                 game.betweenRunsAbout
+                                     ? game.betweenRunsAbout
+                                     : "Pictures in between the game's own 30 a second in its 3D, drawn by the game itself with the "
+                                       "camera part of the way, so that walking, turning and the camera's swings go smoothly: 60 a "
+                                       "second, or 120 for a screen of 120 Hz or more. What moves by itself still moves at the game's "
+                                       "own rate, and the game itself runs as ever. The newest picture is shown a frame (1/60 s) later. "
+                                       "Each picture in between is the game's frames run again, which takes the computer time: 120 "
+                                       "needs a fast one. Where the screen's rate is that many, the pictures keep time with the "
+                                       "screen. Needs high resolution; not with run-ahead; the menu on the picture stops it while it "
+                                       "shows.",
                                  0, {"Off", "60 a second", "120 a second"}});
     }
     // (fps_counter: port/frontend_sdl.cpp counts, port/hud.h SetHudCounter draws)
@@ -641,13 +644,19 @@ namespace {
         bool latched = false, running = false;
         uint16_t pads[2] = {};
         uint16_t framePads[8][2] = {};
-        // (where the frames that made the last picture drawn started, in a machine, a renderer and a slot of the
-        // dispatcher's, and its frame; where the frame being run started, for the next)
+        // (where the frames that make the next picture are run again from, in a machine, a renderer and a slot of the
+        // dispatcher's, and that frame (`from`: the frame the last picture was drawn in, or Game::betweenRunsLater
+        // after it, `keepAt` till then); where the frame being run started, for the next; the frame the last picture
+        // was drawn in)
         std::vector<uint8_t> state, next;
         std::optional<satrecomp::video::Renderer> renderer, nextRenderer;
         int slot = 1, nextSlot = 3;
-        uint64_t frame = 0, loads = 0, drawings = 0;
+        uint64_t frame = 0, from = 0, keepAt = UINT64_MAX, loads = 0, drawings = 0;
         bool held = false;
+        // (BetweenRunsNow: runs still to be made for the picture drawn in the frame before `pendingFrame`, and
+        // whether the game wanted them)
+        bool pending = false, wanted = false;
+        uint64_t pendingFrame = 0;
     } g_between;
     constexpr int kNowSlot = 2;
     constexpr uint64_t kBetweenFramesMost = 4; // (a picture made over more frames than these gets none in between)
@@ -1239,17 +1248,20 @@ void Port::RunAhead() {
 }
 
 void Port::BetweenRunsBefore() {
+    BetweenRunsNow(); // (those of the frame before, if the frontend left them)
     auto &game = satrecomp::TheGame();
     const int pictures = game.betweenRuns && gpu && videoRenderer ? satrecomp::FeatureValue("smooth_motion") : 0; // (a frame)
     // (nor while going on a frame at a time or at another speed, where none would be shown)
     const bool on = pictures > 0 && satrecomp::FeatureValue("run_ahead") <= 0 && !stepping && menu.FullSpeed();
     if (gpu) {
         gpu->SetGameDrawn(on, on ? static_cast<uint32_t>(pictures - 1) : 0);
+        gpu->SetBetweenFloor(on && game.betweenFloor);
     }
     satrecomp::SetFrameNumber(frame);
     g_between.latched = on;
     if (!on) {
         g_between.held = false;
+        g_between.keepAt = UINT64_MAX;
         g_between.renderer.reset();
         g_between.nextRenderer.reset();
         g_between.state = {};
@@ -1269,6 +1281,16 @@ void Port::BetweenRunsBefore() {
     g_between.nextRenderer = *videoRenderer;
     satrecomp::KeepDispatcher(g_between.nextSlot);
     g_between.drawings = saturn->Vdp1Drawings();
+    // (Game::betweenRunsLater: the frames that make the next picture are run again from this one)
+    if (frame == g_between.keepAt) {
+        std::swap(g_between.state, g_between.next);
+        std::swap(g_between.renderer, g_between.nextRenderer);
+        std::swap(g_between.slot, g_between.nextSlot);
+        g_between.from = frame;
+        g_between.keepAt = UINT64_MAX;
+        g_between.loads = satrecomp::StateLoads();
+        g_between.held = true;
+    }
 }
 
 void Port::BetweenRunsAfter() {
@@ -1278,17 +1300,33 @@ void Port::BetweenRunsAfter() {
     if (saturn->Vdp1Drawings() == g_between.drawings) {
         return; // (no new picture)
     }
-    // The VDP1 drew a new picture in this frame, made in the frames since the one before was drawn: they are run
-    // again for each picture wanted between the two, and what the VDP1 draws is given to the GPU (before the swap
-    // that shows the new picture). They are shown while it is on display, as many a frame as `pictures` for as
-    // many frames as made it, its own the last.
+    // (asked of every new picture as its frame ends, so the game can tell which camera is whose)
+    g_between.wanted = satrecomp::TheGame().betweenRuns();
+    g_between.pending = true;
+    g_between.pendingFrame = frame;
+    if (!betweenRunsLater) {
+        BetweenRunsNow();
+    }
+}
+
+void Port::BetweenRunsNow() {
+    if (!g_between.pending) {
+        return;
+    }
+    g_between.pending = false;
+    // The VDP1 drew a new picture in the frame just run, made in the frames since the one before was drawn: they
+    // are run again for each picture wanted between the two, and what the VDP1 draws is given to the GPU (before
+    // the swap that shows the new picture). They are shown while it is on display, as many a frame as `pictures`
+    // for as many frames as made it, its own the last. (None if a state was loaded since.)
     auto &game = satrecomp::TheGame();
-    const uint64_t drawnIn = frame - 1, first = g_between.frame, frames = drawnIn - first;
+    const uint64_t drawnIn = frame - 1, first = g_between.from, frames = drawnIn - g_between.frame;
     const uint64_t pictures = static_cast<uint64_t>(std::max(satrecomp::FeatureValue("smooth_motion"), 1));
     std::vector<satrecomp::video::Drawing> drawings;
-    const bool wanted = game.betweenRuns(); // (asked of every new picture, so the game can tell which camera is whose)
-    if (g_between.held && frames >= 1 && frames <= kBetweenFramesMost && g_between.loads == satrecomp::StateLoads() && wanted) {
+    const bool wanted = g_between.wanted && frame == g_between.pendingFrame;
+    if (g_between.held && frames >= 1 && frames <= kBetweenFramesMost && first <= drawnIn && g_between.loads == satrecomp::StateLoads() &&
+        wanted) {
         const uint64_t shown = frames * pictures;
+        const auto began = std::chrono::steady_clock::now();
         // (what the runs change, as for run-ahead: put back after them)
         static std::vector<uint8_t> now;
         now.clear();
@@ -1329,6 +1367,7 @@ void Port::BetweenRunsAfter() {
             if (!videoRenderer->TakeDrawing(drawing)) {
                 break;
             }
+            drawing.fraction = static_cast<float>(static_cast<double>(n) / static_cast<double>(shown));
             drawings.push_back(std::move(drawing));
         }
         satrecomp::SetBetweenFraction(-1);
@@ -1343,15 +1382,36 @@ void Port::BetweenRunsAfter() {
         g_between.running = false;
         g_between.pads[0] = pads[0];
         g_between.pads[1] = pads[1];
+        // (with SATRECOMP_SPEED_LOG, as the frontend's speed: how long a picture's runs took, every 300 pictures)
+        static const bool speedLog = getenv("SATRECOMP_SPEED_LOG") != nullptr;
+        if (speedLog) {
+            static uint64_t took = 0, longest = 0, runs = 0, counted = 0;
+            const uint64_t these = static_cast<uint64_t>(std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now() - began).count());
+            took += these;
+            longest = std::max(longest, these);
+            runs += drawings.size();
+            if (++counted == 300) {
+                fprintf(stderr, "in-between runs: %.2f ms a picture (%.2f runs), the longest %.2f ms\n", static_cast<double>(took) / 300e6,
+                        static_cast<double>(runs) / 300.0, static_cast<double>(longest) / 1e6);
+                took = longest = runs = counted = 0;
+            }
+        }
     }
     if (gpu) {
         gpu->SetDrawings(std::move(drawings));
     }
-    // (the next picture's frames start where this frame did)
+    // (the next picture's frames start where this frame did, or Game::betweenRunsLater frames after it:
+    // BetweenRunsBefore)
+    g_between.frame = drawnIn;
+    if (game.betweenRunsLater > 0) {
+        g_between.held = false;
+        g_between.keepAt = drawnIn + game.betweenRunsLater;
+        return;
+    }
     std::swap(g_between.state, g_between.next);
     std::swap(g_between.renderer, g_between.nextRenderer);
     std::swap(g_between.slot, g_between.nextSlot);
-    g_between.frame = drawnIn;
+    g_between.from = drawnIn;
     g_between.loads = satrecomp::StateLoads();
     g_between.held = true;
 }

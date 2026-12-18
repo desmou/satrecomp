@@ -186,6 +186,18 @@ struct Game {
     // game made in it is the one to go to), and what the VDP1 draws then is that picture. The game goes on as
     // if none of this had happened. Not given: the port offers none of this.
     bool (*betweenRuns)() = nullptr;
+    // ... and for a game whose sources put every thing it draws part of the way, not the camera alone: what the
+    // Smooth motion feature says it does (nullptr: the camera's words above).
+    const char *betweenRunsAbout = nullptr;
+    // ... and the frames run again start this many frames after the one the picture before was drawn in (0: that
+    // frame), to take less time: for a game that does nothing toward a picture's drawing in those frames that a copy
+    // of the machine taken after them does not hold, and whose sources then find the picture's things without seeing
+    // it begin (the second CPU may start it in a frame not run again).
+    uint32_t betweenRunsLater = 0;
+    // ... and for a game whose floor, the VDP2's rotation screen, changes with the swap that shows a picture (made
+    // in the same frames as the picture): each picture in between shows the floor that much of the way from the one
+    // shown with the picture before (video/gpu.h, SetBetweenFloor). Not given: the floor as the frame has it.
+    bool betweenFloor = false;
 };
 // Filled in by RegisterGame (lift.h)
 Game &TheGame();

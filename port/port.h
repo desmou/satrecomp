@@ -167,6 +167,13 @@ struct Port {
     // run-ahead (each would show the other's frames).
     void BetweenRunsBefore();
     void BetweenRunsAfter();
+    // ... The runs for the picture drawn in the frame just run, if any are still to be made: at once after the
+    // frame, or where `betweenRunsLater` is set, when the frontend calls this (in time with the screen, after the
+    // frame's first picture went up, so that its work and theirs fall in different refreshes), and at the latest
+    // as the next frame starts. The game asks for them as the frame ends either way, and what they make is the
+    // same: the machine is put back after them.
+    void BetweenRunsNow();
+    bool betweenRunsLater = false;
     // How many in-between pictures each frame shows before its own (smooth_motion: for a game that draws them
     // itself, one less than its pictures a frame)
     uint32_t SmoothPerFrame() const;

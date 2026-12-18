@@ -229,7 +229,17 @@ the video memory they read). Then everything is put back as it was, as run-ahead
 - The game says whether to make any (`Game::betweenRuns`, asked once a new picture: not where the camera has
   stood still, and not across a cut). Up to 7 a picture can be made, but each costs the frames that made the
   picture again, about two frames' work, so the port offers 60 and 120 a second.
+- A game that does nothing toward a picture in the frame the picture before is drawn in that a copy of the
+  machine taken after that frame does not hold can have the runs start a frame or more later
+  (`Game::betweenRunsLater`), each run then a frame's work less. Its sources must then find the picture's
+  things without seeing the picture begin, which may have been in a frame not run again.
+- A game whose floor (the VDP2's rotation screen, drawn by the GPU line by line: `FloorLines`) changes with
+  the swap that shows a new picture, and only then, can have it moved too (`Game::betweenFloor`): each
+  in-between picture is composed with the floor's lines that far from the picture before's, where both are
+  drawn by the GPU, and a line that is not is the frame's own (`Gpu::SetBetweenFloor`; `Drawing::fraction`).
 
 Checking: `--shot-every` writes them beside the frames as above. A game can draw every picture with the camera
 part of the way in its own frames (Shining the Holy Ark's `STHA_CAMERA_TEST`); each in-between picture must be
-identical to that run's picture at the same fraction, and each frame's own picture to the run without.
+identical to that run's picture at the same fraction, and each frame's own picture to the run without. With
+`--hash-log` and `SATRECOMP_HASH_NO_PICTURE=1` (the machine without the picture shown) the hashes of a run with
+the feature and without must be the same: the runs again must leave nothing behind.

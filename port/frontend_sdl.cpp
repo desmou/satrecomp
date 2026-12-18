@@ -1505,6 +1505,9 @@ int RunWindowed(Port &port) {
         }
         stepFrame = false;
         port.stepping = paused; // (a frame at a time: no run-ahead)
+        // (in time with the screen, the in-between runs of a game that draws its pictures in between itself wait
+        // until the frame's first picture has gone up: below)
+        port.betweenRunsLater = smoothSync;
         for (int run = 0; run < runs && !port.quit && (port.opt.frames == 0 || port.frame < port.opt.frames); run++) {
             port.RunFrame();
         }
@@ -1626,6 +1629,12 @@ int RunWindowed(Port &port) {
                             nextRefresh();
                         }
                         up(i < betweens ? static_cast<int>(i) : -1);
+                        if (i == 0) {
+                            // (the in-between runs for the picture drawn in this frame, if any (Port::BetweenRunsNow):
+                            // here, a refresh's time apart from the frame's own work, so that neither has to fit in
+                            // one refresh with the other. What they make is shown from the next frame on.)
+                            port.BetweenRunsNow();
+                        }
                     }
                 } else if (smoothNow) {
                     // (a frame without in-between pictures still has its own at its time)

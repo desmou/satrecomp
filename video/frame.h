@@ -40,6 +40,7 @@ enum : uint16_t {
 struct Drawing {
     std::vector<Quad> quads;
     std::vector<uint8_t> vram; // 512 KiB
+    float fraction = 0;        // how far it is from the picture before to the next (more than 0, less than 1)
 };
 
 struct Vdp1Event {
