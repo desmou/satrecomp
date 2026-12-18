@@ -245,6 +245,12 @@ private:
         uint32 buffered = 0;  // sectors read into the buffer and not taken, in all partitions
         uint32 bufferFAD[200] = {}; // ... their frame addresses, oldest first
         uint8 bufferPartition[200] = {}; // ... and the partition each is in
+        uint8 bufferPool[200] = {}; // ... and for a sector the game put there itself, its data in `pool` (0xFF: the disc's)
+        uint8 pool[200][2048] = {}; // sectors the game put into the buffer ("put sector data")
+        uint8 transferPool[200] = {}; // (transferFAD's sectors: the same)
+        bool putting = false;       // the data port takes the game's sectors for a partition
+        uint8 putPartition = 0;
+        uint8 putPool[200] = {};    // ... into these, transferSize words in all
         // The selector: the drive's sectors go to one filter (the CD device connection); a filter passes a sector to
         // a partition of the buffer (its true connection) or on to another filter (its false connection); 0xFF:
         // nowhere. A Mode 1 sector has no subheader, so its file, channel, submode and coding are all 0.
@@ -274,6 +280,7 @@ private:
     uint32 CdPartitionCount(uint8 partition) const;
     void CdRemove(const uint32 *indices, uint32 count);
     void CdResetFilters();
+    uint8 CdFreePool() const; // a place in the pool no sector uses (0xFF: none)
     void CdResumeIfRoom();
 };
 
