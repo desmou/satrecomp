@@ -187,6 +187,12 @@ static void RegisterPortFeatures() {
                                                  "high resolution.",
                                  satrecomp::kFeatureFirstPage});
     }
+    if (game.zoomView) {
+        game.features.push_back({"zoom", "Display", "Zoom",
+                                 "Shows the game larger: the black frame the game draws round its films, rooms and scenes "
+                                 "is cut away, as far as the picture's shape allows (at the sides in 4:3, nearly all of it "
+                                 "in widescreen). Screens that draw over that frame are shown whole. With the GPU renderer."});
+    }
     // (the Display page: how the picture is fitted to the window, video/gpu.h SetFit; the first choice of each
     // is how the port always drew it)
     game.features.push_back({"display_scaling", "Display", "Scaling",
@@ -932,7 +938,7 @@ bool Port::Init() {
         opt.aspect = 4.0f / 3.0f;
     }
     // (widescreen as the launcher said, by --widescreen, whatever settings.ini has: launcher.ini keeps it)
-    satrecomp::LoadFeatures(opt.settingsPath, opt.features + (opt.aspect > 1.34f ? ",widescreen" : ",-widescreen"));
+    satrecomp::LoadFeatures(opt.settingsPath, opt.features + (opt.zoom ? ",zoom" : "") + (opt.aspect > 1.34f ? ",widescreen" : ",-widescreen"));
 
     // The disc's files, for starting it and for the game's native file loading
     if (!OpenDiscFiles()) {
@@ -1069,10 +1075,12 @@ bool Port::Init() {
         });
     } else {
         videoRenderer->SetMode(Mode::Software, onFrame);
-        // (no widescreen in software: its row would do nothing)
+        // (no widescreen nor zoom in software: their rows would do nothing)
         auto &features = satrecomp::TheGame().features;
         features.erase(std::remove_if(features.begin(), features.end(),
-                                      [](const satrecomp::Feature &f) { return !strcmp(f.name, "widescreen") || !strcmp(f.name, "smooth_motion"); }),
+                                      [](const satrecomp::Feature &f) {
+                                          return !strcmp(f.name, "widescreen") || !strcmp(f.name, "smooth_motion") || !strcmp(f.name, "zoom");
+                                      }),
                        features.end());
     }
 
@@ -1321,6 +1329,7 @@ void Port::RunFrame() {
 #ifdef SATRECOMP_OWN_MACHINE
     BetweenRunsAfter();
 #endif
+    UpdateZoom();
     UpdateHud();
     FollowWantedDisc();
 #ifdef SATRECOMP_OWN_MACHINE
@@ -1554,6 +1563,7 @@ void Port::RunAhead() {
             satrecomp::TheGame().frame();
         }
     }
+    UpdateZoom();
     UpdateHud(); // (the readout of the frame shown)
     {
         satrecomp::Archive ar(kept, false);
@@ -1878,9 +1888,12 @@ void Port::UpdateHud() {
     }
     static uint64_t serial = ~0ull;
     static uint32_t outputWidth = 0, outputHeight = 0;
-    if (serial == HudShownSerial() && outputWidth == gpu->OutputWidth() && outputHeight == gpu->OutputHeight()) {
+    static float zoomDrawn[4] = {0.0f, 0.0f, 1.0f, 1.0f};
+    if (serial == HudShownSerial() && outputWidth == gpu->OutputWidth() && outputHeight == gpu->OutputHeight() &&
+        std::equal(zoom, zoom + 4, zoomDrawn)) {
         return;
     }
+    std::copy_n(zoom, 4, zoomDrawn);
     serial = HudShownSerial();
     outputWidth = gpu->OutputWidth();
     outputHeight = gpu->OutputHeight();
@@ -1892,8 +1905,56 @@ void Port::UpdateHud() {
     const uint32_t height = std::min<uint32_t>(outputHeight, 720), width = std::max<uint32_t>(outputWidth * height / outputHeight, 1);
     static std::vector<uint32_t> layer;
     layer.assign(static_cast<size_t>(width) * height, 0);
-    DrawHud(layer.data(), static_cast<int>(width), static_cast<int>(height));
+    if (gpu->Zoomed()) {
+        // (zoomed: drawn into the part of the picture shown, so it is where and as large as it would be unzoomed)
+        const uint32_t x = static_cast<uint32_t>(zoom[0] * width), y = static_cast<uint32_t>(zoom[1] * height);
+        const uint32_t w = std::min(std::max<uint32_t>(static_cast<uint32_t>(zoom[2] * width), 1), width - x);
+        const uint32_t h = std::min(std::max<uint32_t>(static_cast<uint32_t>(zoom[3] * height), 1), height - y);
+        static std::vector<uint32_t> part;
+        part.assign(static_cast<size_t>(w) * h, 0);
+        DrawHud(part.data(), static_cast<int>(w), static_cast<int>(h));
+        for (uint32_t row = 0; row < h; row++) {
+            std::copy_n(part.data() + static_cast<size_t>(row) * w, w, layer.data() + static_cast<size_t>(y + row) * width + x);
+        }
+    } else {
+        DrawHud(layer.data(), static_cast<int>(width), static_cast<int>(height));
+    }
     gpu->SetHudLayer(layer.data(), width, height);
+}
+
+void Port::UpdateZoom() {
+    float shown[4] = {0.0f, 0.0f, 1.0f, 1.0f};
+    const satrecomp::Game &game = satrecomp::TheGame();
+    int x = 0, y = 0, w = 0, h = 0;
+    if (gpu && game.zoomView && game.zoomAcross > 0 && satrecomp::FeatureOn("zoom") && gpu->PictureWidth() && gpu->PictureHeight() &&
+        game.zoomView(x, y, w, h) && w > 0 && h > 0) {
+        // (the part, in the picture's own columns and lines: its 4:3 part is in the middle of a wider one, and a
+        // high-resolution picture has two of each to the game's one)
+        const float across = static_cast<float>(gpu->PictureWidth()), down = static_cast<float>(gpu->PictureHeight());
+        const float fourThree = across * (4.0f / 3.0f) / gpu->Aspect();
+        const float columns = fourThree / static_cast<float>(game.zoomAcross);
+        const float lines = down >= 400.0f ? 2.0f : 1.0f;
+        if (std::fabs(columns - std::round(columns)) < 0.02f && std::round(columns) >= 1.0f) {
+            const float left = (across - fourThree) / 2.0f + static_cast<float>(x) * std::round(columns);
+            const float top = static_cast<float>(y) * lines, partWide = static_cast<float>(w) * std::round(columns),
+                        partHigh = static_cast<float>(h) * lines;
+            // (as large as fits at the picture's shape: the part's centre in the middle, but never past the picture's edges)
+            const float times = std::min(across / partWide, down / partHigh);
+            if (times > 1.01f) {
+                const float viewWide = across / times, viewHigh = down / times;
+                const float viewX = std::clamp(left + partWide / 2.0f - viewWide / 2.0f, 0.0f, across - viewWide);
+                const float viewY = std::clamp(top + partHigh / 2.0f - viewHigh / 2.0f, 0.0f, down - viewHigh);
+                shown[0] = viewX / across;
+                shown[1] = viewY / down;
+                shown[2] = viewWide / across;
+                shown[3] = viewHigh / down;
+            }
+        }
+    }
+    std::copy_n(shown, 4, zoom);
+    if (gpu) {
+        gpu->SetZoom(zoom[0], zoom[1], zoom[2], zoom[3]);
+    }
 }
 
 void Port::SaveShot(const std::string &path) {
@@ -1901,7 +1962,21 @@ void Port::SaveShot(const std::string &path) {
         // (as the window shows it: with the readout blended in by the GPU)
         std::vector<uint32_t> shown;
         if (gpu->ReadShown(shown)) {
-            WritePng(path.c_str(), shown.data(), gpu->OutputWidth(), gpu->OutputHeight());
+            const uint32_t width = gpu->OutputWidth(), height = gpu->OutputHeight();
+            if (gpu->Zoomed() && width && height) {
+                // (zoomed: the part shown, Port::zoom)
+                const uint32_t x = std::min(static_cast<uint32_t>(zoom[0] * width + 0.5f), width - 1);
+                const uint32_t y = std::min(static_cast<uint32_t>(zoom[1] * height + 0.5f), height - 1);
+                const uint32_t w = std::clamp<uint32_t>(static_cast<uint32_t>(zoom[2] * width + 0.5f), 1, width - x);
+                const uint32_t h = std::clamp<uint32_t>(static_cast<uint32_t>(zoom[3] * height + 0.5f), 1, height - y);
+                std::vector<uint32_t> part(static_cast<size_t>(w) * h);
+                for (uint32_t row = 0; row < h; row++) {
+                    std::copy_n(shown.data() + static_cast<size_t>(y + row) * width + x, w, part.data() + static_cast<size_t>(row) * w);
+                }
+                WritePng(path.c_str(), part.data(), w, h);
+                return;
+            }
+            WritePng(path.c_str(), shown.data(), width, height);
             return;
         }
     }
@@ -2130,6 +2205,7 @@ static void Usage(const char *argv0) {
             "                         software (default headless): the original resolution, exact\n"
             "  --internal-scale N     gpu: draw polygons at N times the original resolution (default: to fit the window)\n"
             "  --widescreen           gpu: a 16:9 picture: fights show more at the sides (--aspect W:H: another shape)\n"
+            "  --zoom                 gpu: Zoom on (a game that offers it): its black frame cut away\n"
             "  --output WxH           gpu, headless: the size of the picture (default 704x448)\n"
             "  --headless --frames N  run without a window for N frames\n"
             "  --shot-every N:PREFIX  write PREFIX<frame>.png every N frames\n"
@@ -2236,6 +2312,8 @@ int main(int argc, char **argv) {
             p.opt.internalScale = static_cast<uint32_t>(atoi(next().c_str()));
         } else if (a == "--widescreen") {
             p.opt.aspect = 16.0f / 9.0f;
+        } else if (a == "--zoom") {
+            o.zoom = true;
         } else if (a == "--aspect") {
             unsigned w = 0, h = 0;
             if (sscanf(next().c_str(), "%u:%u", &w, &h) == 2 && w && h) {
