@@ -222,6 +222,17 @@ bool WaitForRefresh() {
 #else
     constexpr bool kShadeOnThread = false; // (desktop OpenGL off the main thread is not for macOS's windows)
 #endif
+    // Zoom through a shader (Port::zoom: fractions of the picture) as Shading::Show takes it: the part, in the pixels
+    // of a picture `width` by `height`; none (w 0) when it is the whole picture
+    constexpr float kWhole[4] = {0.0f, 0.0f, 1.0f, 1.0f};
+    Zoomed ZoomedOf(const float *zoom, uint32_t width, uint32_t height) {
+        Zoomed zoomed{};
+        if (zoom[2] < 1.0f && zoom[3] < 1.0f) {
+            zoomed.view = {zoom[0] * static_cast<float>(width), zoom[1] * static_cast<float>(height), zoom[2] * static_cast<float>(width),
+                           zoom[3] * static_cast<float>(height)};
+        }
+        return zoomed;
+    }
     class ShadeThread {
     public:
         ~ShadeThread() {
@@ -239,7 +250,8 @@ bool WaitForRefresh() {
             m_changed.wait(hold, [&] { return !m_busy; });
         }
         // The picture that `reading` is reading, shown at `where` through the preset
-        void Give(Shading &shading, satrecomp::video::Gpu &gpu, const satrecomp::video::Gpu::Reading &reading, const SDL_FRect &where) {
+        void Give(Shading &shading, satrecomp::video::Gpu &gpu, const satrecomp::video::Gpu::Reading &reading, const SDL_FRect &where,
+                  const float *zoom) {
             std::unique_lock hold(m_lock);
             m_changed.wait(hold, [&] { return !m_busy; });
             if (!m_thread.joinable()) {
@@ -249,6 +261,7 @@ bool WaitForRefresh() {
             m_gpu = &gpu;
             m_reading = reading;
             m_where = where;
+            std::copy_n(zoom, 4, m_zoom);
             m_busy = true;
             hold.unlock();
             m_changed.notify_all();
@@ -264,7 +277,9 @@ bool WaitForRefresh() {
                 }
                 hold.unlock();
                 if (m_gpu->FinishRead(m_reading, m_pixels)) {
-                    m_shading->Show(m_pixels.data(), static_cast<int>(m_reading.width), static_cast<int>(m_reading.height), m_where, true);
+                    const port::Zoomed zoomed = ZoomedOf(m_zoom, m_reading.width, m_reading.height);
+                    m_shading->Show(m_pixels.data(), static_cast<int>(m_reading.width), static_cast<int>(m_reading.height), m_where, true,
+                                    zoomed.view.w > 0.0f ? &zoomed : nullptr);
                 }
                 hold.lock();
                 m_busy = false;
@@ -279,6 +294,7 @@ bool WaitForRefresh() {
         satrecomp::video::Gpu *m_gpu = nullptr;
         satrecomp::video::Gpu::Reading m_reading;
         SDL_FRect m_where{};
+        float m_zoom[4] = {0.0f, 0.0f, 1.0f, 1.0f};
         std::vector<uint32_t> m_pixels;
     };
 
@@ -579,10 +595,13 @@ int RunWindowed(Port &port) {
                                               : satrecomp::video::FitPicture(wide, high, static_cast<float>(width), static_cast<float>(height), 4.0f / 3.0f,
                                                                              satrecomp::FeatureValue("display_scaling"), shapeNow());
     };
-    // The picture shown in an OpenGL window through the preset (`shade` false: the menu, only fitted, smoothly)
-    auto showShaded = [&](const uint32_t *pixels, uint32_t width, uint32_t height, bool shade) {
+    // The picture shown in an OpenGL window through the preset (`shade` false: the menu, only fitted, smoothly;
+    // `zoomed`: the GPU's picture, zoomed as the port says, Port::zoom)
+    auto showShaded = [&](const uint32_t *pixels, uint32_t width, uint32_t height, bool shade, bool zoomed = false) {
         shadeThread.Wait();
-        shading.Show(pixels, static_cast<int>(width), static_cast<int>(height), shadedWhere(width, height, shade), shade);
+        const port::Zoomed part = ZoomedOf(port.zoom, width, height);
+        shading.Show(pixels, static_cast<int>(width), static_cast<int>(height), shadedWhere(width, height, shade), shade,
+                     zoomed && shade && !onCrt && part.view.w > 0.0f ? &part : nullptr);
     };
     // The software picture through the SDL renderer, fitted as the Display page says
     auto showSoftware = [&]() {
@@ -1525,10 +1544,10 @@ int RunWindowed(Port &port) {
                     satrecomp::video::Gpu::Reading reading;
                     shadeThread.Wait(); // (the frame before shown: its read buffer free again)
                     if (port.gpu->StartRead(reading)) {
-                        shadeThread.Give(shading, *port.gpu, reading, shadedWhere(reading.width, reading.height, true));
+                        shadeThread.Give(shading, *port.gpu, reading, shadedWhere(reading.width, reading.height, true), onCrt ? kWhole : port.zoom);
                     }
                 } else if (port.gpu->ReadShown(shadedPixels)) {
-                    showShaded(shadedPixels.data(), port.gpu->OutputWidth(), port.gpu->OutputHeight(), true);
+                    showShaded(shadedPixels.data(), port.gpu->OutputWidth(), port.gpu->OutputHeight(), true, true);
                 }
                 port.gpu->CountShown();
                 picturesShown++;

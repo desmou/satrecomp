@@ -1318,6 +1318,9 @@ SDL_FRect Gpu::Fit(int width, int height) const {
 }
 
 void Gpu::SizeFor(int width, int height) {
+    m_sizedWidth = width;
+    m_sizedHeight = height;
+    m_zoomSized = Zoomed() ? m_zoom.w : 1.0f;
     if (m_native || (m_scaling == 2 && m_fixedScale)) {
         // (the Saturn's own size, times the fixed resolution's when smoothed up: a shader takes it as it is)
         const uint32_t times = m_native ? 1 : m_fixedScale;
@@ -1326,6 +1329,12 @@ void Gpu::SizeFor(int width, int height) {
         return;
     }
     const SDL_FRect where = Fit(width, height);
+    if (Zoomed()) {
+        // (zoomed: the whole picture drawn as large as the part shown needs, at most 8192 across)
+        const float times = std::min(1.0f / m_zoom.w, 8192.0f / std::max(where.w, 1.0f));
+        SetOutputSize(static_cast<uint32_t>(where.w * times + 0.5f), static_cast<uint32_t>(where.h * times + 0.5f));
+        return;
+    }
     SetOutputSize(static_cast<uint32_t>(where.w), static_cast<uint32_t>(where.h));
 }
 
@@ -1363,6 +1372,13 @@ void Gpu::Present(SDL_Window *window, int between) {
         blit.source.texture = overlay ? m_overlay : picture;
         blit.source.w = overlay ? m_overlayWidth : m_outputWidth;
         blit.source.h = overlay ? m_overlayHeight : m_outputHeight;
+        if (!overlay && Zoomed()) {
+            // (zoomed: the part of the picture SetZoom says, in its place)
+            blit.source.x = static_cast<Uint32>(m_zoom.x * static_cast<float>(m_outputWidth) + 0.5f);
+            blit.source.y = static_cast<Uint32>(m_zoom.y * static_cast<float>(m_outputHeight) + 0.5f);
+            blit.source.w = std::max<Uint32>(static_cast<Uint32>(m_zoom.w * static_cast<float>(m_outputWidth) + 0.5f), 1);
+            blit.source.h = std::max<Uint32>(static_cast<Uint32>(m_zoom.h * static_cast<float>(m_outputHeight) + 0.5f), 1);
+        }
         blit.destination.texture = swapchain;
         blit.destination.x = static_cast<Uint32>(where.x);
         blit.destination.y = static_cast<Uint32>(where.y);

@@ -75,6 +75,19 @@ public:
         m_scaling = scaling;
         m_shape = shape;
     }
+    // Zoom (Game::zoomView): the part of the picture to show in its place, as fractions of its width and height, at
+    // the picture's shape (w 1: the whole picture). The output is then drawn that much larger and only the part of it
+    // shown, so the zoomed picture is as sharp as an unzoomed one. Not on a CRT's mode, nor for the menu's picture.
+    void SetZoom(float x, float y, float w, float h) {
+        const bool sized = Zoomed();
+        m_zoom = {x, y, w, h};
+        if (Zoomed() != sized || (sized && m_zoom.w != m_zoomSized)) {
+            SizeFor(m_sizedWidth, m_sizedHeight); // (the next frame drawn at the size it is shown at)
+        }
+    }
+    bool Zoomed() const {
+        return m_zoom.w < 1.0f && m_zoom.h < 1.0f && m_shape != kShapeCrt;
+    }
     // The picture drawn at the Saturn's own size (its lines and columns, wider in widescreen), whatever the
     // window: for a shader, which draws it up to the window itself (port/shading.h)
     void SetNative(bool native) {
@@ -234,6 +247,9 @@ private:
     float m_aspect = 4.0f / 3.0f;
     int m_scaling = 0, m_shape = 0;
     bool m_native = false;
+    SDL_FRect m_zoom{0.0f, 0.0f, 1.0f, 1.0f};
+    float m_zoomSized = 1.0f;                    // (the zoom's width when SizeFor last sized the output)
+    int m_sizedWidth = 640, m_sizedHeight = 480; // (the window SizeFor last sized the output for)
     SDL_GPUTexture *m_overlay = nullptr;
     uint32_t m_overlayWidth = 0, m_overlayHeight = 0;
     bool m_overlayShown = false;

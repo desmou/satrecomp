@@ -66,6 +66,7 @@ struct Options {
     uint32_t outputWidth = 0, outputHeight = 448; // gpu, headless: the picture's size (width 0: as its shape asks)
     float aspect = 4.0f / 3.0f; // the picture's shape; wider than 4:3 is widescreen (gpu only)
     std::string features;     // comma-separated feature names
+    bool zoom = false;        // --zoom: the feature "zoom" on, whatever settings.ini and --features say
     std::string settingsPath; // settings.ini with the player's feature choices (written when one is changed in the game)
     std::string stateSave, stateLoad; // tests: "FRAME:path": save or load a state when that frame is reached
     std::string dumpRam;      // prefix: write <prefix>high.bin / low.bin (work RAM) at exit
@@ -170,6 +171,11 @@ struct Port {
     // The readout (hud.h) as the GPU renderer shows it: made anew when what it shows or the picture's size
     // changes
     void UpdateHud();
+    // Zoom (Game::zoomView, the Display page's "zoom"): the part of the picture shown for the frame just run, as
+    // fractions of the picture's width and height (x, y, w, h; w 1: all of it), given to the GPU renderer, and to
+    // a shader's window by the frontend
+    float zoom[4] = {0.0f, 0.0f, 1.0f, 1.0f};
+    void UpdateZoom();
     bool Init();
     // Applies movie input for this frame, runs it, then writes screenshots and hashes as configured.
     void RunFrame();

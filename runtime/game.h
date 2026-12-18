@@ -152,6 +152,14 @@ struct Game {
     // The game's sources' widescreen is not finished: the menu says so ("Widescreen (experimental)", and its
     // description that parts of the game may be drawn wrongly).
     bool wideExperimental = false;
+    // Zoom (the Display page's, offered with this): for a game that shows its films and scenes inside a frame of black
+    // of its own, the part of the hardware's picture that holds all the frame just run shows, in dots of its 4:3 part
+    // at low resolution (`zoomAcross` columns, its own lines); false: the whole picture (a screen that draws beyond
+    // that part). The port then shows that part as large as fits in the picture's place, at the picture's shape, and
+    // cuts off the rest: a 4:3 picture as wide as the part, a 16:9 one about as tall. A picture of another width (a
+    // CD player's) is shown whole. Presentation alone: the game runs the same either way.
+    bool (*zoomView)(int &x, int &y, int &w, int &h) = nullptr;
+    int zoomAcross = 352;
     void (*frame)() = nullptr;                                     // after every frame the game ran
     void (*state)(Archive &ar) = nullptr;                          // the game sources' own state, for save states
     // A training session is on (the game's own idea of one): the training aids (kFeatureTraining) work only
