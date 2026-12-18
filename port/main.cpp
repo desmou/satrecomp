@@ -215,13 +215,9 @@ static void RegisterPortFeatures() {
         // (the same, for a game of a PAL Saturn's 50 frames a second: 60 and 120 do not go into those a whole number
         // of times, so the pictures go up at the rate's ticks, each the game's moment at its tick, SmoothTicksPerFrame)
         game.features.push_back({"smooth_motion", "Display", "Smooth motion",
-                                 "For a screen of 60 Hz or 120 Hz: a picture at each of the screen's refreshes, drawn by the "
-                                 "game itself with what moves part of the way between its own pictures, so that a game of 50 "
-                                 "frames a second moves smoothly on it. The game itself runs as ever. What moves is shown "
-                                 "two frames (1/25 s) later. Each picture is the game's frames run again, which takes the "
-                                 "computer time: 120 needs a fast one. Where the screen's rate is the one chosen, the "
-                                 "pictures keep time with the screen. Needs high resolution; not with run-ahead; the menu on "
-                                 "the picture stops it while it shows.",
+                                 "Makes movement look smoother: the game draws extra pictures between its own, with "
+                                 "whatever moves a little further along in each. 60 suits most screens, 120 a 120 Hz screen "
+                                 "(needs a fast computer). Needs high resolution; not with run-ahead.",
                                  0, {"Off", "60 a second", "120 a second"}});
     } else if (game.betweenRuns) {
         // (a game that draws its in-between pictures itself: Port::BetweenRunsBefore, BetweenRunsAfter. They can
