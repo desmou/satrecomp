@@ -68,7 +68,13 @@ FetchContent_Declare(inter
         https://github.com/rsms/inter/releases/download/v4.1/Inter-4.1.zip
     URL_HASH SHA256=9883fdd4a49d4fb66bd8177ba6625ef9a64aa45899767dde3d36aa425756b11e
     DOWNLOAD_EXTRACT_TIMESTAMP ON)
-FetchContent_MakeAvailable(imgui inter)
+# (stb_image's JPEG reader: a cover kept as a JPEG made the PNG the tiles read, src/jpeg_to_png.cpp)
+FetchContent_Declare(stb
+    URL https://github.com/nothings/stb/archive/21866938dc8288aec83f31bb02e655a0d3847cd7.tar.gz
+        https://codeload.github.com/nothings/stb/tar.gz/21866938dc8288aec83f31bb02e655a0d3847cd7
+    URL_HASH SHA256=53acae7521c3456309e5ca44a738819040e2c458b1a8e808d2950abbea5e146c
+    DOWNLOAD_EXTRACT_TIMESTAMP ON)
+FetchContent_MakeAvailable(imgui inter stb)
 
 add_library(launcher_imgui STATIC
     ${imgui_SOURCE_DIR}/imgui.cpp
@@ -101,11 +107,11 @@ else()
     add_executable(launcher)
 endif()
 target_sources(launcher PRIVATE
-    ${RECOMP_LAUNCHER_DIR}/src/main.cpp ${RECOMP_LAUNCHER_DIR}/src/app.cpp ${RECOMP_LAUNCHER_DIR}/src/game_process.cpp ${RECOMP_LAUNCHER_DIR}/src/chime.cpp ${RECOMP_LAUNCHER_DIR}/src/startup.cpp
-    ${RECOMP_LAUNCHER_DIR}/src/steam.cpp ${RECOMP_LAUNCHER_DIR}/src/online.cpp ${RECOMP_LAUNCHER_DIR}/src/covers.cpp ${RECOMP_LAUNCHER_DIR}/src/flags.cpp ${RECOMP_LAUNCHER_DIR}/src/run_program.cpp ${RECOMP_LAUNCHER_DIR}/src/ui.cpp ${RECOMP_COMMON_SRC}/settings.cpp
+    ${RECOMP_LAUNCHER_DIR}/src/main.cpp ${RECOMP_LAUNCHER_DIR}/src/app.cpp ${RECOMP_LAUNCHER_DIR}/src/big_picture.cpp ${RECOMP_LAUNCHER_DIR}/src/preview.cpp ${RECOMP_LAUNCHER_DIR}/src/clips.cpp ${RECOMP_LAUNCHER_DIR}/src/game_process.cpp ${RECOMP_LAUNCHER_DIR}/src/chime.cpp ${RECOMP_LAUNCHER_DIR}/src/startup.cpp
+    ${RECOMP_LAUNCHER_DIR}/src/steam.cpp ${RECOMP_LAUNCHER_DIR}/src/online.cpp ${RECOMP_LAUNCHER_DIR}/src/covers.cpp ${RECOMP_LAUNCHER_DIR}/src/jpeg_to_png.cpp ${RECOMP_LAUNCHER_DIR}/src/flags.cpp ${RECOMP_LAUNCHER_DIR}/src/run_program.cpp ${RECOMP_LAUNCHER_DIR}/src/ui.cpp ${RECOMP_COMMON_SRC}/settings.cpp
     ${LAUNCHER_PORT_SOURCES} "${LAUNCHER_FONTS}")
 set_target_properties(launcher PROPERTIES OUTPUT_NAME "${LAUNCHER_GAME_EXE}-launcher")
-target_include_directories(launcher PRIVATE ${RECOMP_LAUNCHER_DIR}/src ${RECOMP_COMMON_SRC})
+target_include_directories(launcher PRIVATE ${RECOMP_LAUNCHER_DIR}/src ${RECOMP_COMMON_SRC} ${stb_SOURCE_DIR})
 target_compile_options(launcher PRIVATE -Wall -Wextra)
 target_compile_definitions(launcher PRIVATE
     LAUNCHER_GAME_NAME="${LAUNCHER_GAME_NAME}" LAUNCHER_GAME_EXE="${LAUNCHER_GAME_EXE}" LAUNCHER_APP_ID="${LAUNCHER_APP_ID}"

@@ -246,7 +246,7 @@ inline bool ActionHeld(const Bindings &b, const BindTable &table, int action, co
 }
 
 // Its press: true once, as it goes down. Held when the game starts (the button that started it, say) is no press
-// until let go.
+// until let go. (Open the menu's too.)
 struct QuitPress {
     bool held = true;
     bool Step(bool now) {
@@ -255,6 +255,21 @@ struct QuitPress {
         return pressed;
     }
 };
+
+// --- opening the in-game menu ---
+//
+// A key or button of the player's choosing that opens and closes the in-game menu, besides Esc, F1 and the gamepad's
+// (menu_buttons.h): one on an arcade cabinet's panel, say, whose encoder gives its buttons as keys or as a gamepad's.
+// A port's table has it before Quit to launcher; nothing has it until a player gives it one. It is the player's to
+// choose one the game does not use: the game still sees it too.
+//   [keyboard1]
+//   menu = 6
+inline constexpr BindAction kMenuAction = {"menu", "Open the menu", {}, {}};
+
+// Some player holds Open the menu now (as ActionHeld)
+inline bool MenuActionHeld(const Bindings &b, const BindTable &table, const bool *keys, int keyCount, SDL_Gamepad *const *pads) {
+    return ActionHeld(b, table, ActionNamed(table, kMenuAction.name), keys, keyCount, pads);
+}
 
 // --- save states without the menu ---
 //

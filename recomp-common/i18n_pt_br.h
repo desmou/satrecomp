@@ -648,6 +648,7 @@ inline constexpr Entry kPortuguese[] = {
     {"Restart", "Reiniciar"},
     {"None", "Nenhum"},
     {"CARD SIZE", "TAMANHO DOS CARTÕES"},
+    {"Extra small", "Extra pequeno"},
     {"Small", "Pequeno"},
     {"Medium", "Médio"},
     {"Large", "Grande"},

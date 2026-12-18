@@ -3,7 +3,7 @@
 // The in-game menu's controls, the same in every port on SDL 3: what opens and closes it, its buttons on the
 // keyboard and gamepads, and the mouse.
 //
-//   Open and close (from any page): Esc, F1, a phone's Back, Tab (unless the game has it); a gamepad's Guide, its
+//   Open and close (from any page): Esc (but in a game started from Big Picture: EscQuits), F1, a phone's Back, Tab (unless the game has it); a gamepad's Guide, its
 //     left stick's click, or Start and Back (Select) together. Which of the gamepad's is the player's choice
 //     (menu_buttons.h: the launcher's Menu button); Start and Back together always are.
 //   In the menu: the arrows, the d-pad and the left stick choose (held: on and on, with MenuRepeat); Enter, Space
@@ -38,6 +38,17 @@ constexpr const char *kHotkeyName = "H or Y";
 // A key that opens and closes the menu (tabFree: the game has not been given Tab)
 inline bool MenuKey(SDL_Scancode key, bool tabFree = true) {
     return key == SDL_SCANCODE_ESCAPE || key == SDL_SCANCODE_F1 || key == SDL_SCANCODE_AC_BACK || (tabFree && key == SDL_SCANCODE_TAB);
+}
+
+// Started from the launcher's Big Picture (RECOMP_ESC_QUITS=1): Esc quits the game, back to Big Picture, while the menu
+// is closed (open, Esc still closes it; F1, Tab, Guide and the player's Menu button still open it). A port asks this
+// before MenuKey.
+inline bool EscQuits(SDL_Scancode key) {
+    static const bool on = [] {
+        const char *value = SDL_getenv("RECOMP_ESC_QUITS");
+        return value && value[0] == '1';
+    }();
+    return on && key == SDL_SCANCODE_ESCAPE;
 }
 
 // A gamepad button that opens and closes the menu by itself (one the game has not been given), as `buttons` has them:

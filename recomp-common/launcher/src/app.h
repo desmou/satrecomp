@@ -30,6 +30,8 @@
 #include "launcher.h"
 #include "online.h"
 #include "own_shaders.h"
+#include "clips.h"
+#include "preview.h"
 #include "scene_page.h"
 #include "pad_setup.h"
 #include "settings.h"
@@ -68,6 +70,9 @@ bool prepare_folders(bool ask);
 // collection's dozens took half a minute, with no window until they were done)
 void draw_loading_screen();
 
+// A title picture's pixel's width over its height (the folder's side-art.txt; 1 when it does not say)
+double title_aspect(const std::filesystem::path& picture);
+
 class App {
 public:
     // waiting: called again and again while the games' programs are asked for their features, on the main thread
@@ -103,8 +108,68 @@ public:
     // A finger dragged on a touch screen (main.cpp): over the sidebar (x, in the window's points, is in it) its list is
     // scrolled by `by` points, as the mouse wheel scrolls it; false where it is not the sidebar's
     bool scroll_sidebar(float x, float by);
+    // Big Picture (big_picture.cpp): a collection's games full screen, for a TV or a cabinet, with a stick and buttons
+    // alone. Opened from the top bar, the Start up card ([launcher] big_picture) or --big-picture; Esc leaves it.
+    void open_big_picture();
+    bool in_big_picture() const { return big_picture_.on; }
 
 private:
+    // Big Picture's: what is shown and how it is moved through
+    struct BigPictureGame {
+        size_t base;                  // the game
+        std::vector<size_t> versions; // it and its versions and mods that can be played, it first
+    };
+    struct BigPicturePicture {
+        SDL_Texture* texture = nullptr;
+        SDL_Texture* blur = nullptr;  // (a picture's, behind it)
+        float w = 0, h = 0;           // (its shape, its pixels' own shape counted)
+        std::filesystem::file_time_type time{};
+        Uint64 looked = 0;
+    };
+    struct BigPictureState {
+        bool on = false;
+        bool was_full_screen = false;  // (the window before it: as it was again after)
+        std::string id;                // the game shown ([big_picture] game)
+        unsigned held = 0;             // (the gamepads' directions held, and when they next repeat)
+        Uint64 repeat_at = 0;
+        std::map<std::filesystem::path, BigPicturePicture> pictures;
+        std::map<size_t, std::pair<std::filesystem::path, Uint64>> screens;  // (a game's picture's file, and when it was looked for)
+        // The live picture (Collection::preview_argument): the game's program run unseen for the game shown, once it
+        // has been shown a moment; its frames in `live`
+        launcher::Preview preview;
+        launcher::clips::Player clip;  // (the game's video, made by Tools' Videos for Big Picture: shown before the live one)
+        Uint64 clip_started = 0;
+        std::map<size_t, std::pair<bool, Uint64>> clip_files;  // (whether a game has one, and when it was looked for)
+        size_t preview_for = static_cast<size_t>(-1);
+        Uint64 chosen_at = 0;                // (when the game or version shown last changed)
+        std::set<size_t> preview_failed;     // (whose program ended without a frame: not started again)
+        SDL_Texture* live = nullptr;
+        int live_w = 0, live_h = 0;
+        uint64_t live_serial = 0;
+        std::vector<uint32_t> live_pixels;
+    };
+    enum { kBigLeft, kBigRight, kBigUp, kBigDown, kBigPlay, kBigVersion };
+    BigPictureState big_picture_;
+    void close_big_picture();
+    void big_picture_frame();
+    bool big_picture_event(const SDL_Event& event);
+    void big_picture_pads();
+    void big_picture_live(size_t which);  // (the live picture kept to the game shown: started, stopped, its frame taken)
+    void stop_live_picture();
+    SDL_Texture* big_picture_clip(size_t which, int& w, int& h);
+    std::vector<std::string> preview_arguments(size_t which) const;
+    std::vector<BigPictureGame> big_picture_games() const;
+    size_t big_picture_place(const std::vector<BigPictureGame>& games) const;
+    size_t big_picture_version(const BigPictureGame& game) const;
+    std::string big_picture_base_label(const BigPictureGame& game) const;
+    std::string big_picture_name(const BigPictureGame& game) const;
+    void big_picture_move(int games_by, int versions_by);
+    void big_picture_play();
+    int big_picture_action(SDL_Scancode key, int button) const;
+    const BigPicturePicture* big_picture_picture(const std::filesystem::path& path, double aspect, bool blurred);
+    const BigPicturePicture* big_picture_title(size_t which);
+    const BigPicturePicture* big_picture_screen(size_t which);
+
     // One game the launcher starts: a port's launcher has one, a collection's one for each of its games.
     struct Slot {
         const launcher::Description* about = nullptr;
@@ -113,7 +178,8 @@ private:
         std::string genre;               // a collection's game's genre (launcher::CollectionGame::genre), or ""
         std::string cover_name;          // (launcher::CollectionGame::cover_name, or "": its name)
         std::string series;              // a collection's game's series (launcher::CollectionGame::series), or ""
-        std::string released, hardware;  // (launcher::CollectionGame's: for sorting and the hardware choice)
+        std::string released, added, hardware;  // (launcher::CollectionGame's: for sorting and the hardware choice)
+        std::string orientation;         // (launcher::CollectionGame's: "Tate", "Yoko" or "", for the screen choice)
         std::string mod_of;              // the id of the game it is a mod or a version of (launcher::CollectionGame::mod_of,
                                          // version_of), or ""
         bool version = false;            // mod_of names the game it is a version of (version_of), not a mod's
@@ -219,21 +285,24 @@ private:
     // after those that are, in the collection's order). The player changes it by dragging a game's row in the
     // sidebar, or with Move up and Move down on the game's page.
     void load_order();
-    // launcher.ini [games] sort: "" (the player's order), "name" or "released": the order load_order() makes, the
+    // launcher.ini [games] sort: "" (the player's order), "name", "released" or "added" (the newest first): the order load_order() makes, the
     // player's own order kept beneath it (a game dragged while sorted makes what is shown the player's order)
     std::string sort_by() const;
     // The hardware the collection's games name (none, or one: no choice offered), and the one chosen
     // (launcher.ini [games] hardware; "": all)
     std::vector<std::string> hardwares() const;
     std::string hardware_chosen() const;
+    // ... and the same for how the games' monitors stood ("Tate", "Yoko"; launcher.ini [games] orientation)
+    std::vector<std::string> orientations() const;
+    std::string orientation_chosen() const;
     // hardware_chosen() and installed_only(), worked out once a frame (frame() and a change of either forgets
     // them): every game's row on the pages asks for them, and each answer reads launcher.ini and every game
     void forget_filters() { filters_known_ = false; }
     mutable bool filters_known_ = false;
     mutable bool installed_only_ = false;
-    mutable std::string hardware_chosen_;
+    mutable std::string hardware_chosen_, orientation_chosen_;
     void know_filters() const;
-    // Whether the game is on the list as the hardware chosen has it
+    // Whether the game is on the list as the hardware and the orientation chosen have it
     bool on_hardware(size_t which) const;
     // order_ with each series' games together, where its first game with a page is (else its first game)
     void group_order();
@@ -578,7 +647,7 @@ private:
     bool update_open_ = false, filter_open_ = false;
     float library_links_width() const;
     void library_sort(std::vector<size_t>& games);
-    std::string library_sort_by() const;  // ("" the collection's order, "name", "played")
+    std::string library_sort_by() const;  // ("" the collection's order, "name", "played", "added")
     bool library_sort_down() const;       // (the other way: Z to A, latest played first)  // (the Filter & Sort drawer's order)
     std::map<std::string, long long> played_;      // (a game's id: its log's time, for Last played; 0: never played)
     double played_checked_ = 0;
@@ -615,6 +684,16 @@ private:
     void start_covers(bool again);
     void covers_step();
     std::thread covers_thread_;
+    // The Tools tab's Videos for Big Picture (clips.h): each game's made in turn, on a thread of its own
+    struct ClipRun {
+        std::thread thread;
+        std::atomic<bool> running{false}, stop{false};
+        std::atomic<int> done{0}, failed{0}, total{0}, progress{0};
+        std::string on, note;  // (the game being made, and what the last run did: under mutex_)
+    };
+    ClipRun clips_;
+    void start_clips();
+    void clips_row(float width);
     bool covers_asked_ = false;  // (downloaded once a run by itself, the first time the Library shows covers)
     std::atomic<bool> covers_running_{false}, covers_stop_{false};
     int covers_seen_ = -1;  // (covers_done_ when the tiles last looked again)
