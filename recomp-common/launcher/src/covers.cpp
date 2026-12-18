@@ -91,16 +91,22 @@ std::string cover_url(const std::string& place, const std::string& name) {
         if (name.rfind(scheme, 0) == 0) {
             const size_t slash = name.find_last_of('/');
             std::string file = name.substr(slash + 1);
-            if (file.size() > 4 && file.compare(file.size() - 4, 4, ".png") == 0) {
-                file.resize(file.size() - 4);
+            std::string ending = ".png";
+            for (const char* one : {".png", ".jpg", ".jpeg"}) {
+                const size_t length = std::strlen(one);
+                if (file.size() > length && file.compare(file.size() - length, length, one) == 0) {
+                    ending = one;
+                    file.resize(file.size() - length);
+                    break;
+                }
             }
-            return name.substr(0, slash + 1) + url_encoded(file) + ".png";
+            return name.substr(0, slash + 1) + url_encoded(file) + ending;
         }
     }
     return place + (place.empty() || place.back() == '/' ? "" : "/") + url_encoded(name) + ".png";
 }
 
-Downloaded download_cover(const std::string& url, const std::filesystem::path& to, std::string& error) {
+Downloaded download_cover(const std::string& url, const std::filesystem::path& to, std::string& error, const JpegToPng& to_png) {
     std::error_code fs_error;
     std::filesystem::create_directories(to.parent_path(), fs_error);
     std::filesystem::path part = to;
@@ -111,18 +117,30 @@ Downloaded download_cover(const std::string& url, const std::filesystem::path& t
     if (code == 0 && http == 0 && url.rfind("file://", 0) == 0) {
         http = 200;  // (a file, as the tests give: no HTTP status)
     }
-    // (a PNG, or nothing: what the tile loads must be one)
+    // (a PNG, or a JPEG made one: what the tile and the games load must be a PNG)
     char magic[8] = {};
     std::ifstream(part, std::ios::binary).read(magic, sizeof magic);
     const bool png = std::memcmp(magic, "\x89PNG\r\n\x1a\n", 8) == 0;
-    if (code != 0 || http != 200 || !png) {
+    const bool jpeg = std::memcmp(magic, "\xFF\xD8\xFF", 3) == 0 && to_png;
+    if (code != 0 || http != 200 || !(png || jpeg)) {
         std::filesystem::remove(part, fs_error);
-        if (code == 0 && (http == 404 || (http == 200 && !png))) {
-            error = http == 404 ? "not there" : "not a PNG";  // (one game's: the others are still downloaded)
+        if (code == 0 && (http == 404 || http == 200)) {
+            error = http == 404 ? "not there" : "not a PNG or JPEG";  // (one game's: the others are still downloaded)
             return Downloaded::NotFound;
         }
-        error = code != 0 ? "no answer" : http != 200 ? "the answer was " + std::to_string(http) : "not a PNG";
+        error = code != 0 ? "no answer" : "the answer was " + std::to_string(http);
         return Downloaded::Failed;
+    }
+    if (jpeg) {
+        std::filesystem::path made = to;
+        made += ".made";
+        const bool made_one = to_png(part, made, error);
+        std::filesystem::remove(part, fs_error);
+        if (!made_one) {
+            std::filesystem::remove(made, fs_error);
+            return Downloaded::NotFound;
+        }
+        part = made;
     }
     std::filesystem::rename(part, to, fs_error);
     if (fs_error) {
