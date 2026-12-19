@@ -4,6 +4,8 @@
 
 #include "state.h"
 
+#include <cstdio>
+
 namespace satrecomp::music {
 
 namespace {
@@ -44,6 +46,7 @@ namespace {
             }
         }
         if (!g.disc.read(g.track, g.sector, g.data)) {
+            fprintf(stderr, "music: cannot read audio track %d sector %u\n", g.track, g.sector);
             g.state = State::Stopped;
             return false;
         }

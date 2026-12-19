@@ -997,6 +997,14 @@ void Port::MenuAct(Menu::Action action) {
         }
         return;
     }
+    if (action == Menu::Action::ButtonSetup) {
+        if (online) {
+            menu.Note("Not during an online match.");
+        } else {
+            buttonSetupAsked = true; // (over the menu, which stays open: back to it after)
+        }
+        return;
+    }
     if (action == Menu::Action::ResetOptions) {
         // (every feature as the launcher's Enhanced preset has it; the menu has put the speed back to full)
         satrecomp::ResetFeatures();
