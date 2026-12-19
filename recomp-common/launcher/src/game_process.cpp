@@ -6,6 +6,7 @@
 
 #include <SDL3/SDL.h>
 
+#include <cerrno>
 #include <cstdio>
 
 #if defined(__ANDROID__)
@@ -190,19 +191,47 @@ bool GameProcess::start(const std::filesystem::path& program, const std::vector<
 }
 
 std::string GameProcess::output_of(const std::filesystem::path& program, const std::vector<std::string>& args) {
-    std::string command = "'" + program.string() + "'";
-    for (const std::string& arg : args) {
-        command += " '" + arg + "'";
+    int fds[2];
+    if (pipe(fds) != 0) {
+        return {};
     }
+    fcntl(fds[0], F_SETFD, FD_CLOEXEC);
+    fcntl(fds[1], F_SETFD, FD_CLOEXEC);
+    std::vector<std::string> owned;
+    owned.reserve(args.size() + 1);
+    owned.push_back(program.string());
+    owned.insert(owned.end(), args.begin(), args.end());
+    std::vector<char*> argv;
+    argv.reserve(owned.size() + 1);
+    for (std::string& arg : owned) {
+        argv.push_back(arg.data());
+    }
+    argv.push_back(nullptr);
+    posix_spawn_file_actions_t actions;
+    posix_spawn_file_actions_init(&actions);
+    posix_spawn_file_actions_adddup2(&actions, fds[1], STDOUT_FILENO);
+    posix_spawn_file_actions_addclose(&actions, fds[0]);
+    posix_spawn_file_actions_addclose(&actions, fds[1]);
+    pid_t pid = 0;
+    const int spawned = posix_spawn(&pid, owned[0].c_str(), &actions, nullptr, argv.data(), environ);
+    posix_spawn_file_actions_destroy(&actions);
+    close(fds[1]);
     std::string output;
-    if (std::FILE* pipe = popen(command.c_str(), "r")) {
+    if (spawned == 0) {
         char buffer[4096];
-        size_t got;
-        while ((got = std::fread(buffer, 1, sizeof buffer, pipe)) > 0) {
-            output.append(buffer, got);
+        for (;;) {
+            const ssize_t got = read(fds[0], buffer, sizeof buffer);
+            if (got > 0) {
+                output.append(buffer, static_cast<size_t>(got));
+            } else if (got == 0 || errno != EINTR) {
+                break;
+            }
         }
-        pclose(pipe);
+        int status = 0;
+        while (waitpid(pid, &status, 0) < 0 && errno == EINTR) {
+        }
     }
+    close(fds[0]);
     return output;
 }
 

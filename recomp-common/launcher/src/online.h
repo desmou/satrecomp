@@ -4,6 +4,8 @@
 // Online play (launcher::Online): the addresses another player can reach this machine at, for the Host row, and
 // the lobby's list of open matches, and the waiting room's players and invitations.
 
+#include <cstddef>
+#include <cstdint>
 #include <string>
 #include <vector>
 
@@ -16,6 +18,72 @@ struct LocalAddress {
 
 // This machine's IPv4 addresses (not the loopback), those on a home network first
 std::vector<LocalAddress> local_addresses();
+
+// Matches on this network, found without the online service (cps2recomp #751): a host's game, while it waits for
+// players, says what it is every second by a UDP broadcast to kLanPort (LanBeacon), and says the same to a kLanAsk sent
+// straight to its game's port. The Online page listens (LanListener) and lists them, each joined at its address.
+constexpr int kLanPort = 7846;
+constexpr const char* kLanAsk = "RECOMP-LAN?";
+struct LanMatch {
+    std::string game;    // (by id)
+    std::string title;   // (its name)
+    std::string version; // (the host's: joining needs the same)
+    int protocol = 0;
+    std::string name;    // (the host's, "" for none)
+    std::string address; // ("203.0.113.20:7845": the IP the words came from, and the game's port they say)
+    int port = 0;
+    int wanted = 1;      // (players still wanted)
+    uint64_t heard = 0;  // (ms, a steady clock's)
+};
+// The words a host says (all but `address`: the listener has the IP from the packet), and what heard words say (false:
+// not a host's words)
+std::string lan_words(const LanMatch& match);
+bool lan_read(const char* data, size_t size, const std::string& from, LanMatch& match);
+
+// The host's side: its words broadcast on every network of this machine (255.255.255.255, and each network's own
+// broadcast address, as some systems send the first on one network only), at most once a second
+class LanBeacon {
+public:
+    ~LanBeacon();
+    void say(const std::string& words);
+
+private:
+    intptr_t handle = -1;
+    bool failed = false;
+    uint64_t said = 0;
+    std::vector<uint32_t> broadcasts;
+    uint64_t listed = 0;
+};
+
+// The launcher's side: the hosts' words heard on kLanPort (several launchers on one machine can listen at once), and a
+// host asked at its address (a network whose router keeps broadcasts from the others: a typed address)
+class LanListener {
+public:
+    ~LanListener();
+    // Whether it is listening (tried again each call until it is)
+    bool open();
+    // The matches heard in the last few seconds, this machine's own left out
+    const std::vector<LanMatch>& matches();
+    // A host asked for its words: its IPv4 address, or a name, and its game's port
+    void ask(const std::string& host, int port);
+    // Whether a host at `host` (as ask was given it, its IP) was heard since `since`, and its words
+    bool heard(const std::string& host, uint64_t since, LanMatch& match);
+    void close();
+
+private:
+    intptr_t handle = -1;
+    intptr_t asker = -1; // (ask's socket)
+    uint64_t tried = 0;
+    std::vector<LanMatch> found;
+    std::vector<std::string> own; // (this machine's addresses)
+    uint64_t own_at = 0;
+    std::string asked_ip; // (ask's host, as an IP)
+};
+// A steady clock's ms, as LanMatch::heard has them
+uint64_t lan_now();
+// Whether a join box's text is a host's address (an IPv4 address, a name with a dot, or either with :PORT) rather than a
+// match's code; its host and port (`port` unless said)
+bool lan_address(const std::string& text, std::string& host, int& port);
 
 // A match waiting in the lobby (launcher::Online::lobby): its code, its host's name, and how long it has waited
 struct OpenMatch {
