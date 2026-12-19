@@ -29,9 +29,12 @@
 #include "game_process.h"
 #include "launcher.h"
 #include "online.h"
+
+#include <cstdint>
 #include "own_shaders.h"
 #include "clips.h"
 #include "preview.h"
+#include "start_cache.h"
 #include "scene_page.h"
 #include "pad_setup.h"
 #include "settings.h"
@@ -380,13 +383,36 @@ private:
     void migrate_global_display();
 
     // Features (settings.h: the rules the game follows too).
-    void load_features(Slot& slot);
+    void load_features(Slot& slot, const std::string* preloaded = nullptr);
     std::vector<std::string> feature_lists_;  // (each game's --list-features output, made at once at the start)
-    // (the start's checks: this many at once; Loading games… until all are done)
+    // Startup caches (features-cache.txt, rom-cache.txt) and background --list-features probe for uncached binaries
+    launcher::FeatureCache feature_cache_;
+    launcher::RomCache rom_cache_;
+    struct RomCacheUpdate {
+        std::string key;
+        std::string path;
+        launcher::FileCheck file;
+    };
+    std::vector<RomCacheUpdate> rom_cache_pending_;  // (under mutex_)
+    bool rom_cache_dirty_ = false;
+    Uint64 rom_cache_save_at_ = 0;
+    struct FeatureResult {
+        std::vector<size_t> slots;
+        std::filesystem::path program;
+        std::string output;
+    };
+    std::atomic<bool> features_loading_{false};
+    bool features_save_pending_ = false;
+    std::thread features_thread_;
+    std::vector<FeatureResult> features_ready_;  // (under mutex_)
+    void features_step();
+    void rom_cache_step(bool force = false);
+    std::string rom_cache_key(const Slot& one) const;
+    int picture_loads_this_frame_ = 0;
+    // (the start's checks: this many at once, behind the window while games appear as they finish)
     std::mutex start_gate_;
     std::condition_variable start_free_;
     int start_checks_ = 4;
-    bool loading_games_ = true;
     void find_shared();
     void give_shared();  // (a game new to the collection: what the others have of a shared feature)
     void set_preset(const std::string& preset);
@@ -466,6 +492,9 @@ private:
     bool spectators_on(const launcher::Online& online) const;
     int delay_chosen(const launcher::Online& online) const;
     void lobby_card(size_t which, float width, bool ready);
+    // The matches on this network (launcher::LanListener, no online service: cps2recomp #751), of every game, or of
+    // `only`'s; drawn when there are some, or when the online service can't be reached
+    void lan_card(float width, size_t only = SIZE_MAX);
     // The Online page (a collection with a lobby: Collection::lobby): host in the lobby in any game, and every game's
     // open matches
     void online_page(float width);
@@ -765,7 +794,12 @@ private:
     bool name_up_top_ = false;     // (no name when the page was first opened: its field at the top, until the launcher closes)
     std::future<launcher::CodeLookup> join_lookup_;
     std::string join_said_;
-    int join_needs_ = -1;  // (a game whose file must be chosen first: Add…)  // the player's name, as the lobby shows a match they host ([online] name)
+    int join_needs_ = -1;  // (a game whose file must be chosen first: Add…)
+    // (an address typed in place of a code: its host asked what it is hosting (launcher::LanListener::ask), and when)
+    std::string join_host_;
+    int join_port_ = 0;
+    uint64_t join_asked_ = 0;
+    launcher::LanListener lan_;  // the player's name, as the lobby shows a match they host ([online] name)
     // (the lobby's list: fetched every few seconds while the card is shown, on another thread)
     std::future<std::pair<bool, std::vector<launcher::OpenMatch>>> lobby_fetch_;
     std::vector<launcher::OpenMatch> lobby_;
@@ -830,6 +864,7 @@ private:
     bool pad_setup_on_ = false;
     bool pad_setup_shown_ = false;    // the Controllers page drew the setup in the last frame
     Uint64 pad_setup_since_ = 0;      // when the step began (ten seconds with nothing pressed skips it)
+    std::string bind_note_;           // what a left stick push did while an action waited (App::capture)
     std::string pad_setup_note_;      // what the last setup did, shown by its row
     SDL_JoystickID pad_setup_note_pad_ = 0;
     std::map<std::string, std::string> pad_defaults_;  // a controller's mapping as it was before a setup (by GUID), to go back to

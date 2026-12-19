@@ -945,55 +945,115 @@ App::App(SDL_Window* window, const std::function<void()>& waiting)
         }
     }
     load_order();
-    // (each game's list of features from its program, all at once: one program after another took a second.
-    // Each program is asked once, however many games, versions and mods share it: on Android the program is a
-    // library opened in the launcher's own process, and two threads setting up the same library at once broke its
-    // lists and stopped the launcher)
-    if (waiting) {
-        waiting();  // (Loading games… in the window before the programs are started, which takes a moment itself)
-    }
+    // Load startup caches: feature lists (keyed by binary size+mtime) and ROM check results (keyed by file/folder stamp).
+    feature_cache_.load(folder_ / "features-cache.txt");
     {
-        std::vector<std::thread> listing;
-        std::atomic<size_t> done{0};
-        std::vector<size_t> asked_for;  // by slot: the slot whose program's answer it takes
+#ifdef LAUNCHER_VERSION
+        const std::string cache_version = LAUNCHER_VERSION;
+#else
+        const std::string cache_version;
+#endif
+        rom_cache_.load(folder_ / "rom-cache.txt", cache_version);
+    }
+    // Each game's list of features from its program: served from features-cache.txt on warm launches; uncached
+    // binaries are probed in a bounded worker pool (asynchronously after the window opens when interactive, or
+    // synchronously for --screenshot). Each unique binary is asked once.
+    std::vector<bool> features_pending(slots_.size(), false);
+    {
+        struct FeatureJob {
+            std::filesystem::path program;
+            std::vector<size_t> slots;
+        };
+        std::vector<FeatureJob> jobs;
+        std::map<std::filesystem::path, size_t> job_by_program;
         feature_lists_.assign(slots_.size(), std::string());
-        asked_for.assign(slots_.size(), slots_.size());
         for (size_t which = 0; which < slots_.size(); which++) {
             if (!slots_[which]->has_program()) {
                 continue;
             }
-            for (size_t earlier = 0; earlier < which && asked_for[which] == slots_.size(); earlier++) {
-                if (asked_for[earlier] == earlier && slots_[earlier]->program() == slots_[which]->program()) {
-                    asked_for[which] = earlier;
+            const std::filesystem::path program = slots_[which]->program();
+            std::string cached;
+            if (feature_cache_.find(program, cached)) {
+                feature_lists_[which] = std::move(cached);
+                continue;
+            }
+            auto it = job_by_program.find(program);
+            if (it == job_by_program.end()) {
+                job_by_program[program] = jobs.size();
+                jobs.push_back({program, {which}});
+            } else {
+                jobs[it->second].slots.push_back(which);
+            }
+            features_pending[which] = true;
+        }
+        if (!jobs.empty()) {
+            const size_t workers = std::min<size_t>(jobs.size(), std::clamp(std::thread::hardware_concurrency(), 2u, 8u));
+            if (!waiting) {
+                // Non-interactive (--screenshot): probe synchronously so all features are present on frame 1.
+                std::atomic<size_t> next{0};
+                std::vector<std::string> outputs(jobs.size());
+                std::vector<std::thread> pool;
+                pool.reserve(workers);
+                for (size_t w = 0; w < workers; w++) {
+                    pool.emplace_back([&] {
+                        for (;;) {
+                            const size_t idx = next.fetch_add(1);
+                            if (idx >= jobs.size()) {
+                                break;
+                            }
+                            outputs[idx] = GameProcess::output_of(jobs[idx].program, {"--list-features"});
+                        }
+                    });
                 }
-            }
-            if (asked_for[which] == slots_.size()) {
-                asked_for[which] = which;
-                listing.emplace_back([this, which, &done] {
-                    feature_lists_[which] = GameProcess::output_of(slots_[which]->program(), {"--list-features"});
-                    done++;
+                for (std::thread& t : pool) {
+                    t.join();
+                }
+                for (size_t i = 0; i < jobs.size(); i++) {
+                    feature_cache_.put(jobs[i].program, outputs[i]);
+                    for (size_t which : jobs[i].slots) {
+                        feature_lists_[which] = outputs[i];
+                        features_pending[which] = false;
+                    }
+                }
+                feature_cache_.save(folder_ / "features-cache.txt");
+            } else {
+                // Interactive: open the window right away and probe uncached binaries in the background.
+                features_loading_ = true;
+                features_save_pending_ = true;
+                features_thread_ = std::thread([this, jobs = std::move(jobs), workers] {
+                    std::atomic<size_t> next{0};
+                    std::vector<std::thread> pool;
+                    pool.reserve(workers);
+                    for (size_t w = 0; w < workers; w++) {
+                        pool.emplace_back([&] {
+                            for (;;) {
+                                if (stopping_) {
+                                    break;
+                                }
+                                const size_t idx = next.fetch_add(1);
+                                if (idx >= jobs.size()) {
+                                    break;
+                                }
+                                std::string out = GameProcess::output_of(jobs[idx].program, {"--list-features"});
+                                {
+                                    std::lock_guard<std::mutex> lock(mutex_);
+                                    features_ready_.push_back({jobs[idx].slots, jobs[idx].program, std::move(out)});
+                                }
+                                wake();
+                            }
+                        });
+                    }
+                    for (std::thread& t : pool) {
+                        t.join();
+                    }
+                    features_loading_ = false;
+                    wake();
                 });
-            }
-        }
-        // (the window drawn meanwhile, the main thread's: it shows at once, and a system that marks a window that
-        // stops answering (Windows' "Not responding") finds it answering)
-        while (waiting && done.load() < listing.size()) {
-            waiting();
-        }
-        for (std::thread& one : listing) {
-            one.join();
-        }
-        for (size_t which = 0; which < slots_.size(); which++) {
-            if (asked_for[which] < slots_.size() && asked_for[which] != which) {
-                feature_lists_[which] = feature_lists_[asked_for[which]];
             }
         }
     }
     start_checks_ = static_cast<int>(std::clamp(std::thread::hardware_concurrency(), 2u, 8u));
     for (size_t which = 0; which < slots_.size(); which++) {
-        if (waiting) {
-            waiting();  // (Loading games… still drawn: a collection's dozens of games take a moment here too)
-        }
         Slot& one = *slots_[which];
         one.settings.load();
         // A collection's game that had a launcher of its own: where its file was and its Display switches, from
@@ -1027,10 +1087,17 @@ App::App(SDL_Window* window, const std::function<void()>& waiting)
                 prefs_.save();
             }
         }
-        load_features(one);
+        if (!features_pending[which]) {
+            load_features(one);
+        }
         std::string remembered = one.about->game_page ? read_file(prefs_.get(one.file_section, one.about->file_key)) : std::string();
         if (!remembered.empty()) {
-            use_game_file(which, remembered, true);  // (behind the window: the launcher shows at once)
+            FileCheck cached;
+            if (rom_cache_.find(rom_cache_key(one), remembered, cached)) {
+                use_game_file(which, remembered, true, &cached);
+            } else {
+                use_game_file(which, remembered, true);  // (behind the window: games appear as checks finish)
+            }
         }
         // (a file the port knows of near the program, or in the folder the download was unpacked to, is looked for
         // once the check of a remembered one is done: frame(), which knows whether it turned out usable)
@@ -1099,10 +1166,18 @@ App::~App() {
         }
     }
     stopping_ = true;  // (a look in the folder the download was unpacked to ends after the game it is on)
+    start_free_.notify_all();
+    if (features_thread_.joinable()) {
+        features_thread_.join();
+    }
     for (auto& one : slots_) {
         if (one->checker.joinable()) {
             one->checker.join();
         }
+    }
+    rom_cache_step(true);
+    if (features_save_pending_) {
+        features_step();
     }
     if (finder_.joinable()) {
         finder_.join();
@@ -1142,14 +1217,14 @@ bool App::busy() const {
 #endif
     // (not a game that is running: the launcher behind it draws only when something happens, as when idle, so it takes
     // nothing from the game; the game's end wakes it, game_process.cpp)
-    return finding_ || beside_running_;
+    return finding_ || beside_running_ || features_loading_;
 }
 
 bool App::ready_for_keys() const {
     if (!collection_) {
         return !busy() && !any_running();
     }
-    return !finding_ && !beside_running_ &&
+    return !finding_ && !beside_running_ && !features_loading_ &&
            std::none_of(slots_.begin(), slots_.end(), [](const auto& one) { return one->checking.load(); });
 }
 
@@ -1228,7 +1303,8 @@ void App::know_filters() const {
     const std::vector<std::string> ways = orientations();
     orientation_chosen_ = std::find(ways.begin(), ways.end(), stood) != ways.end() ? stood : std::string();
     filters_known_ = true;  // (the hardware first: titled() below asks on_hardware())
-    installed_only_ = collection_ && prefs_.get("games", "installed_only") == "1" && !titled().empty();
+    const bool any_checking = std::any_of(slots_.begin(), slots_.end(), [](const auto& one) { return one->checking.load(); });
+    installed_only_ = collection_ && prefs_.get("games", "installed_only") == "1" && (any_checking || !titled().empty());
 }
 
 std::string App::hardware_chosen() const {
@@ -2020,20 +2096,35 @@ void App::use_game_file(size_t which, const std::string& path, bool starting, co
         prefs_.save();
     }
     if (checked) {
-        std::lock_guard<std::mutex> lock(mutex_);
-        one.file = *checked;
+        {
+            std::lock_guard<std::mutex> lock(mutex_);
+            one.file = *checked;
+        }
+        if (!starting && rom_cache_.put(rom_cache_key(one), path, *checked)) {
+            rom_cache_dirty_ = true;
+            rom_cache_save_at_ = SDL_GetTicks();
+        }
         return;
     }
     if (!one.about->check_on_thread && !starting) {
         one.file = one.about->check(path);
+        if (rom_cache_.put(rom_cache_key(one), path, one.file)) {
+            rom_cache_dirty_ = true;
+            rom_cache_save_at_ = SDL_GetTicks();
+        }
         return;
     }
     one.checking = true;
-    one.checker = std::thread([this, &one, path, starting] {
-        // (the launcher's start: every game's set checked behind the window, a few at once, "Loading games…" meanwhile)
+    const std::string cache_key = rom_cache_key(one);
+    one.checker = std::thread([this, &one, path, starting, cache_key] {
+        // (the launcher's start: every game's set checked behind the window, a few at once, while games appear as they finish)
         if (starting) {
             std::unique_lock<std::mutex> lock(start_gate_);
-            start_free_.wait(lock, [this] { return start_checks_ > 0; });
+            start_free_.wait(lock, [this] { return start_checks_ > 0 || stopping_; });
+            if (stopping_) {
+                one.checking = false;
+                return;
+            }
             start_checks_--;
         }
         FileCheck result = one.about->check(path);
@@ -2047,6 +2138,7 @@ void App::use_game_file(size_t which, const std::string& path, bool starting, co
         {
             std::lock_guard<std::mutex> lock(mutex_);
             one.file = result;
+            rom_cache_pending_.push_back({cache_key, path, result});
         }
         one.checking = false;
         wake();
@@ -2069,6 +2161,10 @@ void App::clear_game_file(size_t which) {
         one.file_path.clear();
         one.file = FileCheck{};
     }
+    if (rom_cache_.erase(rom_cache_key(one))) {
+        rom_cache_dirty_ = true;
+        rom_cache_save_at_ = SDL_GetTicks();
+    }
     prefs_.set(one.file_section, one.about->file_key, "");
     set_file_version(one, "");
     prefs_.save();
@@ -2089,6 +2185,10 @@ void App::adopt_file(size_t which, const std::string& path, const launcher::File
         }
         one.file_path = path;
         one.file = file;
+    }
+    if (rom_cache_.put(rom_cache_key(one), path, file)) {
+        rom_cache_dirty_ = true;
+        rom_cache_save_at_ = SDL_GetTicks();
     }
     set_file_version(one, "");
     // Remember where it is; the file itself is only ever read.
@@ -2395,7 +2495,57 @@ std::vector<bool> App::hidden_choices(const Slot& one, size_t feature) {
     return any ? hidden : std::vector<bool>{};
 }
 
-void App::load_features(Slot& one) {
+std::string App::rom_cache_key(const Slot& one) const {
+    return one.id.empty() ? std::string(one.about->file_key) : one.id;
+}
+
+void App::rom_cache_step(bool force) {
+    std::vector<RomCacheUpdate> updates;
+    {
+        std::lock_guard<std::mutex> lock(mutex_);
+        updates.swap(rom_cache_pending_);
+    }
+    if (!updates.empty()) {
+        for (const RomCacheUpdate& u : updates) {
+            if (rom_cache_.put(u.key, u.path, u.file)) {
+                rom_cache_dirty_ = true;
+                rom_cache_save_at_ = SDL_GetTicks();
+            }
+        }
+    }
+    if (!rom_cache_dirty_) {
+        return;
+    }
+    const bool any_checking = !force && std::any_of(slots_.begin(), slots_.end(), [](const auto& one) { return one->checking.load(); });
+    if (force || (!any_checking && SDL_GetTicks() - rom_cache_save_at_ >= 500)) {
+        rom_cache_.save(folder_ / "rom-cache.txt");
+        rom_cache_dirty_ = false;
+    }
+}
+
+void App::features_step() {
+    std::vector<FeatureResult> ready;
+    {
+        std::lock_guard<std::mutex> lock(mutex_);
+        ready.swap(features_ready_);
+    }
+    if (!ready.empty()) {
+        for (const FeatureResult& item : ready) {
+            feature_cache_.put(item.program, item.output);
+            for (size_t which : item.slots) {
+                load_features(*slots_[which], &item.output);
+            }
+        }
+        find_shared();
+    }
+    if (features_save_pending_ && !features_loading_) {
+        features_save_pending_ = false;
+        feature_cache_.save(folder_ / "features-cache.txt");
+        give_shared();
+    }
+}
+
+void App::load_features(Slot& one, const std::string* preloaded) {
     one.features.clear();
     one.features_error.clear();
     one.program_note.clear();
@@ -2403,10 +2553,12 @@ void App::load_features(Slot& one) {
         one.features_error = "The game program wasn't found next to the launcher.";
         return;
     }
-    // (at the start, the list made for every game at once: App::App)
+    // (at the start, the list made for every game at once: App::App, or delivered asynchronously by features_step)
     const size_t which = static_cast<size_t>(std::find_if(slots_.begin(), slots_.end(), [&](const auto& s) { return s.get() == &one; }) - slots_.begin());
     std::string list;
-    if (which < feature_lists_.size() && !feature_lists_[which].empty()) {
+    if (preloaded) {
+        list = *preloaded;
+    } else if (which < feature_lists_.size() && !feature_lists_[which].empty()) {
         list = std::move(feature_lists_[which]);
         feature_lists_[which].clear();
     } else {
@@ -2696,6 +2848,9 @@ bool App::consume(const SDL_Event& event) {
 }
 
 void App::frame() {
+    picture_loads_this_frame_ = 0;
+    features_step();
+    rom_cache_step(false);
     saved_step();
     tool_step();  // (a Tool's job for every game, whichever page shows: tools_card)
     covers_step();
@@ -4398,6 +4553,7 @@ void App::online_page(float width) {
         ImGui::PopID();
     }
     list.end();
+    lan_card(width);
     // Host a match: the game, and the host's choices for the match (the set's format...), first of what can be set
     ui::gap(24);
     layout::label("HOST A MATCH");
@@ -4587,6 +4743,35 @@ void App::you_card(float width) {
 // Join with a code: only for a match its host kept out of the lobby (the lobby's own join with their buttons), so folded
 // away at the bottom of the page; which game the code is for, asked of the service, and that game started with it
 void App::join_code_card(float width) {
+    // (an address typed: the host's answer, its game and version, as a code's lookup gives them; or none in time)
+    if (join_asked_) {
+        launcher::LanMatch match;
+        if (lan_.heard(join_host_, join_asked_, match)) {
+            join_asked_ = 0;
+            join_needs_ = -1;
+            join_said_.clear();
+            size_t which = slots_.size();
+            for (size_t n = 0; n < slots_.size(); n++) {
+                if (slots_[n]->id == match.game) {
+                    which = n;
+                }
+            }
+            const std::string title = match.title.empty() ? match.game : match.title;
+            if (!version_matches(match.version)) {
+                join_said_ = TrFormat("That match is on version {}, and you have {}: both need the same version.", {match.version, own_version()});
+            } else if (which < slots_.size() && can_play(which)) {
+                play(which, join_arguments(slots_[which]->about->online, join_host_ + ":" + std::to_string(join_port_)));
+            } else if (which < slots_.size()) {
+                join_said_ = TrFormat("That's a {} match: add your {} to join it.", {slots_[which]->name, Tr(collection_->file_name)});
+                join_needs_ = static_cast<int>(which);
+            } else {
+                join_said_ = TrFormat("That's a {} match, which your version of {} hasn't: update to play it.", {title, LAUNCHER_GAME_NAME});
+            }
+        } else if (launcher::lan_now() - join_asked_ > 3000) {
+            join_asked_ = 0;
+            join_said_ = "No match is waiting at that address. Is its host's game waiting for players, on the same version as yours?";
+        }
+    }
     if (join_lookup_.valid() && join_lookup_.wait_for(std::chrono::seconds(0)) == std::future_status::ready) {
         const launcher::CodeLookup found = join_lookup_.get();
         join_needs_ = -1;
@@ -4617,12 +4802,12 @@ void App::join_code_card(float width) {
     ui::gap(24);
     // (open when the player has a code typed, or a lookup said something)
     if (!join_code_open_ && !join_code_[0] && join_said_.empty()) {
-        if (ui::button("Have a code for an unlisted match?", Kind::Ghost, 0.0f)) {
+        if (ui::button("Have a code or an address for a match?", Kind::Ghost, 0.0f)) {
             join_code_open_ = true;
         }
         return;
     }
-    layout::label("JOIN WITH A CODE");
+    layout::label("JOIN WITH A CODE OR AN ADDRESS");
     Card join(width);
     // (its letters and digits, and dashes: it goes at the end of a URL)
     std::string code;
@@ -4631,10 +4816,18 @@ void App::join_code_card(float width) {
             code += *c;
         }
     }
-    const bool asking = join_lookup_.valid();
-    row(width, "Code", join_said_.empty() ? "Only for a match its host kept out of the lobby: the matches above join with their own button." : join_said_.c_str(), 330.0f, 36.0f,
+    // (or the host's address, on this network or one forwarded to it: 203.0.113.20, or with :PORT)
+    std::string host;
+    int port = slots_.empty() || !slots_[0]->about->online.port ? 7845 : slots_[0]->about->online.port;
+    const bool address = launcher::lan_address(join_code_, host, port);
+    const bool asking = join_lookup_.valid() || join_asked_;
+    row(width, "Code or address",
+        join_said_.empty() ? "A code, for a match its host kept out of the lobby; or the host's address, as their game shows it while it waits, "
+                             "for a match on this network that isn't listed above."
+                           : join_said_.c_str(),
+        330.0f, 36.0f,
         [&] {
-            if (ui::text_field("##join_code", join_code_, sizeof(join_code_), "The host's code", 190.0f)) {
+            if (ui::text_field("##join_code", join_code_, sizeof(join_code_), "Code or address", 190.0f)) {
                 join_said_.clear();
                 join_needs_ = -1;
             }
@@ -4647,8 +4840,15 @@ void App::join_code_card(float width) {
                         choose_game_file(static_cast<size_t>(join_needs_));
                     }
                 }
-            } else if (ui::button(asking ? "Joining…" : "Join", Kind::Secondary, 130.0f, !asking && !code.empty())) {
-                join_lookup_ = std::async(std::launch::async, [url = std::string(collection_->code_lookup) + code] { return launcher::lookup_code(url); });
+            } else if (ui::button(asking ? "Joining…" : "Join", Kind::Secondary, 130.0f, !asking && (address || !code.empty()))) {
+                if (address) {
+                    join_host_ = host;
+                    join_port_ = port;
+                    join_asked_ = launcher::lan_now();
+                    lan_.ask(host, port);
+                } else {
+                    join_lookup_ = std::async(std::launch::async, [url = std::string(collection_->code_lookup) + code] { return launcher::lookup_code(url); });
+                }
             }
         });
     join.end();
@@ -5314,6 +5514,90 @@ void App::room_card(float width, const std::vector<size_t>& playable) {
 }
 
 // The lobby's open matches for the game, fetched every few seconds while they are shown (online_every)
+void App::lan_card(float width, size_t only) {
+    const ui::Palette& p = ui::palette();
+    std::vector<launcher::LanMatch> found;
+    for (const launcher::LanMatch& match : lan_.matches()) {
+        if (only == SIZE_MAX || slots_[only]->id == match.game || (!collection_ && about_.online.game && match.game == about_.online.game)) {
+            found.push_back(match);
+        }
+    }
+    if (found.empty() && !lobby_failed_) {
+        return;
+    }
+    ui::gap(24);
+    layout::label("ON THIS NETWORK"); // (heard as the hosts say it, every second: no refresh of its own)
+    ui::text("Matches hosted on a computer on your network, joined straight to it: no internet needed.", Font::Regular, ui::size::kDetail,
+             p.secondary, width);
+    ui::gap(10);
+    const auto slot_of = [&](const launcher::LanMatch& match) {
+        if (only != SIZE_MAX) {
+            return only;
+        }
+        for (size_t which = 0; which < slots_.size(); which++) {
+            if (slots_[which]->id == match.game) {
+                return which;
+            }
+        }
+        return slots_.size();
+    };
+    bool any = false;
+    for (const launcher::LanMatch& match : found) {
+        const size_t which = slot_of(match);
+        any = any || (which < slots_.size() && can_play(which) && version_matches(match.version));
+    }
+    Card card(width, any);
+    if (found.empty()) {
+        empty_row(width, "None right now. A match hosted on this network shows here, a few seconds after.", true);
+    }
+    for (size_t n = 0; n < found.size(); n++) {
+        const launcher::LanMatch& match = found[n];
+        if (n > 0) {
+            inset_separator(width);
+        }
+        const size_t which = slot_of(match);
+        const bool have = which < slots_.size();
+        bool file = false;
+        if (have) {
+            std::lock_guard<std::mutex> lock(mutex_);
+            file = !slots_[which]->checking && slots_[which]->file.usable();
+        }
+        const bool other = !version_matches(match.version);
+        const std::string game = have ? slots_[which]->name : match.title.empty() ? match.game : match.title;
+        std::string detail = (collection_ || !have ? game + ": " : std::string()) + match.address;
+        if (!match.version.empty()) {
+            detail += TrFormat(". Version {}", {match.version});
+        }
+        if (!have) {
+            detail += TrFormat(". Not in your version of {}.", {LAUNCHER_GAME_NAME});
+        } else if (other) {
+            detail += TrFormat(" (you have {}): both need the same version to play.", {own_version()});
+        } else if (!file) {
+            detail += TrFormat(". Add your {} {} to join.", {slots_[which]->name, Tr(collection_ ? collection_->file_name : "game file")});
+        }
+        const std::string name = match.name.empty() ? std::string(Tr("A match")) : match.name;
+        ImGui::PushID(static_cast<int>(n) + 4096);
+        row(
+            width, name.c_str(), detail.c_str(), 130.0f, 36.0f,
+            [&] {
+                if (have && !file && !other) {
+                    if (ui::button("Add…", Kind::Secondary, 130.0f, !slots_[which]->checking)) {
+                        if (ui::gamepad_in_use()) {
+                            open_browser(which, false);
+                        } else {
+                            choose_game_file(which);
+                        }
+                    }
+                } else if (ui::button("Join", Kind::Primary, 130.0f, have && !other && can_play(which) && !online_elsewhere(which))) {
+                    play(which, join_arguments(slots_[which]->about->online, match.address));
+                }
+            },
+            !have || other || !file);
+        ImGui::PopID();
+    }
+    card.end();
+}
+
 void App::lobby_card(size_t which, float width, bool ready) {
     const ui::Palette& p = ui::palette();
     Slot& one = *slots_[which];
@@ -5356,6 +5640,7 @@ void App::lobby_card(size_t which, float width, bool ready) {
         ImGui::PopID();
     }
     card.end();
+    lan_card(width, which);
 }
 
 void App::game_page(float width) {
@@ -7874,6 +8159,14 @@ void App::features_page(float width) {
                          {Tr(about_.original)});
     }
     layout::heading(about_.features_name, intro.c_str(), width);
+    if (features_loading_) {
+        ui::gap(8);
+        const ImVec2 at = ImGui::GetCursorScreenPos();
+        ui::spinner(at + ImVec2(px(8), px(8)), px(6.5f), p.accent);
+        ImGui::SetCursorScreenPos(at + ImVec2(px(24), 0));
+        ui::text(Tr("Loading game features…"), Font::Regular, ui::size::kDetail, p.secondary);
+        ui::gap(6);
+    }
     if (tabbed() && collection_) {
         // (whose these are: every game's, as the Library pane's EVERY GAME box says; a game's own are in its pane)
         int game_count = 0;
@@ -8513,6 +8806,22 @@ bool App::capture(const SDL_Event& event) {
         nav_hold_ = true;
         return true;
     }
+    // The left stick pushed (an arcade stick's lever, read as it): the direction waited for is moved by it already, said
+    // so and left as it was; any other push is no input to take, said so, and the action still waits (bindings.h)
+    if (capture_gamepad_ && event.type == SDL_EVENT_GAMEPAD_AXIS_MOTION) {
+        const int answer = recomp::LeftStickAnswer(event.gaxis, bind_table(), capture_action_);
+        if (answer > 0) {
+            bind_note_ = std::string(Tr("The left stick moves this direction already: nothing to set.")) + " " +
+                         Tr("To make a lever the d-pad, use Set up buttons above.");
+            capture_action_ = -1;
+            nav_hold_ = true;
+            return true;
+        }
+        if (answer < 0) {
+            bind_note_ = Tr("The left stick always works as the directions and can't be given to an action: press a button.");
+            return true;
+        }
+    }
     if (capture_gamepad_ && event.type == SDL_EVENT_GAMEPAD_AXIS_MOTION && event.gaxis.value > recomp::kTriggerPressed &&
         (event.gaxis.axis == SDL_GAMEPAD_AXIS_LEFT_TRIGGER || event.gaxis.axis == SDL_GAMEPAD_AXIS_RIGHT_TRIGGER)) {
         bind(bind_player_, true, capture_action_, SDL_SCANCODE_UNKNOWN, {-1, event.gaxis.axis});
@@ -8831,6 +9140,7 @@ void App::controllers_page(float width) {
                         if (ui::key_chip(gamepad ? "##pad" : "##key", label.c_str(), waiting, kChip, rect)) {
                             capture_action_ = action;
                             capture_gamepad_ = gamepad != 0;
+                            bind_note_.clear();
                         }
                     }
                 });
@@ -8838,6 +9148,10 @@ void App::controllers_page(float width) {
             }
             buttons.end();
             ui::gap(8);
+            if (!bind_note_.empty()) {
+                ui::text(bind_note_.c_str(), Font::Regular, ui::size::kDetail, p.text, width);
+                ui::gap(8);
+            }
             ui::text(kKeys ? "While a button waits: Esc leaves it as it was, Backspace leaves it with nothing. Giving a key or a button that is in use "
                              "swaps the two. Clear keyboard leaves every key of this player's Not set. A gamepad's left stick always works as the "
                              "directions."
@@ -9351,6 +9665,16 @@ SDL_Texture* App::tile_picture(size_t which, int& w, int& h) {
         // (the same file shown another way, after Pictures changed: made again too)
         const bool whole = title || (cover_pictures() && !cover);
         if (best != picture.path || best_time != picture.time || whole != picture.whole || cover != picture.cover) {
+            if (!best.empty() && interactive_ && picture_loads_this_frame_ >= 4) {
+                picture.looked = 0;  // (budgeted: try again on the next frame so the grid stays smooth)
+                ui::request_frames(2);
+                w = picture.w;
+                h = picture.h;
+                return picture.texture;
+            }
+            if (!best.empty()) {
+                picture_loads_this_frame_++;
+            }
             if (picture.texture) {
                 SDL_DestroyTexture(picture.texture);
                 picture.texture = nullptr;
@@ -9923,21 +10247,19 @@ void App::library_grid(float width) {
         }
         ImGui::SetCursorScreenPos(ImVec2(start.x, start.y + line_y + px(6)));
     }
-    // (the launcher's start: its games' sets still being checked, behind the window)
-    if (loading_games_) {
-        if (std::any_of(slots_.begin(), slots_.end(), [](const auto& one) { return one->checking.load(); })) {
-            ui::gap(40);
-            const ImVec2 at = ImGui::GetCursorScreenPos();
-            ui::spinner(at + ImVec2(px(10), px(10)), px(8), p.accent);
-            ImGui::SetCursorScreenPos(at + ImVec2(px(30), 0));
-            ui::text(Tr("Loading games…"), Font::Semibold, ui::size::kBody, p.secondary);
-            return;
-        }
-        loading_games_ = false;
+    // Games appear immediately while any uncached ROM sets finish checking in the background.
+    const bool any_checking = std::any_of(slots_.begin(), slots_.end(), [](const auto& one) { return one->checking.load(); });
+    if (any_checking) {
+        ui::gap(6);
+        const ImVec2 at = ImGui::GetCursorScreenPos();
+        ui::spinner(at + ImVec2(px(8), px(8)), px(6.5f), p.accent);
+        ImGui::SetCursorScreenPos(at + ImVec2(px(24), 0));
+        ui::text(Tr("Checking games…"), Font::Regular, ui::size::kDetail, p.secondary);
+        ui::gap(6);
     }
     // (no game set up yet: the way to find them, over every game the collection has, dimmed, so a new player sees
     // what is in it; each tile's pane has its own Choose ROM set…)
-    if (collection_ && titled().empty()) {
+    if (collection_ && !any_checking && titled().empty()) {
         ui::gap(8);
         find_card(std::min(width, px(kContentMaxWidth)));
         ui::gap(16);
@@ -9974,7 +10296,9 @@ void App::library_grid(float width) {
         }
     }
     if (games.empty()) {
-        find_card(width);
+        if (!any_checking) {
+            find_card(width);
+        }
         return;
     }
     // (the series, or Other, Has mods, and what is typed: the games that are all of them; a folded tile is kept for
@@ -10079,6 +10403,8 @@ void App::library_grid(float width) {
         const float name_size = tiny ? 14.0f : 18.0f;
         const float tile_h = picture_h + (tiny ? px(50) : px(78));
         const ImVec2 origin = ImGui::GetCursorScreenPos() + ImVec2(px(4), px(4));
+        const float grid_top = ImGui::GetWindowPos().y;
+        const float grid_bottom = grid_top + ImGui::GetWindowHeight();
         ImDrawList* draw = ImGui::GetWindowDrawList();
         for (size_t k = 0; k < games.size(); k++) {
             const size_t which = games[k];
@@ -10140,6 +10466,10 @@ void App::library_grid(float width) {
                 ImGui::SetMouseCursor(ImGuiMouseCursor_Hand);
             }
             ImGui::PopID();
+            // Skip cover decoding and drawing for tiles scrolled outside the viewport (with a 1-row margin).
+            if (at.y + tile_h < grid_top - tile_h || at.y > grid_bottom + tile_h) {
+                continue;
+            }
             const bool picked = picked_game_ == which;
             draw->AddRectFilled(at, at + ImVec2(tile_w, tile_h), hovered ? p.control : p.surface, px(12));
             // (its picture, or its name on a plain ground)
