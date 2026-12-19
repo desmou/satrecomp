@@ -230,6 +230,12 @@ void Menu::Configure(bool withStates) {
         }
     }
     m_commands.clear();
+    // Set up buttons (frontend_sdl.cpp, recomp-common's button_panel.h)
+    config.commands.push_back({"Game", "Set up buttons",
+                               "A picture of a Saturn pad's buttons: press the button on your own stick or pad you want for "
+                               "each one as it lights up, so the buttons are set by where they are, whatever they are called "
+                               "or labelled. Then try them; Start keeps them. Kept as the launcher's Controllers page keeps them."});
+    m_commands.push_back(Action::ButtonSetup);
     if (touchEditable) {
         // The touch pad's layout editor, on the Controls page beside the Touch controls setting
         config.commands.push_back({"Controls", "Edit touch layout",

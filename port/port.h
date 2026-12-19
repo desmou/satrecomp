@@ -139,6 +139,7 @@ struct Port {
     void MenuAct(Menu::Action action);
     bool editTouch = false; // the player chose the menu's Edit touch layout (the frontend starts it)
     bool crtPictureAsked = false; // the player chose the menu's CRT picture (the frontend shows its test grid)
+    bool buttonSetupAsked = false; // the player chose the menu's Set up buttons (the frontend opens it over the menu)
     // The picture as the Saturn sends it now, for the frames' pace and an arcade monitor (frontend_sdl.cpp): its
     // columns at low resolution (320 or 352: a high-resolution picture's halved), and the rate of its frames: with
     // `progressive`, of a frame of 263 lines (a CRT's mode is made at it, interlaced or not), else as they come now

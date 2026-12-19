@@ -60,11 +60,20 @@ bool is_disc_image(const std::string& ext) {
 
 // The Saturn disc header (the first 256 bytes of the first sector), read as the game reads the disc
 // (port/disc_image.cpp: a .cue and its .bin files, an .iso or a .chd)
-bool read_disc_header(const std::string& image, char header[256]) {
+bool read_disc_header(const std::string& image, char header[256], bool* has_audio = nullptr) {
     port::DiscImage disc;  // read only, always
     uint8_t sector[2048];
     if (!disc.Open(image) || !disc.ReadUserData(150, sector) || std::memcmp(sector, "SEGA SEGASATURN ", 16) != 0) {
         return false;
+    }
+    if (has_audio) {
+        *has_audio = false;
+        for (const port::DiscImage::Track& t : disc.Tracks()) {
+            if (t.audio) {
+                *has_audio = true;
+                break;
+            }
+        }
     }
     std::memcpy(header, sector, 256);
     return true;
@@ -141,7 +150,8 @@ launcher::FileCheck check_disc(const std::string& path) {
         return check;
     }
     char header[256];
-    if (!read_disc_header(path, header)) {
+    bool has_audio = false;
+    if (!read_disc_header(path, header, &has_audio)) {
         check.result = Result::NotUsable;
         check.message = "This isn't a Sega Saturn disc.";
         return check;
@@ -161,6 +171,9 @@ launcher::FileCheck check_disc(const std::string& path) {
     } else {
         check.result = Result::Good;
         check.message = LAUNCHER_DISC_NAME ", verified.";
+    }
+    if (check.result != Result::NotUsable && !has_audio) {
+        check.message += " (No audio tracks in this disc image: there will be no CD music.)";
     }
     if (check.result != Result::NotUsable && std::strlen(LAUNCHER_EXTRA_DISC_PRODUCT) > 0) {
         check.message += find_extra_disc(path).empty()
