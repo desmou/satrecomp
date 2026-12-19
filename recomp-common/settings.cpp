@@ -210,13 +210,20 @@ Ini::Ini(const std::string &path)
 
 void Ini::load() {
     lines_.clear();
+    values_.clear();
     std::ifstream file(path_, std::ios::binary);
-    std::string line;
+    std::string line, current;
     while (std::getline(file, line)) {
         if (!line.empty() && line.back() == '\r') {
             line.pop_back();
         }
         lines_.push_back(line);
+        std::string name, k, v;
+        if (SectionLine(line, name)) {
+            current = std::move(name);
+        } else if (KeyLine(line, k, v)) {
+            values_[current].try_emplace(std::move(k), std::move(v));
+        }
     }
 }
 
@@ -233,32 +240,23 @@ bool Ini::save() const {
 }
 
 std::string Ini::get(const std::string &section, const std::string &key) const {
-    std::string current;
-    for (const std::string &line : lines_) {
-        std::string name, k, v;
-        if (SectionLine(line, name)) {
-            current = name;
-        } else if (current == section && KeyLine(line, k, v) && k == key) {
-            return v;
+    if (const auto s = values_.find(section); s != values_.end()) {
+        if (const auto k = s->second.find(key); k != s->second.end()) {
+            return k->second;
         }
     }
     return "";
 }
 
 bool Ini::has(const std::string &section, const std::string &key) const {
-    std::string current;
-    for (const std::string &line : lines_) {
-        std::string name, k, v;
-        if (SectionLine(line, name)) {
-            current = name;
-        } else if (current == section && KeyLine(line, k, v) && k == key) {
-            return true;
-        }
+    if (const auto s = values_.find(section); s != values_.end()) {
+        return s->second.find(key) != s->second.end();
     }
     return false;
 }
 
 void Ini::set(const std::string &section, const std::string &key, const std::string &value) {
+    values_[section][key] = value;
     std::string current;
     size_t sectionEnd = std::string::npos; // where to put a new key of a section that is there
     for (size_t i = 0; i < lines_.size(); i++) {

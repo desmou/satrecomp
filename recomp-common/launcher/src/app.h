@@ -185,6 +185,8 @@ private:
         std::string orientation;         // (launcher::CollectionGame's: "Tate", "Yoko" or "", for the screen choice)
         std::string mod_of;              // the id of the game it is a mod or a version of (launcher::CollectionGame::mod_of,
                                          // version_of), or ""
+        size_t base_index = std::string::npos;  // cached index of mod_of's base game (npos: not a mod)
+        std::vector<size_t> mod_children;       // slots whose base_index is this slot, in order_ order
         bool version = false;            // mod_of names the game it is a version of (version_of), not a mod's
         std::string mod_author, mod_url; // (launcher::CollectionGame's: a mod's maker and page, or "")
         std::string exe;                 // its program, beside the launcher
@@ -225,6 +227,7 @@ private:
         bool has_program() const;
         mutable bool program_here = false;
         mutable std::chrono::steady_clock::time_point program_looked{};
+        static std::chrono::steady_clock::time_point program_now;
     };
     // A feature more than one of a collection's games has, set for all of them at once
     struct Shared {
