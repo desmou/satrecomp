@@ -19,6 +19,7 @@
 
 #include <filesystem>
 #include <string>
+#include <unordered_map>
 #include <vector>
 
 namespace recomp {
@@ -44,6 +45,7 @@ public:
 private:
     std::filesystem::path path_;
     std::vector<std::string> lines_;
+    std::unordered_map<std::string, std::unordered_map<std::string, std::string>> values_;
 };
 
 enum : unsigned {

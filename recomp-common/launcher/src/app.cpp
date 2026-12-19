@@ -858,8 +858,10 @@ std::filesystem::path App::Slot::program() const {
     return program_path(exe);
 }
 
+std::chrono::steady_clock::time_point App::Slot::program_now{};
+
 bool App::Slot::has_program() const {
-    const auto now = std::chrono::steady_clock::now();
+    const auto now = program_now != std::chrono::steady_clock::time_point{} ? program_now : std::chrono::steady_clock::now();
     if (program_looked == std::chrono::steady_clock::time_point{} || now - program_looked > std::chrono::seconds(2)) {
         std::error_code error;
         program_here = std::filesystem::exists(program(), error);
@@ -937,10 +939,17 @@ App::App(SDL_Window* window, const std::function<void()>& waiting)
     }
     // (a mod is in the series of the game it is a mod of: its row is under that game's)
     for (auto& slot : slots_) {
-        for (const auto& game : slots_) {
-            if (!slot->mod_of.empty() && game->id == slot->mod_of) {
+        if (slot->mod_of.empty()) {
+            continue;
+        }
+        for (size_t j = 0; j < slots_.size(); j++) {
+            const auto& game = slots_[j];
+            if (game->id == slot->mod_of) {
                 slot->series = game->series;
                 slot->genre = game->genre;
+                if (game->mod_of.empty() && slot->base_index == std::string::npos) {
+                    slot->base_index = j;
+                }
             }
         }
     }
@@ -1544,6 +1553,15 @@ void App::group_order() {
             if (parent(mod) == static_cast<long>(which)) {
                 order_.push_back(mod);
             }
+        }
+    }
+    for (auto& slot : slots_) {
+        slot->mod_children.clear();
+    }
+    for (size_t one : order_) {
+        const size_t base = slots_[one]->base_index;
+        if (base != std::string::npos) {
+            slots_[base]->mod_children.push_back(one);
         }
     }
 }
@@ -2848,6 +2866,7 @@ bool App::consume(const SDL_Event& event) {
 }
 
 void App::frame() {
+    Slot::program_now = std::chrono::steady_clock::now();
     picture_loads_this_frame_ = 0;
     features_step();
     rom_cache_step(false);
@@ -9786,19 +9805,13 @@ void App::library_links(float width) {
 
 // The game a mod is a mod of, whether or not that game is set up (mod_parent() is of the games that are); npos: not a mod
 size_t App::mod_base(size_t which) const {
-    const std::string& of = slots_[which]->mod_of;
-    for (size_t one = 0; !of.empty() && one < slots_.size(); one++) {
-        if (slots_[one]->id == of && slots_[one]->mod_of.empty()) {
-            return one;
-        }
-    }
-    return std::string::npos;
+    return slots_[which]->base_index;
 }
 
 std::vector<size_t> App::mods_in_library(size_t which) const {
     std::vector<size_t> list;
-    for (size_t one : order_) {
-        if (mod_base(one) == which && shown(one)) {
+    for (size_t one : slots_[which]->mod_children) {
+        if (shown(one)) {
             list.push_back(one);
         }
     }
@@ -10408,18 +10421,9 @@ void App::library_grid(float width) {
         ImDrawList* draw = ImGui::GetWindowDrawList();
         for (size_t k = 0; k < games.size(); k++) {
             const size_t which = games[k];
-            // (`which` the tile's game; `chosen` what it plays: the game, or the version or mod chosen in its pane)
-            const size_t chosen = fold ? tile_choice(which) : which;
-            const Slot& game = *slots_[which];
-            Slot& one = *slots_[chosen];
             const int col = static_cast<int>(k) % columns, row_at = static_cast<int>(k) / columns;
             const ImVec2 at = origin + ImVec2(col * (tile_w + gap), row_at * (tile_h + gap));
-            FileCheck file;
-            {
-                std::lock_guard<std::mutex> lock(mutex_);
-                file = one.file;
-            }
-            const bool usable = !one.checking && !one.file_path.empty() && file.usable();
+            const bool visible = at.y + tile_h >= grid_top && at.y <= grid_bottom;
             ImGui::SetCursorScreenPos(at);
             ImGui::PushID(static_cast<int>(which));
             ImGui::PushStyleColor(ImGuiCol_NavCursor, IM_COL32(0, 0, 0, 0));  // (the one ring is ours, drawn below)
@@ -10440,14 +10444,34 @@ void App::library_grid(float width) {
             if (by_nav) {
                 picked_game_ = which;  // (a gamepad's A, or Enter: into the pane, onto Play, for the game's switches too)
                 focus_pane_ = true;
-            } else if (pressed) {
+            }
+            if (!visible) {
+                ImGui::PopID();
+                // Preload covers one row outside the viewport without emitting clipped geometry.
+                if (at.y + tile_h >= grid_top - tile_h && at.y <= grid_bottom + tile_h) {
+                    int pw = 0, ph = 0;
+                    tile_picture(fold ? tile_choice(which) : which, pw, ph);
+                }
+                continue;
+            }
+            // (`which` the tile's game; `chosen` what it plays: the game, or the version or mod chosen in its pane)
+            const size_t chosen = fold ? tile_choice(which) : which;
+            const Slot& game = *slots_[which];
+            Slot& one = *slots_[chosen];
+            FileCheck file;
+            {
+                std::lock_guard<std::mutex> lock(mutex_);
+                file = one.file;
+            }
+            const bool usable = !one.checking && !one.file_path.empty() && file.usable();
+            if (pressed && !by_nav) {
                 if (picked_game_ == which && usable && !one.game.running()) {
                     play(chosen);  // (a second press on the one chosen plays it)
                 } else {
                     picked_game_ = which;
                 }
             }
-            if (ImGui::IsItemHovered() && ImGui::IsMouseDoubleClicked(ImGuiMouseButton_Left) && usable && !one.game.running()) {
+            if (hovered && ImGui::IsMouseDoubleClicked(ImGuiMouseButton_Left) && usable && !one.game.running()) {
                 play(chosen);
             }
             // (the star at the picture's top right: a press makes the game a favourite, or no longer one; the mouse's
@@ -10466,10 +10490,6 @@ void App::library_grid(float width) {
                 ImGui::SetMouseCursor(ImGuiMouseCursor_Hand);
             }
             ImGui::PopID();
-            // Skip cover decoding and drawing for tiles scrolled outside the viewport (with a 1-row margin).
-            if (at.y + tile_h < grid_top - tile_h || at.y > grid_bottom + tile_h) {
-                continue;
-            }
             const bool picked = picked_game_ == which;
             draw->AddRectFilled(at, at + ImVec2(tile_w, tile_h), hovered ? p.control : p.surface, px(12));
             // (its picture, or its name on a plain ground)
