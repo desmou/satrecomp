@@ -73,6 +73,10 @@ bool prepare_folders(bool ask);
 // collection's dozens took half a minute, with no window until they were done)
 void draw_loading_screen();
 
+// The player's UI scale multiplier from launcher.ini ([launcher] ui_scale; 1.0 when unset or unknown), read before
+// App is constructed so the loading screen uses it too.
+float saved_ui_scale();
+
 // A title picture's pixel's width over its height (the folder's side-art.txt; 1 when it does not say)
 double title_aspect(const std::filesystem::path& picture);
 
@@ -115,6 +119,9 @@ public:
     // alone. Opened from the top bar, the Start up card ([launcher] big_picture) or --big-picture; Esc leaves it.
     void open_big_picture();
     bool in_big_picture() const { return big_picture_.on; }
+    // Text and UI scale multiplier chosen on the Settings page ([launcher] ui_scale); main.cpp multiplies the
+    // display's content scale by it before each frame so changes apply immediately.
+    float ui_scale() const { return ui_scale_; }
 
 private:
     // Big Picture's: what is shown and how it is moved through
@@ -611,6 +618,7 @@ private:
     static std::filesystem::path replay_video(const std::filesystem::path& replay);
     void export_button(const SavedReplay& one, bool running);
     std::map<std::filesystem::path, SDL_Texture*> scene_pictures_;  // (nullptr: can't be read)
+    void ui_scale_card(float width);
     void language_card(float width);
     // Start up (startup.h): open with the computer, full screen, straight into a game; the computer restarted or shut
     // down from the games' menu and from here
@@ -733,6 +741,7 @@ private:
     std::string covers_note_;  // (under mutex_: how the last fetch ended, or why it stopped)
     std::filesystem::path folder_;          // the player's (a collection's: its own, with its launcher.ini)
     recomp::Ini prefs_;     // launcher.ini: where each game's file is, the Display switches
+    float ui_scale_ = 1.0f;  // [launcher] ui_scale multiplier (0.75 .. 3.0)
     std::filesystem::path program_folder_;  // the launcher's
     std::vector<std::unique_ptr<Slot>> slots_;
     std::vector<size_t> order_;  // slots_, in the player's order (load_order)
