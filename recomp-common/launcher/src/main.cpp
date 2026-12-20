@@ -415,7 +415,7 @@ int main(int argc, char** argv) {
     ImGui_ImplSDL3_SetGamepadMode(ImGui_ImplSDL3_GamepadMode_AutoAll);
 
     ui::set_dark(system_dark());
-    ui::apply_style(content_scale(window));
+    ui::apply_style(content_scale(window) * saved_ui_scale());
     // The window shown before the games' programs are asked for their features (App::App), with "Loading games…"
     // drawn while they answer: a collection's dozens of programs took half a minute on Windows, where each one's first
     // start is scanned, and the window was not there until they were done. (Pictures: nothing shown, nothing drawn.)
@@ -509,16 +509,7 @@ int main(int argc, char** argv) {
             }
             if (event.type == SDL_EVENT_SYSTEM_THEME_CHANGED) {
                 ui::set_dark(system_dark());
-                ui::apply_style(content_scale(window));
-            }
-            // (the launcher on another display, with another scale setting: drawn as that display asks)
-            if ((event.type == SDL_EVENT_WINDOW_DISPLAY_CHANGED || event.type == SDL_EVENT_WINDOW_PIXEL_SIZE_CHANGED) &&
-                event.window.windowID == SDL_GetWindowID(window)) {
-                const float asked = content_scale(window);
-                if (asked != ui::scale()) {
-                    ui::apply_style(asked);
-                    ui::load_fonts();
-                }
+                ui::apply_style(content_scale(window) * app.ui_scale());
             }
             ui::request_frames(3);
         }
@@ -526,6 +517,15 @@ int main(int argc, char** argv) {
             app.minimized();
             SDL_Delay(50);
             continue;
+        }
+        // (display scale or the player's Text and UI scale setting changed: re-apply before ImGui::NewFrame so it takes effect immediately)
+        {
+            const float asked = content_scale(window) * app.ui_scale();
+            if (std::fabs(asked - ui::scale()) > 0.001f) {
+                ui::apply_style(asked);
+                ui::load_fonts();
+                ui::request_frames(3);
+            }
         }
         // (while a key or a button is being chosen for an action, it is not also a press of what the ring is on)
         io.ConfigFlags = app.navigation_paused() ? io.ConfigFlags & ~navigation : io.ConfigFlags | navigation;
