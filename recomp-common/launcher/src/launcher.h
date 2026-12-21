@@ -84,6 +84,16 @@ struct FolderChoice {
     const char *title;
     const char *detail;   // what it is for (shown while none is chosen)
     const char *argument; // "--soundtrack"
+    // Optional: a button that makes the folder from a file of the player's (a soundtrack from the game's CD, say). It
+    // asks for the file (`make_filter`), then starts the game unseen as Play does with `make_argument FILE FOLDER` after
+    // its arguments, FOLDER being `make_folder` in the game's folder; the row shows each line the game writes as it
+    // works, and once it ends with 0 the folder is the row's choice (else the row says its last line: why not). Its
+    // output is kept in the game's logs/make.log. Not on Android. nullptr: no button.
+    const char *make_button = nullptr;   // "From a Neo Geo CD…"
+    const char *make_argument = nullptr; // "--soundtrack-from-disc"
+    const char *make_folder = nullptr;   // "Neo Geo CD soundtrack"
+    SDL_DialogFileFilter make_filter = {"File", "*"};
+    const char *make_detail = nullptr;   // what it makes it from (the row's words while no folder is chosen, after `detail`)
 };
 
 // Online play: two players, each on their own machine, one hosting and the other joining it. The game page gets an
@@ -248,6 +258,10 @@ struct Description {
     const char *file_heading = "GAME FILE";   // over its card
     const char *file_intro = "";              // the Game page's first lines
     const char *file_empty = "";              // in the card while none is chosen
+    // Optional descriptions assembled from names and paths. Resolve them when shown, after any language change.
+    std::function<std::string()> file_intro_text, file_empty_text;
+    std::string fileIntro() const { return file_intro_text ? file_intro_text() : file_intro; }
+    std::string fileEmpty() const { return file_empty_text ? file_empty_text() : file_empty; }
     const char *file_not_set_up = "";         // what --play says when none is chosen
     SDL_DialogFileFilter file_filter = {"Game file", "*"};
     const char *file_key = "file";            // its key in launcher.ini, under [game]

@@ -42,6 +42,6 @@ check "files of another project's are only the ones the notices list" "$(grep_fi
 check "port/decoders/ holds only what the notices list" "$(grep '^port/decoders/' "$LIST" | while read -r f; do grep -qF "\`$f\`" THIRD_PARTY_NOTICES.md || echo "$f"; done)"
 # (recomp-common/lzma/ is the LZMA SDK as Igor Pavlov publishes it, public domain, no SPDX line; Compiler.h only
 # mentions a Windows address-like version string)
-check "every source file has a license line" "$(grep -E '\.(h|c|cpp|inc|frag|vert|py|sh|mk|cmake|cfg)$|CMakeLists\.txt$|(^|/)Makefile$' "$LIST" | grep -v -e '^port/decoders/' -e '^recomp-common/lzma/' | tr '\n' '\0' | xargs -0 grep -LE 'SPDX-License-Identifier: (GPL-3\.0-(only|or-later)|MIT)' 2>/dev/null || true)"
+check "every source file has a license line" "$(grep -E '\.(h|c|cpp|inc|frag|vert|py|sh|mk|cmake|cfg)$|CMakeLists\.txt$|(^|/)Makefile$' "$LIST" | grep -v -e '^port/decoders/' -e '^recomp-common/lzma/' | tr '\n' '\0' | xargs -0 grep -LE 'SPDX-License-Identifier: (GPL-3\.0-(only|or-later)|MIT|OFL-1\.1)' 2>/dev/null || true)"
 [ "$fail" = 0 ] || { echo "audit failed"; exit 1; }
 echo "audit passed ($(wc -l < "$LIST" | tr -d ' ') files)"

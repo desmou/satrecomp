@@ -89,6 +89,9 @@ struct MenuFeature {
     // choice shown as one, or not (any of them: a list of stages may have none that means off), and a row under it goes
     // through the favourites alone
     bool favourites = false;
+    // A choice drawn as a slider (settings.h's kFeatureSlider): the first choice at its right end, Left goes on to the
+    // later ones and Right back, stopping at the ends
+    bool slider = false;
 };
 
 // Something the game can do when asked: Chosen::Command with its place in MenuConfig::commands.
