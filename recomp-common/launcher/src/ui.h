@@ -98,6 +98,11 @@ bool link(const char* id, const char* label, float size = size::kDetail);
 
 bool button(const char* label, Kind kind, float width = 0.0f, bool enabled = true, float height = 36.0f);
 bool toggle(const char* id, bool value);
+// A slider from `lo` to `hi` in steps of `step`, `width` wide with `label` (else the value as a percentage) at its right; dragged with
+// the mouse, or Left and Right (a gamepad's too) while the ring is on it. True when `value` changed.
+bool slider(const char* id, int& value, int lo, int hi, int step, float width, const char* label = nullptr);
+// Whether the item is one that takes Left and Right for itself (a slider with the ring on it), not to leave the page
+bool takes_arrows(ImGuiID id);
 // A box to tick, as tall as a button, with its words after it, all of it pressed as one; `ink`: the colour of both
 bool check_box(const char* id, const char* label, bool value, ImU32 ink);
 float check_box_width(const char* label);

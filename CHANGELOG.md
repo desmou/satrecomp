@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- **Saves and settings from before are back**: a launcher update in December kept each game's things in a new folder and
+  began with an empty one, leaving the old folder unused. The old folder is now moved in, and where the game has been
+  played since, the two are joined: nothing is written over, and a file both have is kept in `earlier/`.
 - **Online play with rollback** (docs/FEATURES.md#online-play): two players, each on their own computer, host and join
   from the launcher's Online page (a match's code, the lobby, an invitation or an address), as in cps2recomp. Both
   games start from the beginning with the host's saves and match settings; the router is asked for a forward, and a

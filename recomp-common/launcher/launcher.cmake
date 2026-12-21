@@ -74,7 +74,12 @@ FetchContent_Declare(stb
         https://codeload.github.com/nothings/stb/tar.gz/21866938dc8288aec83f31bb02e655a0d3847cd7
     URL_HASH SHA256=53acae7521c3456309e5ca44a738819040e2c458b1a8e808d2950abbea5e146c
     DOWNLOAD_EXTRACT_TIMESTAMP ON)
-FetchContent_MakeAvailable(imgui inter stb)
+# Hangul for both weights, including when the language picker is opened in English.
+FetchContent_Declare(gowun
+    URL https://raw.githubusercontent.com/google/fonts/ba5b6e57f9ba58c9/ofl/gowundodum/GowunDodum-Regular.ttf
+    URL_HASH SHA256=a6e457933227483a11758fd0947bc74422a106d46f0bf057fdaa5af94a30067d
+    DOWNLOAD_NO_EXTRACT TRUE)
+FetchContent_MakeAvailable(imgui inter stb gowun)
 
 add_library(launcher_imgui STATIC
     ${imgui_SOURCE_DIR}/imgui.cpp
@@ -94,9 +99,10 @@ add_custom_command(OUTPUT "${LAUNCHER_FONTS}"
     COMMAND "${CMAKE_COMMAND}" -DOUT=${LAUNCHER_FONTS}
             -DREGULAR=${inter_SOURCE_DIR}/extras/ttf/Inter-Regular.ttf
             -DSEMIBOLD=${inter_SOURCE_DIR}/extras/ttf/Inter-SemiBold.ttf
+            -DKOREAN=${gowun_SOURCE_DIR}/GowunDodum-Regular.ttf
             -DFLAGS=${RECOMP_LAUNCHER_DIR}/flags.png
             -P "${RECOMP_LAUNCHER_DIR}/embed_fonts.cmake"
-    DEPENDS "${RECOMP_LAUNCHER_DIR}/embed_fonts.cmake" "${RECOMP_LAUNCHER_DIR}/flags.png"
+    DEPENDS "${gowun_SOURCE_DIR}/GowunDodum-Regular.ttf" "${RECOMP_LAUNCHER_DIR}/embed_fonts.cmake" "${RECOMP_LAUNCHER_DIR}/flags.png"
     VERBATIM)
 
 # (Android: a library, which the app's activity loads and calls the main of; it starts each game's activity, whose

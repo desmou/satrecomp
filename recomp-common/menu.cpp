@@ -368,6 +368,9 @@ std::string Menu::Step(size_t feature, int direction) {
         const int choices = static_cast<int>(f.choices.size());
         const int now = std::clamp(value, 0, choices - 1);
         to = now;
+        if (f.slider) { // (a slider: Left to the later choices, Right back to the first, no further than the ends)
+            to = std::clamp(now + (direction < 0 ? 1 : -1), 0, choices - 1);
+        } else
         do { // (around, to the next one offered)
             to = ((to + (direction < 0 ? -1 : 1)) % choices + choices) % choices;
         } while (to != now && to != 0 && m_config.offered && !m_config.offered(feature, to));
@@ -505,7 +508,11 @@ Menu::Chosen Menu::RowButtons(unsigned pressed) {
             const int now = std::clamp(value, 0, choices - 1);
             auto offered = [&](int choice) { return choice == 0 || choice == now || !m_config.offered || m_config.offered(row.index, choice); };
             int to = now;
-            if (press) {
+            if (feature.slider) {
+                // (a slider: Right toward its right end, the first choice, Left toward the last; stopping at the ends, and
+                // Confirm leaves it as it is)
+                to = press ? now : std::clamp(now - step, 0, choices - 1);
+            } else if (press) {
                 // (around, to the next one offered: off at the latest)
                 do {
                     to = (to + 1) % choices;
@@ -1324,7 +1331,7 @@ Menu::Chosen Menu::ButtonsTabbed(unsigned pressed) {
 }
 
 namespace {
-    enum { kHitBar, kHitTab, kHitTabPrev, kHitTabNext, kHitRow, kHitPrev, kHitNext, kHitChoice, kHitList, kHitSlotPrev, kHitSlotNext };
+    enum { kHitBar, kHitTab, kHitTabPrev, kHitTabNext, kHitRow, kHitPrev, kHitNext, kHitChoice, kHitList, kHitSlotPrev, kHitSlotNext, kHitSlider };
 } // namespace
 
 Menu::Chosen Menu::MouseTabbed(MenuMouse what, float x, float y) {
@@ -1406,6 +1413,26 @@ Menu::Chosen Menu::MouseTabbed(MenuMouse what, float x, float y) {
         }
         m_note.clear();
         return over->what == kHitRow ? RowButtons(kMenuConfirm) : RowButtons(over->what == kHitPrev ? kMenuLeft : kMenuRight);
+    case kHitSlider: {
+        // A slider's track: the row chosen, and a click puts the knob there (its right end the first choice)
+        if (over->index >= static_cast<int>(m_rows.size())) {
+            return {};
+        }
+        m_zone = kZoneRows;
+        m_selected = over->index;
+        const Row &row = m_rows[static_cast<size_t>(m_selected)];
+        if (!click || row.kind != kRowFeature || !m_config.setValue) {
+            return {};
+        }
+        m_note.clear();
+        const int last = static_cast<int>(m_config.features[row.index].choices.size()) - 1;
+        if (last < 0) {
+            return {};
+        }
+        const float along = over->w > 0 ? std::clamp((x - over->x) / over->w, 0.0f, 1.0f) : 1.0f;
+        m_config.setValue(row.index, std::clamp(static_cast<int>(std::lround((1.0f - along) * static_cast<float>(last))), 0, last));
+        return {};
+    }
     case kHitChoice: {
         if (!click || m_rows.empty()) {
             return {};
@@ -1904,25 +1931,47 @@ void Menu::DrawTabbed(uint32_t *pixels, int width, int height) const {
                     }
                 }
                 const bool arrows = (!crt || focused) && !fixed;
-                const bool overflows = type.Width(fullSaid, look.dot) > maxValW;
-                const float inner = overflows ? std::max(maxValW, boxWidth) : std::max(vw, boxWidth);
-                // (the CRT look's arrows only on the row chosen: the others' values at the edge, as a switch's are)
-                const float nextX = right - arrowWidth, valueX = arrows ? nextX - (crt ? 4 * u : 10 * u) - inner : right - inner;
-                const float prevX = valueX - (crt ? 4 * u : 10 * u) - arrowWidth;
-                if (focused && overflows) {
-                    type.DrawMarquee(valueX, ty, inner, look.dot, valueInk, fullSaid, scrollElapsed);
+                const MenuFeature *slid = isFeature && !crt && !fixed && m_config.features[row.index].slider && !m_config.features[row.index].choices.empty() && m_config.value
+                                              ? &m_config.features[row.index] : nullptr;
+                if (slid) {
+                    // A slider: the track, filled up to the knob, with the value before it
+                    const int count = static_cast<int>(slid->choices.size());
+                    const int now = std::clamp(m_config.value(row.index), 0, count - 1);
+                    const float fill = count > 1 ? 1.0f - static_cast<float>(now) / static_cast<float>(count - 1) : 1.0f;
+                    const float trackW = boxWidth, trackH = 4 * u, knob = 16 * u;
+                    const float trackX = right - trackW - knob / 2, midY = std::round(y + h / 2);
+                    FillRound(canvas, trackX, midY - trackH / 2, trackW, trackH, trackH / 2, Color{42, 49, 64, 255});
+                    if (fill > 0.0f) {
+                        FillRound(canvas, trackX, midY - trackH / 2, trackW * fill, trackH, trackH / 2, look.accent);
+                    }
+                    const float knobX = trackX + trackW * fill - knob / 2;
+                    FillRound(canvas, knobX, midY - knob / 2, knob, knob, knob / 2, focused ? look.onAccent : look.textColor);
+                    const float sayX = trackX - knob / 2 - 10 * u - vw;
+                    type.Draw(sayX, ty, look.dot, valueInk, said);
+                    valueLeft = sayX;
+                    // (the track itself: a click there puts the knob where it is)
+                    m_hits.push_back({kHitSlider, i, trackX, y, trackW, h});
                 } else {
-                    type.Draw(valueX + (inner - vw) / 2, ty, look.dot, valueInk, said);
-                }
-                if (arrows) {
-                    const Color arrowInk = focused ? (crt ? look.onAccent : look.accent) : look.dim;
-                    type.Draw(prevX, ty, look.dot, arrowInk, "<");
-                    type.Draw(nextX, ty, look.dot, arrowInk, ">");
-                }
-                valueLeft = prevX;
-                if (!fixed) {
-                    m_hits.push_back({kHitPrev, i, prevX - 6 * u, y, arrowWidth + 10 * u, h});
-                    m_hits.push_back({kHitNext, i, nextX - 4 * u, y, arrowWidth + 10 * u, h});
+                    const bool overflows = type.Width(fullSaid, look.dot) > maxValW;
+                    const float inner = overflows ? std::max(maxValW, boxWidth) : std::max(vw, boxWidth);
+                    // (the CRT look's arrows only on the row chosen: the others' values at the edge, as a switch's are)
+                    const float nextX = right - arrowWidth, valueX = arrows ? nextX - (crt ? 4 * u : 10 * u) - inner : right - inner;
+                    const float prevX = valueX - (crt ? 4 * u : 10 * u) - arrowWidth;
+                    if (focused && overflows) {
+                        type.DrawMarquee(valueX, ty, inner, look.dot, valueInk, fullSaid, scrollElapsed);
+                    } else {
+                        type.Draw(valueX + (inner - vw) / 2, ty, look.dot, valueInk, said);
+                    }
+                    if (arrows) {
+                        const Color arrowInk = focused ? (crt ? look.onAccent : look.accent) : look.dim;
+                        type.Draw(prevX, ty, look.dot, arrowInk, "<");
+                        type.Draw(nextX, ty, look.dot, arrowInk, ">");
+                    }
+                    valueLeft = prevX;
+                    if (!fixed) {
+                        m_hits.push_back({kHitPrev, i, prevX - 6 * u, y, arrowWidth + 10 * u, h});
+                        m_hits.push_back({kHitNext, i, nextX - 4 * u, y, arrowWidth + 10 * u, h});
+                    }
                 }
             }
         }
