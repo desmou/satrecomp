@@ -55,7 +55,7 @@ NetShare NetShared(const std::string &name, const std::string &category) {
     // Not widescreen (the game's sources lay fights out wider: its memory changes) nor a free camera (it turns the
     // game's own camera while the view is made, from this machine's stick): those are the host's, or off.
     static const char *const kOwn[] = {"display_scaling", "display_shape", "display_shader", "window_size", "display_borderless", "crt_output",
-                                       "crt_display", "touch_controls", "custom_soundtrack", "online_ping", "online_delay", "online_hide_names"};
+                                       "crt_display", "touch_controls", "custom_soundtrack", "custom_soundtrack_volume", "online_ping", "online_delay", "online_hide_names"};
     for (const char *own : kOwn) {
         if (name == own) {
             return NetShare::Own;

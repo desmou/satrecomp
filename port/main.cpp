@@ -147,6 +147,10 @@ static void RegisterPortFeatures() {
                                  "folder lists them) in the folder chosen on the launcher's game page, or tracks of another "
                                  "disc named in its soundtrack.ini. The game's volume and fades apply to it.",
                                  satrecomp::kFeatureEnhanced});
+        game.features.push_back({"custom_soundtrack_volume", "Sound", "Custom music volume",
+                                 "How loud your own music plays beside the game's sound effects and voices, on top of any volume in "
+                                 "soundtrack.ini.",
+                                 recomp::kFeatureSlider, {"100%", "90%", "80%", "70%", "60%", "50%", "40%", "30%", "20%", "10%", "Off"}});
     }
     // (touch_controls: touch.h; the on-screen pad of a phone or a touch screen)
     game.features.push_back({"touch_controls", "Controls", "Touch controls",
@@ -206,6 +210,11 @@ static void RegisterPortFeatures() {
 // The Display page's Shader's presets, in the order of its choices after Off (the folders and files of RetroArch's
 // slang-shaders, copied to shaders/ beside the program by tools/shaders.py), and after them Your own
 namespace {
+// The custom soundtrack as the Sound page has it: its switch, and its volume in percent
+void FollowSoundtrack(Soundtrack &soundtrack) {
+    soundtrack.on = satrecomp::FeatureOn("custom_soundtrack");
+    soundtrack.percent = 100 - 10 * std::clamp(satrecomp::FeatureValue("custom_soundtrack_volume"), 0, 10);
+}
     const char *const kShaderPresets[] = {
         "crt/crt-geom-mini.slangp", "crt/crt-lottes.slangp", "crt/crt-royale.slangp", "crt/crt-guest-advanced-fast.slangp",
         "crt/zfast-crt.slangp", "scanlines/scanline-fract.slangp", "pixel-art-scaling/sharp-bilinear-scanlines.slangp",
@@ -927,7 +936,7 @@ void Port::RunFrame() {
     }
 #endif
     SetWideSplitsOn();
-    soundtrack.on = satrecomp::FeatureOn("custom_soundtrack"); // (switched in the menu: from this frame on)
+    FollowSoundtrack(soundtrack); // (switched in the menu: from this frame on)
     saturn->RunFrame();
     frame++;
     if (satrecomp::TheGame().frame) {
@@ -1091,7 +1100,7 @@ void Port::OpenSoundtrack() {
     if (const int found = soundtrack.Open(folder)) {
         fprintf(stderr, "soundtrack: %d %s from %s\n", found, found == 1 ? "song" : "songs", folder.c_str());
     }
-    soundtrack.on = satrecomp::FeatureOn("custom_soundtrack");
+    FollowSoundtrack(soundtrack);
     satrecomp::music::SetReplacement({[this](int track) { return soundtrack.Has(track); },
                                       [this](int track, uint64_t n, bool repeat, int16_t &left, int16_t &right) {
                                           return soundtrack.Sample(track, n, repeat, left, right);
@@ -1305,7 +1314,7 @@ void Port::NetStep(const uint16_t players[2], bool drawing, bool picture) {
         videoRenderer->SetSkipPicture(!picture);
     }
     SetWideSplitsOn();
-    soundtrack.on = satrecomp::FeatureOn("custom_soundtrack");
+    FollowSoundtrack(soundtrack);
     saturn->RunFrame();
     frame++;
     if (satrecomp::TheGame().frame) {
