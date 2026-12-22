@@ -66,7 +66,8 @@ public:
     }
     bool Sample(int track, uint64_t n, bool repeat, int16_t &left, int16_t &right);
 
-    bool on = false; // the feature's switch (the port sets it each frame)
+    bool on = false;   // the feature's switch (the port sets it each frame)
+    int percent = 100; // the Custom music volume feature's, on top of the folder's own volumes (as the switch)
 
 private:
     struct Song {

@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- **Custom music volume** (Sound): how loud a custom soundtrack plays beside the game's effects and voices, from 100% down to
+  off, changed as you play and kept for each game. It is on top of any `volume` in `soundtrack.ini`.
 - **Saves and settings from before are back**: a launcher update in December kept each game's things in a new folder and
   began with an empty one, leaving the old folder unused. The old folder is now moved in, and where the game has been
   played since, the two are joined: nothing is written over, and a file both have is kept in `earlier/`.

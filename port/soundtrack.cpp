@@ -549,9 +549,9 @@ bool Soundtrack::Sample(int track, uint64_t n, bool repeat, int16_t &left, int16
         left = s.data[at * 2];
         right = s.data[at * 2 + 1];
     }
-    if (s.volume != 100) {
-        left = Clamp(left * (s.volume / 100.0f));
-        right = Clamp(right * (s.volume / 100.0f));
+    if (const int loud = s.volume * percent; loud != 100 * 100) {
+        left = Clamp(left * (loud / 10000.0f));
+        right = Clamp(right * (loud / 10000.0f));
     }
     return true;
 }
