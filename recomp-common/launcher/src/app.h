@@ -894,9 +894,12 @@ private:
     bool pad_setup_shown_ = false;    // the Controllers page drew the setup in the last frame
     Uint64 pad_setup_since_ = 0;      // when the step began (ten seconds with nothing pressed skips it)
     std::string bind_note_;           // what a left stick push did while an action waited (App::capture)
+    int bind_note_action_ = -1;       //   (that action: said in its row)
+    recomp::StickPushes capture_sticks_;  // the sticks, while an action waits
     std::string pad_setup_note_;      // what the last setup did, shown by its row
     SDL_JoystickID pad_setup_note_pad_ = 0;
     std::map<std::string, std::string> pad_defaults_;  // a controller's mapping as it was before a setup (by GUID), to go back to
+    void remember_pad_defaults();
     void begin_pad_setup(SDL_JoystickID id);
     void end_pad_setup(bool save);
     void reset_pad_setup(SDL_JoystickID id);

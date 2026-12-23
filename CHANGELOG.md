@@ -2,6 +2,13 @@
 
 ## Unreleased
 
+- **The sticks can be given to any action**: each way of the right stick, and of the left one, in the launcher's
+  Controllers page and in the game's own Set up buttons. The right stick was not heard at all. A way of the left stick
+  given to something does that alone, so a stick can be turned a quarter for a screen held upright.
+- **A controller's layout set up in the launcher works in the game**: Set up buttons (Controllers) was kept for the
+  launcher alone, so the game played the controller as if it had not been set up. The layout keeps the right stick now
+  too (one saved before has none: Reset to default, or set it up again). An arcade stick the system knows only as a
+  joystick plays as well, as it did in the launcher.
 - **Frame time graph** (Display, off by default): how long this machine works on each frame, as bars against the
   Saturn's own frame time, in the top right corner: green with time to spare, yellow, then red at the line where frames
   begin to drop, so how close a game is to that shows while it still runs at full speed.

@@ -127,7 +127,7 @@ struct Presser {
     SDL_Joystick* pad = nullptr;
 
     void start(const std::string& keys) {
-        if (keys.find_first_of("UDLRAB[]") == std::string::npos) {
+        if (keys.find_first_of("UDLRAB[]^v<>") == std::string::npos) {
             return;
         }
         // (a window that is not shown is never the one in front, and a gamepad is otherwise heard only there)
@@ -199,6 +199,11 @@ struct Presser {
                 event.key.mod = key == 'f' ? SDL_KMOD_LCTRL : SDL_KMOD_NONE;  // (f: Ctrl+F)
                 SDL_PushEvent(&event);
             }
+        }
+        // (^ v < >: the right stick)
+        const int stick = key == '^' || key == 'v' ? SDL_GAMEPAD_AXIS_RIGHTY : key == '<' || key == '>' ? SDL_GAMEPAD_AXIS_RIGHTX : -1;
+        if (stick >= 0 && pad) {
+            SDL_SetJoystickVirtualAxis(pad, stick, !down ? 0 : key == 'v' || key == '>' ? SDL_JOYSTICK_AXIS_MAX : SDL_JOYSTICK_AXIS_MIN);
         }
         for (const auto& known : kButtons) {
             if (known.key == key && pad) {
