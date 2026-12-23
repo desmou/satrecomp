@@ -185,6 +185,18 @@ int Menu::PageChanges(const std::string &page) const {
 }
 
 void Menu::PageRows(const std::string &name, bool tabbed) {
+    const auto commandRows = [&] {
+        for (size_t i = 0; i < m_config.commands.size(); i++) {
+            if (name == m_config.commands[i].category) {
+                m_rows.push_back({kRowCommand, i, ""});
+            }
+        }
+    };
+    const bool commandsFirst = std::any_of(m_config.pages.begin(), m_config.pages.end(),
+                                           [&name](const MenuPage &page) { return page.name == name && page.commandsFirst; });
+    if (commandsFirst) {
+        commandRows();
+    }
     for (const MenuPage &page : m_config.pages) {
         for (const MenuRow::Kind kind : page.name == name ? page.rows : std::vector<MenuRow::Kind>()) {
             if (kind == MenuRow::Speed && !m_config.speeds.empty()) {
@@ -196,10 +208,8 @@ void Menu::PageRows(const std::string &name, bool tabbed) {
             }
         }
     }
-    for (size_t i = 0; i < m_config.commands.size(); i++) {
-        if (name == m_config.commands[i].category) {
-            m_rows.push_back({kRowCommand, i, ""});
-        }
+    if (!commandsFirst) {
+        commandRows();
     }
     const auto pages = [&] {
         for (const MenuPage &under : m_config.pages) {
