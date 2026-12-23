@@ -934,6 +934,7 @@ App::App(SDL_Window* window, const std::function<void()>& waiting)
         recomp::shaders::Prepare(own_shaders_);
     }
     // (controllers SDL doesn't know: gamecontrollerdb.txt beside the launcher or in its folder, as the game reads it)
+    remember_pad_defaults();
     recomp::AddGamepadMappings({program_folder_, folder_});
     recomp::MapUnknownJoysticks();  // (and any still unknown: an arcade stick in DirectInput mode)
     for (const Target& target : targets()) {
@@ -3286,6 +3287,23 @@ bool App::has_saved_pad_mapping(SDL_JoystickID id) const {
     return recomp::HasMappingLine(recomp::ReadPadMappings(folder_), pad_guid(id), SDL_GetPlatform());
 }
 
+// What SDL has for each controller with a saved setup, before that is read: Reset to default's, and the sticks a new
+// setup keeps
+void App::remember_pad_defaults() {
+    std::istringstream lines(recomp::ReadPadMappings(folder_));
+    std::string line;
+    while (std::getline(lines, line)) {
+        const std::string guid = recomp::MappingGuid(line);
+        if (guid.size() != 32 || !recomp::MappingIsFor(line, guid, SDL_GetPlatform())) {
+            continue;
+        }
+        if (char* now = SDL_GetGamepadMappingForGUID(SDL_StringToGUID(guid.c_str()))) {
+            pad_defaults_[guid] = now;
+            SDL_free(now);
+        }
+    }
+}
+
 void App::begin_pad_setup(SDL_JoystickID id) {
     SDL_Joystick* joystick = SDL_OpenJoystick(id);
     if (!joystick) {
@@ -3320,7 +3338,10 @@ void App::end_pad_setup(bool save) {
         return;
     }
     const char* name = SDL_GetJoystickNameForID(id);
-    const std::string line = recomp::BuildPadMapping(pad_guid(id), name ? name : "", SDL_GetPlatform(), pad_setup_.inputs(), pad_setup_.other());
+    recomp::PadOther other = pad_setup_.other();
+    const auto before = pad_defaults_.find(pad_guid(id));
+    other.before = before != pad_defaults_.end() ? before->second : "";
+    const std::string line = recomp::BuildPadMapping(pad_guid(id), name ? name : "", SDL_GetPlatform(), pad_setup_.inputs(), other);
     if (SDL_AddGamepadMapping(line.c_str()) < 0) {
         pad_setup_note_ = "That layout could not be used.";
         return;
@@ -8875,7 +8896,7 @@ void App::feature_list(float width, const std::vector<FeatureRow>& rows, const c
 
 namespace {
 
-// A gamepad's button or trigger as the page names it (SDL's own names are "a", "dpup", ...).
+// A gamepad's button, trigger or stick as the page names it (SDL's own names are "a", "dpup", ...).
 // A gamepad input as the player sees it. The four face buttons are kept by where they are (SDL's south, east, west,
 // north: "a", "b", "x", "y" in settings.ini), but their letters are not the same on every gamepad: a Nintendo one has
 // B at the bottom and A on the right, a PlayStation one shapes. Given the type of the player's gamepad they are named
@@ -8910,6 +8931,9 @@ std::string pad_label(recomp::PadInput input, SDL_GamepadType type = SDL_GAMEPAD
         {"start", "Start"},              {"back", "Back / Select"},        {"guide", "Guide"},              {"leftstick", "Left stick click"},
         {"rightstick", "Right stick click"}, {"none", "Not set"},
     };
+    if (const char* stick = recomp::StickInputTitle(input.axis)) {
+        return stick;
+    }
     std::string name = recomp::PadText(input);
     for (const auto& known : kLabels) {
         if (name == known.name) {
@@ -9091,21 +9115,23 @@ bool App::capture(const SDL_Event& event) {
         nav_hold_ = true;
         return true;
     }
-    // The left stick pushed (an arcade stick's lever, read as it): the direction waited for is moved by it already, said
-    // so and left as it was; any other push is no input to take, said so, and the action still waits (bindings.h)
-    if (capture_gamepad_ && event.type == SDL_EVENT_GAMEPAD_AXIS_MOTION) {
-        const int answer = recomp::LeftStickAnswer(event.gaxis, bind_table(), capture_action_);
-        if (answer > 0) {
+    // A stick pushed one way is taken as a button is. But the left stick pushed the way waited for (an arcade stick's
+    // lever, read as it) moves that direction already: said so, and left as it was, so the d-pad goes on working (bindings.h)
+    if (capture_gamepad_ && event.type == SDL_EVENT_GAMEPAD_AXIS_MOTION && recomp::StickAxis(event.gaxis.axis)) {
+        const int way = capture_sticks_.Event(event.gaxis);
+        if (way < 0) {
+            return false;
+        }
+        if (recomp::StickMovesAlready(bind_layout(), bind_table(), bind_player_, capture_action_, way)) {
             bind_note_ = std::string(Tr("The left stick moves this direction already: nothing to set.")) + " " +
                          Tr("To make a lever the d-pad, use Set up buttons above.");
-            capture_action_ = -1;
-            nav_hold_ = true;
-            return true;
+            bind_note_action_ = capture_action_;
+        } else {
+            bind(bind_player_, true, capture_action_, SDL_SCANCODE_UNKNOWN, {-1, way});
         }
-        if (answer < 0) {
-            bind_note_ = Tr("The left stick always works as the directions and can't be given to an action: press a button.");
-            return true;
-        }
+        capture_action_ = -1;
+        nav_hold_ = true;
+        return true;
     }
     if (capture_gamepad_ && event.type == SDL_EVENT_GAMEPAD_AXIS_MOTION && event.gaxis.value > recomp::kTriggerPressed &&
         (event.gaxis.axis == SDL_GAMEPAD_AXIS_LEFT_TRIGGER || event.gaxis.axis == SDL_GAMEPAD_AXIS_RIGHT_TRIGGER)) {
@@ -9413,7 +9439,8 @@ void App::controllers_page(float width) {
             for (int action = 0; action < table.count; action++) {
                 inset_separator(width);
                 ImGui::PushID(action);
-                row(width, table.actions[action].title, "", kChips, 34.0f, [&] {
+                // (said where the player looks, by the control that was pressed for: it is left as it was, with no other sign)
+                row(width, table.actions[action].title, bind_note_action_ == action ? bind_note_.c_str() : "", kChips, 34.0f, [&] {
                     ImVec2 at = ImGui::GetCursorScreenPos();
                     for (int gamepad = kKeys ? 0 : 1; gamepad < 2; gamepad++) {
                         bool waiting = capture_action_ == action && capture_gamepad_ == (gamepad != 0);
@@ -9425,7 +9452,9 @@ void App::controllers_page(float width) {
                         if (ui::key_chip(gamepad ? "##pad" : "##key", label.c_str(), waiting, kChip, rect)) {
                             capture_action_ = action;
                             capture_gamepad_ = gamepad != 0;
+                            capture_sticks_.Begin();
                             bind_note_.clear();
+                            bind_note_action_ = -1;
                         }
                     }
                 });
@@ -9433,15 +9462,11 @@ void App::controllers_page(float width) {
             }
             buttons.end();
             ui::gap(8);
-            if (!bind_note_.empty()) {
-                ui::text(bind_note_.c_str(), Font::Regular, ui::size::kDetail, p.text, width);
-                ui::gap(8);
-            }
             ui::text(kKeys ? "While a button waits: Esc leaves it as it was, Backspace leaves it with nothing. Giving a key or a button that is in use "
-                             "swaps the two. Clear keyboard leaves every key of this player's Not set. A gamepad's left stick always works as the "
-                             "directions."
+                             "swaps the two. Clear keyboard leaves every key of this player's Not set. A gamepad's left stick works as the "
+                             "directions, but for a way of it given to something else."
                            : "While a button waits: Back on the phone leaves it as it was. Giving a button that is in use swaps the two. A gamepad's "
-                             "left stick always works as the directions.",
+                             "left stick works as the directions, but for a way of it given to something else.",
                      Font::Regular, ui::size::kDetail, p.secondary, width);
             ui::gap(24);
             if (capture_action_ >= 0) {

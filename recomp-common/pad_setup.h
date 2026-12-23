@@ -121,10 +121,23 @@ struct RawPadInput {
 
 // What the controller has besides what was pressed: its first hat, and its first two axes resting at their middle.
 // An arcade stick's lever is often either of them, by a switch or a mode that may go back when it is plugged in again.
+// `before` is the mapping it had: its sticks are kept where nothing was pressed on them (the setup asks for none), so a
+// right stick still moves what it is given to (bindings.h). Pressed on for the directions, the two change places.
 struct PadOther {
     bool hat = false;
     bool stick = false;
+    std::string before = {};
 };
+
+// What a mapping has for `key` ("rightx": "a2"; "" for nothing)
+inline std::string MappingField(const std::string &mapping, const std::string &key) {
+    const size_t at = mapping.find("," + key + ":");
+    if (at == std::string::npos) {
+        return "";
+    }
+    const size_t from = at + key.size() + 2;
+    return mapping.substr(from, mapping.find(',', from) - from);
+}
 
 // The mapping line for what was pressed (a step left None is left out). The platform is SDL_GetPlatform()'s, the name
 // has no commas (one ends the name). Up and Down on one axis, the way a stick moves, are the left stick's Y (with ~
@@ -170,6 +183,40 @@ inline std::string BuildPadMapping(const std::string &guid, std::string name, co
     }
     if (pressed && other.stick && !x && !y) {
         mapping += ",leftx:a0,lefty:a1";
+    }
+    // (the sticks it had: each axis nothing here has taken yet, the left stick's as the right one if the left is taken)
+    auto taken = [&](const std::string &field) {
+        const size_t digits = field.find_first_of("0123456789");
+        if (digits == std::string::npos) {
+            return true;
+        }
+        const std::string axis = "a" + field.substr(digits, field.find_first_not_of("0123456789", digits) - digits);
+        for (const RawPadInput &in : inputs) {
+            if (in.kind == RawPadInput::Axis && "a" + std::to_string(in.index) == axis) {
+                return true;
+            }
+        }
+        for (const char *stick : {"leftx", "lefty", "rightx", "righty"}) {
+            const std::string has = MappingField(mapping + ",", stick);
+            if (has == axis || has == axis + "~") {
+                return true;
+            }
+        }
+        return false;
+    };
+    for (const char *way : {"x", "y"}) {
+        for (const char *side : {"left", "right"}) {
+            for (const char *from : {side, side[0] == 'l' ? "right" : "left"}) {
+                // (the right stick never becomes the left one by itself: that one moves the player)
+                if ((side[0] == 'l' && from[0] == 'r') || !MappingField(mapping + ",", std::string(side) + way).empty()) {
+                    continue;
+                }
+                const std::string field = MappingField(other.before, std::string(from) + way);
+                if (!field.empty() && field[0] == 'a' && !taken(field)) {
+                    mapping += "," + std::string(side) + way + ":" + field;
+                }
+            }
+        }
     }
     return mapping + ",platform:" + platform + ",";
 }

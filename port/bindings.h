@@ -6,14 +6,14 @@
 //
 //   [keyboard1]         a key by SDL's name for it ("Up", "A", "Return"), or "none"
 //   up = Up
-//   [gamepad1]          a button or a trigger by SDL's name ("a", "leftshoulder", "righttrigger"), or "none"
+//   [gamepad1]          a button or a trigger by SDL's name ("a", "leftshoulder", "righttrigger"), a stick's way ("-righty": up), or "none"
 //   a = x
 //
 //   bc = none           a game's combined buttons (game.cfg's `combos`): several Saturn buttons at once
 //
 // (and [keyboard2], [gamepad2] for player 2). What is not in the file is as the usual layout has it. Which
 // gamepad is whose is [controllers] (the launcher's Controllers page; recomp-common bindings.h, AssignPads):
-// without it, the first connected is player 1's and the second player 2's. A gamepad's left stick always works
+// without it, the first connected is player 1's and the second player 2's. A gamepad's left stick works
 // as the directions.
 #pragma once
 

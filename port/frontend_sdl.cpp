@@ -15,6 +15,7 @@
 #include "../recomp-common/button_panel.h"
 #include "../recomp-common/idle_cursor.h"
 #include "../recomp-common/crt_picture.h"
+#include "../recomp-common/gamepads.h"
 #include "../recomp-common/menu_sdl.h"
 #ifdef SATRECOMP_ICON
 #include "../recomp-common/icon.h"
@@ -103,21 +104,19 @@ namespace {
     }
 
     uint16_t ReadGamepad(SDL_Gamepad *gp, int player) {
-        const int kDead = 16000; // how far a stick or a trigger must go to count
         uint16_t pad = 0;
         for (int action = 0; action < ActionCount(); action++) {
             const PadInput input = g_bindings.pad[player][action];
-            if ((input.button >= 0 && SDL_GetGamepadButton(gp, static_cast<SDL_GamepadButton>(input.button))) ||
-                (input.axis >= 0 && SDL_GetGamepadAxis(gp, static_cast<SDL_GamepadAxis>(input.axis)) > kDead)) {
+            if (recomp::PadInputHeld(gp, input)) {
                 pad |= ActionBits(action);
             }
         }
-        const int x = SDL_GetGamepadAxis(gp, SDL_GAMEPAD_AXIS_LEFTX);
-        const int y = SDL_GetGamepadAxis(gp, SDL_GAMEPAD_AXIS_LEFTY);
-        if (x < -kDead) pad |= kPadLeft;
-        if (x > kDead) pad |= kPadRight;
-        if (y < -kDead) pad |= kPadUp;
-        if (y > kDead) pad |= kPadDown;
+        // (the left stick, but for a way of it given to something: recomp-common's bindings.h)
+        const recomp::StickHeld stick = recomp::LeftStickHeld(gp, g_bindings, BindingTable(), player);
+        if (stick.left) pad |= kPadLeft;
+        if (stick.right) pad |= kPadRight;
+        if (stick.up) pad |= kPadUp;
+        if (stick.down) pad |= kPadDown;
         return pad;
     }
 
@@ -313,6 +312,10 @@ int RunWindowed(Port &port) {
         return 1;
     }
     g_bindings = LoadBindings(port.opt.settingsPath);
+    // (the controllers as the launcher has them: a layout set there with Set up buttons, and a generic one for what SDL
+    // knows only as a joystick; recomp-common's gamepads.h)
+    recomp::AddGamepadMappings(recomp::GamepadMappingFolders(port.opt.settingsPath));
+    recomp::MapUnknownJoysticks();
     // (the Display page's Window size, in times 240 lines, unless --scale says)
     static const int kWindowTimes[] = {3, 2, 4, 5, 6};
     const int scale = port.opt.scale > 0 ? port.opt.scale : kWindowTimes[std::clamp(satrecomp::FeatureValue("window_size"), 0, 4)];
@@ -1245,12 +1248,19 @@ int RunWindowed(Port &port) {
                     resetPoint(port.resetPoint.empty()); // (the first click sets it)
                 }
                 break;
-            case SDL_EVENT_GAMEPAD_ADDED:
-                if (SDL_Gamepad *gp = SDL_OpenGamepad(ev.gdevice.which)) {
+            case SDL_EVENT_JOYSTICK_ADDED:
+            case SDL_EVENT_GAMEPAD_ADDED: {
+                // (a joystick SDL has no mapping for is given a generic one: a gamepad from now on, and maybe told of twice)
+                const SDL_JoystickID id = ev.type == SDL_EVENT_GAMEPAD_ADDED ? ev.gdevice.which : ev.jdevice.which;
+                if ((ev.type == SDL_EVENT_JOYSTICK_ADDED && !recomp::MapUnknownJoystick(id) && !SDL_IsGamepad(id)) || SDL_GetGamepadFromID(id)) {
+                    break;
+                }
+                if (SDL_Gamepad *gp = SDL_OpenGamepad(id)) {
                     gamepads.push_back(gp);
                     padsDirty = true;
                 }
                 break;
+            }
             case SDL_EVENT_GAMEPAD_REMOVED:
                 for (auto it = gamepads.begin(); it != gamepads.end(); ++it) {
                     if (SDL_GetGamepadID(*it) == ev.gdevice.which) {
