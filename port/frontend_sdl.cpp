@@ -6,6 +6,7 @@
 #include "hud.h"
 #include "png_write.h"
 #include "port.h"
+#include "settings_standard.h"
 #include "shading.h"
 #include "touch.h"
 
@@ -169,14 +170,14 @@ bool WaitForRefresh() {
     // crt_display, set on the launcher): the CRT output off, a TV or an arcade monitor, and which screen is the CRT.
     // All else follows: full screen on the CRT, in a mode Switchres makes at the Saturn's rate (Windows) or one the
     // system lists, the frames synced to the screen, the menu compact
-    // Full screen as the Display page's "Full screen as" says (recomp-common's borderless.h): SDL's full screen, or a
+    // Full screen as Window mode says (Fullscreen or Borderless: recomp-common's borderless.h): SDL's full screen, or a
     // window with no edges as large as the screen. Never on the CRT's own mode, which takes the screen over
     int CrtOutput();
     bool BorderlessFullScreen() {
 #ifdef __ANDROID__
         return false;
 #else
-        return satrecomp::FeatureValue(recomp::sdl::kBorderlessFeature) == 1 && CrtOutput() == 0;
+        return WindowMode() == 2 && CrtOutput() == 0; // (Window mode's Borderless)
 #endif
     }
     recomp::sdl::BorderlessWindow g_borderless;
@@ -184,13 +185,18 @@ bool WaitForRefresh() {
 #ifdef __ANDROID__
         return 0;
 #else
-        return std::clamp(satrecomp::FeatureValue("crt_output"), 0, 2);
+        static const int chosen = std::clamp(satrecomp::FeatureValue("crt_output"), 0, 2); // (as the game started: NextStart)
+        return chosen;
 #endif
+    }
+    int CrtScreenChosen() {
+        static const int chosen = std::clamp(satrecomp::FeatureValue("crt_display"), 0, 4); // (as the game started: NextStart)
+        return chosen;
     }
     recomp::sdl::ArcadeChoices ArcadeChosen() {
         recomp::sdl::ArcadeChoices choices;
         choices.mode = recomp::sdl::CrtMode(CrtOutput());
-        choices.screen = recomp::sdl::CrtScreen(satrecomp::FeatureValue("crt_display"), CrtOutput());
+        choices.screen = recomp::sdl::CrtScreen(CrtScreenChosen(), CrtOutput());
         choices.switchres = recomp::sdl::SwitchresBuilt() && CrtOutput() != 0;
         choices.monitor = recomp::sdl::CrtMonitorPreset(CrtOutput());
         choices.boardPace = false; // (synced to the screen in an arcade mode: at the Saturn's own rate where Switchres made it)
@@ -386,12 +392,12 @@ int RunWindowed(Port &port) {
     if (CrtOutput()) {
         const recomp::sdl::ArcadeBoard board = arcade.Board();
         fprintf(stderr, "crt: output %s on screen %s, a mode of %dx%d (super resolution) at %.3f Hz%s\n",
-                recomp::sdl::kCrtOutputNames[CrtOutput()], recomp::sdl::kCrtScreenNames[std::clamp(satrecomp::FeatureValue("crt_display"), 0, 4)],
+                recomp::sdl::kCrtOutputNames[CrtOutput()], recomp::sdl::kCrtScreenNames[CrtScreenChosen()],
                 recomp::sdl::kSuperColumns, board.lines, board.rate, recomp::sdl::SwitchresBuilt() ? ", made by Switchres" : "");
     }
     // The picture's shape as the Display page has it; on the CRT its mode's (video/gpu.h, kShapeCrt)
     auto shapeNow = [&]() {
-        return onCrt ? satrecomp::video::kShapeCrt : satrecomp::FeatureValue("display_shape");
+        return onCrt ? satrecomp::video::kShapeCrt : FitShape();
     };
     // How the picture waits for the screen: not at all, the frames paced here (the GPU's presenting at once, or the
     // newest frame at the next refresh where the display has no presenting at once, as Android's often has not); synced
@@ -411,7 +417,7 @@ int RunWindowed(Port &port) {
                                                                                                         : SDL_GPU_PRESENTMODE_VSYNC;
     };
     bool shaded = false;
-    int shownShader = satrecomp::FeatureValue("display_shader");
+    int shownShader = ShaderChoice();
     std::string preset = port.ShaderPreset();
     // Makes the window (`width` x `height`, with `flags`) for the way the picture is shown: shaded when there is a
     // preset and librashader can draw it, otherwise as always; false if it cannot be drawn to at all
@@ -528,7 +534,7 @@ int RunWindowed(Port &port) {
             SDL_SetRenderVSync(renderer, on ? 1 : 0);
         }
     };
-    // Full screen (or a window again) the way chosen now: F11, Alt+Enter and a change of "Full screen as" (the arcade
+    // Full screen (or a window again) the way chosen now: F11, Alt+Enter and a change of Window mode (the arcade
     // monitor's mode given to the window or taken back with it, as it was before)
     auto goFullScreen = [&](bool full) {
         g_borderless.Go(window, full, BorderlessFullScreen(), recomp::sdl::BorderlessWindow::DisplayOf(window),
@@ -538,11 +544,14 @@ int RunWindowed(Port &port) {
                             }
                         });
     };
-    if (!openWindow(windowWidth, 240 * scale, port.opt.fullscreen ? SDL_WINDOW_FULLSCREEN : 0)) {
+    if (!openWindow(windowWidth, 240 * scale, port.opt.fullscreen || WindowMode() != 0 ? SDL_WINDOW_FULLSCREEN : 0)) {
         return 1;
     }
+    // (Window mode as last shown, and the full screen F11 goes back to: Fullscreen, or Borderless when it was last)
+    int shownMode = WindowMode(), fullKind = WindowMode() == 2 ? 2 : 1;
+    int shownVsync = satrecomp::FeatureValue("display_vsync");
     if (port.gpu) {
-        port.gpu->SetFit(satrecomp::FeatureValue("display_scaling"), shapeNow());
+        port.gpu->SetFit(FitScaling(), shapeNow());
     }
 
     // (--mute starts with no sound; the menu's Sound row switches it on, so the device is opened all the same)
@@ -617,7 +626,7 @@ int RunWindowed(Port &port) {
         shading.Size(wide, high);
         return port.gpu && !(onCrt && !shade) ? port.gpu->Fit(wide, high)
                                               : satrecomp::video::FitPicture(wide, high, static_cast<float>(width), static_cast<float>(height), 4.0f / 3.0f,
-                                                                             satrecomp::FeatureValue("display_scaling"), shapeNow());
+                                                                             FitScaling(), shapeNow());
     };
     // The picture shown in an OpenGL window through the preset (`shade` false: the menu, only fitted, smoothly)
     auto showShaded = [&](const uint32_t *pixels, uint32_t width, uint32_t height, bool shade) {
@@ -634,7 +643,7 @@ int RunWindowed(Port &port) {
         if (texture) {
             int wide = 0, high = 0;
             SDL_GetCurrentRenderOutputSize(renderer, &wide, &high);
-            const int scaling = satrecomp::FeatureValue("display_scaling");
+            const int scaling = FitScaling();
             SDL_SetTextureScaleMode(texture, scaling == 2 ? SDL_SCALEMODE_LINEAR : SDL_SCALEMODE_NEAREST);
             const SDL_FRect where = satrecomp::video::FitPicture(wide, high, static_cast<float>(texW), static_cast<float>(texH), 4.0f / 3.0f, scaling,
                                                                  shapeNow());
@@ -679,7 +688,7 @@ int RunWindowed(Port &port) {
                     shading.Size(wide, high);
                     where = port.gpu ? port.gpu->Fit(wide, high)
                                      : satrecomp::video::FitPicture(wide, high, static_cast<float>(menuWidth), static_cast<float>(menuHeight), 4.0f / 3.0f,
-                                                                    satrecomp::FeatureValue("display_scaling"), shapeNow());
+                                                                    FitScaling(), shapeNow());
                 } else if (port.gpu) {
                     SDL_GetWindowSizeInPixels(window, &wide, &high);
                     where = port.gpu->Fit(wide, high);
@@ -712,7 +721,7 @@ int RunWindowed(Port &port) {
         recomp::sdl::MenuPlace place;
         place.width = static_cast<int>(menuWidth);
         place.height = static_cast<int>(menuHeight);
-        const int scaling = satrecomp::FeatureValue("display_scaling"), shape = shapeNow();
+        const int scaling = FitScaling(), shape = shapeNow();
         SDL_FRect where{};
         int wide = 0, high = 0;
         if (shaded) {
@@ -799,7 +808,7 @@ int RunWindowed(Port &port) {
             where = port.gpu->Fit(wide, high);
         } else {
             where = satrecomp::video::FitPicture(wide, high, texW ? static_cast<float>(texW) : 320.0f, texH ? static_cast<float>(texH) : 224.0f,
-                                                 4.0f / 3.0f, satrecomp::FeatureValue("display_scaling"), shapeNow());
+                                                 4.0f / 3.0f, FitScaling(), shapeNow());
         }
         touch.Layout(wide, high, where);
         if (touch.TakePicture(touchPicture, touchWidth, touchHeight)) {
@@ -904,7 +913,7 @@ int RunWindowed(Port &port) {
         pass++;
         // The Display page as it is now (the menu may change it): the shader, for which the window is made again when it
         // goes from none to one or back (an OpenGL window, or the GPU's); the picture's fit, below
-        if (const int shader = satrecomp::FeatureValue("display_shader"); shader != shownShader) {
+        if (const int shader = ShaderChoice(); shader != shownShader) {
             shownShader = shader;
             const std::string wanted = port.ShaderPreset();
             if (wanted != preset) {
@@ -1057,7 +1066,7 @@ int RunWindowed(Port &port) {
             }
         }
         if (port.gpu) {
-            port.gpu->SetFit(satrecomp::FeatureValue("display_scaling"), shapeNow()); // (the Display page's, as the menu may change it)
+            port.gpu->SetFit(FitScaling(), shapeNow()); // (the Display page's, as the menu may change it)
         }
         if (onCrt != port.menu.Compact()) {
             port.menu.SetCompact(onCrt);
@@ -1261,7 +1270,13 @@ int RunWindowed(Port &port) {
                     menuDirty = true;
                 } else if (ev.key.scancode == SDL_SCANCODE_F11 ||
                            (ev.key.scancode == SDL_SCANCODE_RETURN && (ev.key.mod & SDL_KMOD_ALT))) {
-                    goFullScreen(!g_borderless.IsFullScreen(window));
+                    // (Window mode changes with it, and is kept: a window, or the full screen it was last)
+                    const bool full = !g_borderless.IsFullScreen(window);
+                    shownMode = full ? fullKind : 0;
+                    satrecomp::SetFeatureValue("window_mode", shownMode);
+                    goFullScreen(full);
+                    static const char *const kModes[] = {"Windowed", "Fullscreen", "Borderless"};
+                    note(std::string("Window mode: ") + kModes[shownMode]);
                 }
                 break;
             case SDL_EVENT_GAMEPAD_BUTTON_DOWN:
@@ -1794,17 +1809,27 @@ int RunWindowed(Port &port) {
         }
 
 #ifndef __ANDROID__
-        // The Display page's Full screen as changed (the menu cannot, but a settings file can): full screen the other way
+        // Window mode changed (the menu, or a settings file): a window, the full screen or a borderless one
         if (window) {
-            static bool shownBorderless = BorderlessFullScreen();
-            if (BorderlessFullScreen() != shownBorderless) {
-                const bool full = g_borderless.IsFullScreen(window);
-                goFullScreen(false);
-                goFullScreen(full);
-                shownBorderless = BorderlessFullScreen();
+            if (const int mode = WindowMode(); mode != shownMode) {
+                if (mode != 0 && shownMode != 0) {
+                    goFullScreen(false); // (from one kind of full screen to the other: by a window)
+                }
+                goFullScreen(mode != 0);
+                shownMode = mode;
+            }
+            if (shownMode != 0) {
+                fullKind = shownMode;
             }
         }
 #endif
+        // VSync changed (the menu): how the GPU's pictures wait for the screen, made again (synced to a CRT: as it is)
+        if (const int vsync = satrecomp::FeatureValue("display_vsync"); vsync != shownVsync) {
+            shownVsync = vsync;
+            if (window && port.gpu && !shaded && !vsyncOn) {
+                SDL_SetGPUSwapchainParameters(port.gpuDevice, window, SDL_GPU_SWAPCHAINCOMPOSITION_SDR, presentMode(false));
+            }
+        }
         if (syncScreen && !port.opt.unthrottled) {
             // (synced to the screen: the picture just shown waited for its refresh; the frame delay waits before the next)
             nextFrame = arcade.Shown();

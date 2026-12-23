@@ -5,6 +5,7 @@
 #include "hud.h"
 #include "pictures.h"
 #include "port.h"
+#include "settings_standard.h"
 
 #include "png_write.h"
 #include "hle_bios.h"
@@ -162,6 +163,8 @@ static bool PalGame() {
 
 // The port's own features, beside the game's: in the launcher's list (but for widescreen, whose switch is the
 // launcher's own) and the menu, as the game's are
+// (registered as before; settings_standard.cpp then gives each its tab, its name and its choices as the recomp
+// launchers' standard has them, in the menu, the launcher and RecompLauncher alike)
 static void RegisterPortFeatures() {
     satrecomp::Game &game = satrecomp::TheGame();
     game.features.push_back({"run_ahead", "Game", "Run-ahead",
@@ -332,7 +335,7 @@ std::string Port::ShaderPreset() const {
     if (!opt.shader.empty()) {
         return opt.shader;
     }
-    const int value = satrecomp::FeatureValue("display_shader");
+    const int value = ShaderChoice(); // (Scaling filter's: settings_standard.h)
     std::error_code error;
     if (value == kYourOwnShader) {
         // (the first .slangp, by name, in shaders/ beside settings.ini)
@@ -817,13 +820,19 @@ bool Port::Init() {
     auto &sat = *saturn;
     satrecomp::RegisterGame(); // (the game's own sources: lifted routines, features, widescreen layout)
     RegisterPortFeatures();
+    StandardSettings(satrecomp::TheGame());
     menu.settingsPath = opt.settingsPath;
     if (!WidescreenOffered() && opt.aspect > 1.34f) {
         fprintf(stderr, "widescreen: not for this game (its scenes are as wide as the hardware's picture): 4:3\n");
         opt.aspect = 4.0f / 3.0f;
     }
-    // (widescreen as the launcher said, by --widescreen, whatever settings.ini has: launcher.ini keeps it)
-    satrecomp::LoadFeatures(opt.settingsPath, opt.features + (opt.aspect > 1.34f ? ",widescreen" : ",-widescreen"));
+    // (settings.ini from before the standard's names made over first: settings_standard.h. Widescreen as settings.ini
+    // has it, Aspect ratio, or as --widescreen says for this run)
+    MoveOldSettings(opt.settingsPath, WidescreenOffered());
+    satrecomp::LoadFeatures(opt.settingsPath, opt.features + (opt.aspect > 1.34f ? ",widescreen" : ""));
+    if (WideChosen() && opt.aspect <= 1.34f) {
+        opt.aspect = 16.0f / 9.0f;
+    }
 
     // The disc's files, for starting it and for the game's native file loading
     if (!OpenDiscFiles()) {
@@ -1163,7 +1172,7 @@ void Port::RunFrame() {
         }
     }
     // (widescreen switched in the menu: from this frame on)
-    if (gpu && satrecomp::FeatureOn("widescreen") != wideShown) {
+    if (gpu && WideChosen() != wideShown) {
         ApplyWidescreen(!wideShown);
     }
 #ifdef SATRECOMP_OWN_MACHINE
@@ -2055,12 +2064,13 @@ static void Usage(const char *argv0) {
 static std::string LauncherFeatureList() {
     satrecomp::RegisterGame();
     port::RegisterPortFeatures();
+    port::StandardSettings(satrecomp::TheGame());
     std::vector<recomp::FeatureInfo> list = satrecomp::FeatureList();
     list.erase(std::remove_if(list.begin(), list.end(), [](const recomp::FeatureInfo &f) { return f.flags & satrecomp::kFeatureFirstPage; }), list.end());
     // (what the launcher shows, all else being the in-game menu's alone: what has to be set before the game starts,
     // recomp-common settings.h's kFeatureLauncher: launcher/src/description.cpp)
     for (recomp::FeatureInfo &f : list) {
-        if (f.name == "window_size" || f.name == "display_borderless" || f.name == "display_vsync" || f.name == "crt_output" ||
+        if (f.name == "window_size" || f.name == "window_mode" || f.name == "display_vsync" || f.name == "crt_output" ||
             f.name == "crt_display") {
             f.flags |= recomp::kFeatureLauncher;
         }

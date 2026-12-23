@@ -2,6 +2,14 @@
 
 ## Unreleased
 
+- **The settings as the recomp launchers name and group them** (`port/settings_standard.cpp`; docs/FEATURES.md):
+  the in-game menu's tabs are Gameplay, Controls, Display, Graphics, Audio, Interface and Accessibility, and every
+  setting is in it, as on the launcher and in RecompLauncher, with the same names and choices: Window mode
+  (Windowed, Fullscreen, Borderless; in place of Full screen as), Window size, Scaling mode (Fit, Whole pixels,
+  Stretch), Frame rate (smooth motion's rates), Aspect ratio (with Square pixels), VSync, CRT output and CRT screen
+  on Display; Scaling filter (Sharp, Smooth and the shaders) on Graphics; Rumble (Off, Low, Medium, High),
+  Run-ahead, Controller and Touch controls on Controls; FPS counter on Interface. Window size and the CRT's say they
+  are used when the game next starts. A settings.ini from before is read once into the new keys.
 - **A filter on the data the CD drive reads** (`SetDiscSectorFilter`, `runtime/lift.h`; docs/FEATURES.md): a game's
   sources may rewrite each data sector as the drive reads it, so a file of theirs, of the same size, is loaded in place
   of the disc's.

@@ -160,16 +160,18 @@ namespace {
 } // namespace
 
 void Rumble(int player, float low, float high, int ms) {
-    if (player < 0 || player >= kRumblePlayers || g_runningAhead || TheGame().rumble == nullptr || FeatureSetting("rumble") != 0 || ms <= 0) {
+    if (player < 0 || player >= kRumblePlayers || g_runningAhead || TheGame().rumble == nullptr || FeatureSetting("rumble") == 1 || ms <= 0) {
         return;
     }
+    // (Rumble: 0 High, the old On; 1 Off; 2 Low; 3 Medium, as port/settings_standard.cpp numbers them)
+    const float strength = FeatureSetting("rumble") == 2 ? 0.4f : FeatureSetting("rumble") == 3 ? 0.7f : 1.0f;
     RumbleAsk &ask = g_rumble[player];
     const auto part = [](float v) { return v < 0 ? 0.0f : v > 1 ? 1.0f : v; };
     if (!g_rumbleAsked[player]) {
         ask = {};
     }
-    ask.low = std::max(ask.low, part(low));
-    ask.high = std::max(ask.high, part(high));
+    ask.low = std::max(ask.low, part(low) * strength);
+    ask.high = std::max(ask.high, part(high) * strength);
     ask.ms = std::max(ask.ms, ms);
     g_rumbleAsked[player] = true;
     // (debugging aid, SATRECOMP_RUMBLE_LOG=1: each ask, for a run with no gamepad)

@@ -390,23 +390,37 @@ sides (`Game::pillarbox`; Deep Fear, whose rooms are pictures 336 dots across fo
 for the menu's row then say what the player will see (`Game::wideHelp`, in place of the toolkit's "more at the
 sides").
 
-## The Display page
+## The settings, as the recomp launchers name and group them
 
-How the picture is put in the window (`port/main.cpp` registers these for every game; the first choice of each is
-how the port always drew it):
+Every setting is in three places with the same name, choices and default, all three reading and writing the same
+key of `settings.ini`: the in-game menu, the game's launcher and RecompLauncher (the shared launcher's
+`docs/SETTINGS.md`). `port/main.cpp` registers the port's features as ever; `port/settings_standard.cpp` then puts each
+on its tab, Gameplay, Controls, Display, Graphics, Audio, Interface or Accessibility (its category), with the
+standard's names and choices, and the menu shows those tabs in that order (`port/menu.cpp`). A `settings.ini` from
+before is read once into today's keys as the game starts (`MoveOldSettings`): `display_scaling`, `display_shape`,
+`display_shader` and `display_borderless` are emptied.
 
-- **Scaling** (`display_scaling`): Sharp, as large as fits; Whole pixels, as tall as a whole number of the Saturn's
-  lines fits (a field's, for an interlaced picture), with a border round it; Smooth, with high resolution off the
-  Saturn's picture drawn at its own size times the fixed resolution and softened up. `FitPicture` and
-  `Gpu::SetFit` in `video/gpu.h`; the software renderer fits its picture the same way.
-- **Picture shape** (`display_shape`): 4:3 (16:9 in widescreen), square pixels (352 x 224 is 11:7), or the whole
-  window.
-- **Window size** (`window_size`): 3x 240 lines, or 2x to 6x (`--scale` still wins).
-- **VSync** (`display_vsync`; GPU renderer; on the launcher only): Off, each picture shown at once (it can tear);
+- **Window mode** (`window_mode`; Display): Windowed, Fullscreen, or Borderless, a window with no edges as large as
+  the screen (recomp-common's `borderless.h`), for overlays, recorders and RTX HDR. F11 and Alt+Enter switch between
+  a window and the full screen it was last, and keep it. `--fullscreen` opens it full screen for one run.
+- **Window size** (`window_size`; Display): 3x 240 lines, or 2x to 6x (`--scale` still wins). Shown 2x to 6x; kept
+  numbered as before (3x is 0). Used when the game next starts.
+- **Scaling mode** (`scaling_mode`; Display): Fit, as large as fits; Whole pixels, as tall as a whole number of the
+  Saturn's lines fits (a field's, for an interlaced picture), with a border round it; Stretch, the whole window.
+  `FitPicture` and `Gpu::SetFit` in `video/gpu.h`; the software renderer fits its picture the same way.
+- **Aspect ratio** (`widescreen`; Display): Original (4:3), Widescreen (16:9), or Square pixels (352 x 224 is 11:7).
+- **VSync** (`display_vsync`; GPU renderer; Display): Off, each picture shown at once (it can tear);
   On, the newest picture at the screen's next refresh (mailbox), where the display offers that. The port paces the
   frames either way, so the game's speed does not change. Synced to the screen on a CRT and with smooth motion's own
-  rate whatever this says.
-- **Shader** (`display_shader`): the picture through one of RetroArch's slang presets, by
+  rate whatever this says. Changed in the menu, from the next picture.
+- **Scaling filter** (`scaling_filter`; Graphics): Sharp; Smooth, with high resolution off the Saturn's picture drawn
+  at its own size times the fixed resolution and softened up (not with Whole pixels); or one of the shaders below
+  (`display_shader`'s presets, in its order, after these two).
+- **Rumble** (`rumble`; Controls): Off, Low, Medium or High (0 is High, the old On; 1 Off, 2 Low, 3 Medium).
+- **Run-ahead**, **Controller** and **Touch controls** are on Controls, **FPS counter** on Interface, **Custom
+  soundtrack** on Audio, **Mesh as transparency** on Graphics.
+- The shaders (`scaling_filter` from 2):
+  the picture through one of RetroArch's slang presets, by
   [librashader](https://github.com/SnowflakePowered/librashader) (`port/shading.h`, the same code as cps2recomp's).
   librashader is a library beside the game (`librashader.dylib` in a macOS app's Frameworks, `.so` and `.dll`
   beside the program), opened only when a shader is chosen; the presets are in `shaders/` beside the program (in a
@@ -416,7 +430,7 @@ how the port always drew it):
   at the Saturn's own size (`Gpu::SetNative`), reads it back with the readout over it, and librashader draws it to
   the window; the menu goes over it unshaded. Switching a shader on or off in the menu makes the window again.
   Without a shader nothing is read back and nothing changes.
-- **Smooth motion** (`smooth_motion`; GPU renderer, no shader; only for a game whose sources set
+- **Frame rate** (`smooth_motion`; Display; GPU renderer, no shader; only for a game whose sources set
   `Game::smoothMotion`): for a screen of 120 Hz or more, one to three pictures in between each two of the game's
   frames, with what has moved put part of the way back, and what moves at a steady speed shown between dots so
   that every picture is an even step (docs/VIDEO.md, In-between pictures). The game runs as ever; the pictures
@@ -455,8 +469,8 @@ on), and `DOWN=XxY`, `DRAG=XxY` and `UP=XxY` move it (the window's points), `EDI
 ## Arcade monitor
 
 A CRT of 15 kHz, as cps2recomp has it (recomp-common's `arcade_screen.h`, `arcade_sdl.h` and `crt_picture.h`;
-`port/frontend_sdl.cpp`). Two settings, on the launcher only (`port/main.cpp`'s `LauncherFeatureList`; the in-game
-menu leaves their category out), so a mode the monitor can't take is never chosen while playing. Not on Android.
+`port/frontend_sdl.cpp`). Two settings on the Display tab, used when the game next starts (the menu
+says so), so a mode the monitor can't take is never switched to while playing. Not on Android.
 
 - **CRT output** (`crt_output`): Off, TV or Arcade monitor (Switchres's `generic_15` or `arcade_15` ranges). On: the
   window opens on the CRT and goes full screen there, even with full screen off. On Windows Switchres makes a super
@@ -465,7 +479,7 @@ menu leaves their category out), so a mode the monitor can't take is never chose
   within 5 Hz), else the desktop as it is, the picture fitted as the Display page says.
 - **CRT screen** (`crt_display`): Auto (the screen whose desktop has 576 lines or fewer, else the main one), or the
   main, second, third or fourth.
-- **CRT picture** (the menu's Display > Arcade monitor; only on a mode Switchres made): a test grid in place of the
+- **CRT picture** (the last row of the menu's Display tab; only on a mode Switchres made): a test grid in place of the
   game, its size and place on the CRT changed with the d-pad, the shoulders (or the arrows, Q and E), X / Delete puts
   it back, A / Enter keeps it, B / Esc goes back. Kept for every recomp port on the computer (recomp's `crt.ini`).
 
