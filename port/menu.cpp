@@ -6,6 +6,7 @@
 #include "game.h"
 #include "pictures.h"
 #include "port.h"
+#include "settings_standard.h"
 
 #include "../recomp-common/menu_sdl.h"
 #ifdef SATRECOMP_ICON
@@ -23,14 +24,12 @@ namespace port {
 namespace {
     // Hotkeys for the in-game menu's options (recomp-common hotkey.h): off for now, as in cps2recomp; the code is kept
     constexpr bool kHotkeys = false;
-    // What the in-game menu leaves out, to keep it to what a player changes while playing: the settings that are set
-    // once go to the launcher (port/main.cpp's LauncherFeatureList lists those it shows)
+    // What the in-game menu leaves out: what is not a setting (a developer's export, a picture size for recording).
+    // Every setting is in it, as on the launcher and in RecompLauncher (the recomp launchers' standard): those the game
+    // takes only as it starts (Window size, the CRT's) say so (settings_standard.h, NextStart)
     bool InGameMenu(const satrecomp::Feature &feature) {
         const std::string name = feature.name;
-        if (std::string(feature.category) == "Arcade monitor") {
-            return false; // (the CRT's: set on the launcher, where a mode the monitor may not take is never chosen while playing)
-        }
-        for (const char *one : {"window_size", "display_vsync", "display_borderless", "display_picture", "skip_intro", "export_svg", "video_size"}) {
+        for (const char *one : {"display_picture", "skip_intro", "export_svg", "video_size"}) {
             if (name == one) {
                 return false;
             }
@@ -41,13 +40,16 @@ namespace {
     bool ReadOnly(const std::string &name) {
         return name.size() > 5 && name.compare(name.size() - 5, 5, "_best") == 0;
     }
-    // The order a tab's rows come in: those most often changed first (the rest after them, as the game lists them)
+    // The order a tab's rows come in: the launcher's, tab by tab (the rest after them, as the game lists them)
     int MenuRank(const std::string &name) {
         static const char *const kOrder[] = {
-            "run_ahead", "rewind", "music_carries_on", "quick_rounds",                                         // Game
-            "display_shader", "display_shape", "display_scaling", "widescreen", "free_camera",                // Display
-            "custom_soundtrack",                                                                              // Sound
-            "touch_controls",
+            "rewind", "music_carries_on", "quick_rounds", "free_camera",                                       // Gameplay
+            "analog_pad", "control_pad", "rumble", "run_ahead", "touch_controls",                              // Controls
+            "window_mode", "window_size", "scaling_mode", "smooth_motion", "widescreen", "display_shape",       // Display
+            "display_vsync", "zoom", "crt_output", "crt_display",
+            "scaling_filter", "mesh_transparency", "movie_pictures",                                          // Graphics
+            "custom_soundtrack", "japanese_voices",                                                           // Audio
+            "fps_counter",                                                                                    // Interface
         };
         for (size_t i = 0; i < std::size(kOrder); i++) {
             if (name == kOrder[i]) {
@@ -57,7 +59,7 @@ namespace {
         return static_cast<int>(std::size(kOrder));
     }
     // The first page's own rows
-    enum { kSetResetPoint = 1, kGoToResetPoint };
+    enum { kSetResetPoint = 1, kGoToResetPoint, kCrtPicture };
 } // namespace
 
 void Menu::Open(bool withStates) {
@@ -114,16 +116,47 @@ void Menu::Configure(bool withStates) {
         }
     }
     std::stable_sort(m_of.begin(), m_of.end(), [&all](size_t a, size_t b) { return MenuRank(all[a].name) < MenuRank(all[b].name); });
+    m_menuChoices.clear();
     for (const size_t i : m_of) {
         const satrecomp::Feature &feature = all[i];
         m_ids.push_back(feature.name);
-        config.features.push_back({feature.category, feature.title, feature.description, {feature.choices.begin(), feature.choices.end()}});
+        std::vector<std::string> choices(feature.choices.begin(), feature.choices.end());
+        if (const std::vector<int> &order = ShownOrder(feature.name); !order.empty() && order.size() == choices.size()) {
+            for (size_t shown = 0; shown < order.size(); shown++) {
+                choices[shown] = feature.choices[static_cast<size_t>(order[shown])];
+            }
+        }
+        m_menuChoices.push_back(choices);
+        config.features.push_back({feature.category, feature.title, feature.description, choices});
     }
     // (what the player chose: a training aid shows as chosen outside a training session too, where it does nothing)
-    config.value = [this](size_t row) { return row < m_of.size() ? satrecomp::FeatureSetting(satrecomp::TheGame().features[m_of[row]].name) : 0; };
-    config.setValue = [this](size_t row, int value) {
+    // (a row whose choices are shown in another order than numbered: ShownOrder; the menu counts in the order shown)
+    const auto shown = [](const char *name, int value) {
+        const std::vector<int> &order = ShownOrder(name);
+        const auto at = std::find(order.begin(), order.end(), value);
+        return at == order.end() ? value : static_cast<int>(at - order.begin());
+    };
+    const auto numbered = [](const char *name, int value) {
+        const std::vector<int> &order = ShownOrder(name);
+        return value >= 0 && static_cast<size_t>(value) < order.size() ? order[static_cast<size_t>(value)] : value;
+    };
+    config.value = [this, shown](size_t row) {
+        if (row >= m_of.size()) {
+            return 0;
+        }
+        const char *name = satrecomp::TheGame().features[m_of[row]].name;
+        return shown(name, satrecomp::FeatureSetting(name));
+    };
+    config.setValue = [this, numbered](size_t row, int value) {
         if (row < m_of.size() && !ReadOnly(satrecomp::TheGame().features[m_of[row]].name)) {
-            satrecomp::SetFeatureValue(satrecomp::TheGame().features[m_of[row]].name, value);
+            const satrecomp::Feature &feature = satrecomp::TheGame().features[m_of[row]];
+            satrecomp::SetFeatureValue(feature.name, numbered(feature.name, value));
+            if (NextStart(feature.name)) {
+                // (the standard's words for a setting the game takes as it starts)
+                const std::vector<std::string> &choices = m_menuChoices[row];
+                m_menu.Note(std::string(feature.title) + ": " + (value >= 0 && static_cast<size_t>(value) < choices.size() ? choices[static_cast<size_t>(value)] : "") +
+                            ", used when the game next starts");
+            }
         }
     };
     // (a best: only the one it is, Left and Right pass it by)
@@ -143,8 +176,8 @@ void Menu::Configure(bool withStates) {
         recomp::Ini preset("");
         recomp::SetPreset(preset, list, "enhanced");
         std::vector<int> defaults = recomp::FeatureValues(preset, list);
-        config.defaultValue = [this, defaults = std::move(defaults)](size_t row) {
-            return row < m_of.size() && m_of[row] < defaults.size() ? defaults[m_of[row]] : 0;
+        config.defaultValue = [this, shown, defaults = std::move(defaults)](size_t row) {
+            return row < m_of.size() && m_of[row] < defaults.size() ? shown(satrecomp::TheGame().features[m_of[row]].name, defaults[m_of[row]]) : 0;
         };
     }
     config.confirmName = recomp::sdl::kConfirmName;
@@ -165,6 +198,47 @@ void Menu::Configure(bool withStates) {
     // (as tabs: the command row, then Game, Display, Sound, Online, Training, Modes, Stage, Cheats and Capture;
     // layout::Tabbed lays the pages out as Standard does as well)
     layout::Tabbed(config, rows);
+    // The tabs of the recomp launchers' standard (settings_standard.h), in its order and with its names, in place of
+    // the shared layout's Game, Display and Sound: Gameplay (the Game page: Speed, Mute, the game's own; the reset
+    // point and Reset all options, last), Controls, Display, Graphics, Audio, Interface, Accessibility; then the
+    // shared layout's others (a tab with nothing on it is left out)
+    {
+        const std::vector<std::string> own = {kTabControls, kTabGraphics, kTabAudio, kTabInterface, kTabAccessibility};
+        std::vector<recomp::MenuTab> tabs;
+        for (recomp::MenuTab &tab : config.tabs) {
+            if (tab.name == layout::kTabGame) {
+                tab.name = kTabGameplay;
+                // (the standard's tabs are tabs, not rows of Gameplay that open them)
+                tab.rows.erase(std::remove_if(tab.rows.begin(), tab.rows.end(),
+                                              [&](const recomp::MenuRow &row) {
+                                                  return row.kind == recomp::MenuRow::Page &&
+                                                         std::find(own.begin(), own.end(), row.title) != own.end();
+                                              }),
+                               tab.rows.end());
+                tabs.push_back(tab);
+                tabs.push_back({kTabControls, {kTabControls}});
+            } else if (tab.name == layout::kTabDisplay) {
+#ifndef __ANDROID__
+                // After the CRT's settings: the CRT picture, the picture's size and place on the CRT, set on a test grid
+                // (the frontend's: recomp-common's crt_picture.h)
+                tab.rows.push_back({recomp::MenuRow::Action, kCrtPicture, "CRT picture",
+                                    "The picture's size and place on the CRT, set on the CRT itself: a test grid in place of the game, "
+                                    "the d-pad or the arrows moving it, the shoulders or Q and E making it narrower or wider (the "
+                                    "mode's own timings, never scaled). Kept for every game on this computer. Only with the CRT "
+                                    "output on, on Windows."});
+#endif
+                tabs.push_back(tab);
+                tabs.push_back({kTabGraphics, {kTabGraphics}});
+            } else if (tab.name == layout::kTabSound) {
+                tabs.push_back({kTabAudio, {kTabAudio}});
+                tabs.push_back({kTabInterface, {kTabInterface}});
+                tabs.push_back({kTabAccessibility, {kTabAccessibility}});
+            } else {
+                tabs.push_back(tab);
+            }
+        }
+        config.tabs = std::move(tabs);
+    }
     for (recomp::MenuTab &tab : config.tabs) {
         if (modesPage && tab.name == layout::kTabModes) {
             tab.pages.push_back("Modes"); // (its rows, not a row that leads to them)
@@ -179,15 +253,7 @@ void Menu::Configure(bool withStates) {
         m_commands.push_back(Action::EditTouch);
     }
 #ifndef __ANDROID__
-    // The Arcade monitor page under Display (its settings are the launcher's) with the CRT picture: the picture's size
-    // and place on the CRT, set on a test grid (the frontend's: recomp-common's crt_picture.h)
-    config.pages.push_back({"Arcade monitor", layout::kDisplay, "A CRT in a mode of 240 lines at the Saturn's own rate: set on the launcher.", false});
-    config.commands.push_back({"Arcade monitor", "CRT picture",
-                               "The picture's size and place on the CRT, set on the CRT itself: a test grid in place of the game, "
-                               "the d-pad or the arrows moving it, the shoulders or Q and E making it narrower or wider (the "
-                               "mode's own timings, never scaled). Kept for every game on this computer. Only with the CRT "
-                               "output on, on Windows."});
-    m_commands.push_back(Action::CrtPicture);
+    // (the CRT picture: an action row of the Display tab, after the CRT's settings, below)
 #endif
     if (satrecomp::TheGame().exportPictures) {
         // A Pictures page under Game (after Cheats and Sound), with its two commands (Press: the first exports, the
@@ -300,7 +366,8 @@ Menu::Action Menu::ActionOf(const recomp::Menu::Chosen &chosen) {
     case recomp::Menu::Chosen::Reset: return Action::ResetGame;
     case recomp::Menu::Chosen::ResetOptions: return Action::ResetOptions;
     case recomp::Menu::Chosen::Command: return chosen.id >= 0 && chosen.id < static_cast<int>(m_commands.size()) ? m_commands[static_cast<size_t>(chosen.id)] : Action::None;
-    case recomp::Menu::Chosen::Action: return chosen.id == kSetResetPoint ? Action::SetResetPoint : Action::GoToResetPoint;
+    case recomp::Menu::Chosen::Action:
+        return chosen.id == kCrtPicture ? Action::CrtPicture : chosen.id == kSetResetPoint ? Action::SetResetPoint : Action::GoToResetPoint;
     default: return Action::None;
     }
 }

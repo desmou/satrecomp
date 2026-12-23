@@ -2,6 +2,14 @@
 
 ## Unreleased
 
+- **The settings as the recomp launchers name and group them** (`port/settings_standard.cpp`; docs/FEATURES.md):
+  the in-game menu's tabs are Gameplay, Controls, Display, Graphics, Audio, Interface and Accessibility, and every
+  setting is in it, as on the launcher and in RecompLauncher, with the same names and choices: Window mode
+  (Windowed, Fullscreen, Borderless; in place of Full screen as), Window size, Scaling mode (Fit, Whole pixels,
+  Stretch), Frame rate (smooth motion's rates), Aspect ratio (with Square pixels), VSync, CRT output and CRT screen
+  on Display; Scaling filter (Sharp, Smooth and the shaders) on Graphics; Rumble (Off, Low, Medium, High),
+  Run-ahead, Controller and Touch controls on Controls; FPS counter on Interface. Window size and the CRT's say they
+  are used when the game next starts. A settings.ini from before is read once into the new keys.
 - **Smooth motion drawn by the game itself, further** (docs/VIDEO.md, Drawn by the game itself): `Game::betweenFloor`
   puts the floor (the rotation screen, drawn by the GPU line by line) part of the way in each in-between picture, for
   a game whose floor changes with the swap that shows a picture; `Game::betweenRunsLater` starts the runs a frame or

@@ -109,6 +109,7 @@ private:
     recomp::Hotkeys m_hotkeys;
     bool m_hotkeysLoaded = false;
     std::vector<size_t> m_of;       // (each menu feature row's place in the game's features)
+    std::vector<std::vector<std::string>> m_menuChoices; // (each row's choices as shown: Configure)
     std::vector<std::string> m_ids; // (each menu feature's id, for the hotkeys)
     std::vector<Action> m_commands; // (what each of the config's commands does, by place)
 };
