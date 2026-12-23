@@ -817,6 +817,8 @@ int RunWindowed(Port &port) {
 #endif
     uint64_t speedFrom = SDL_GetTicksNS(), speedPass = speedFrom, speedLongest = 0, speedFrame = 0;
     uint64_t nextFrame = SDL_GetTicksNS();
+    recomp::FrameTimeGraph frameTime; // (the Frame time graph: recomp-common/frame_time.h)
+    uint64_t frameTimeAt = 0;         // (when the last frame counted was done)
     bool running = true;
     // The CRT picture (the menu's command: recomp-common's crt_picture.h): a test grid in place of the game, which
     // doesn't run meanwhile; the player's presses its own
@@ -1618,6 +1620,8 @@ int RunWindowed(Port &port) {
                 runs++;
             }
         }
+        const bool atPace = runs == 1 && !paused && port.menu.FullSpeed() && !port.opt.unthrottled; // (a frame to count: Frame time graph)
+        const uint64_t workFrom = SDL_GetTicksNS();
         stepFrame = false;
         port.stepping = paused; // (a frame at a time: no run-ahead)
         if (port.online) {
@@ -1677,6 +1681,14 @@ int RunWindowed(Port &port) {
         }
         audio.pending.clear();
 
+        // (the Frame time graph: the frame's work, not the picture's showing, whose waits are the screen's)
+        {
+            const uint64_t now = SDL_GetTicksNS();
+            frameTime.Frame(atPace ? static_cast<double>(now - workFrom) / 1e6 : 0, static_cast<double>(frameNs) / 1e6,
+                            atPace && frameTimeAt ? static_cast<double>(now - frameTimeAt) / 1e6 : 0);
+            frameTimeAt = atPace ? now : 0;
+            SetHudFrameTime(satrecomp::FeatureOn("frame_time_graph") ? &frameTime : nullptr);
+        }
         arcade.WorkDone(); // (the frame run; drawing it and showing it are below)
         if (port.gpu) {
             // (a window, not full screen or maximized, takes the picture's shape again when that changes:

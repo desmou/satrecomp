@@ -1135,7 +1135,10 @@ App::App(SDL_Window* window, const std::function<void()>& waiting)
         // (a file the port knows of near the program, or in the folder the download was unpacked to, is looked for
         // once the check of a remembered one is done: frame(), which knows whether it turned out usable)
         beside_wanted_ = beside_wanted_ || (one.about->game_page && one.about->find_beside) ||
-                         (one.about->game_page && one.about->candidates && std::filesystem::is_directory(roms_beside(), unreadable));
+                         (one.about->game_page && one.about->candidates && std::filesystem::is_directory(roms_beside(), unreadable)) ||
+                         (one.about->game_page && std::any_of(slots_.begin(), slots_.end(), [&](const auto& other) {
+                              return other.get() != &one && other->exe == one.exe;  // (its file: look_beside)
+                          }));
     }
     migrate_global_display();
     find_shared();
@@ -2415,19 +2418,32 @@ void App::look_beside() {
     std::error_code roms_error;
     const std::filesystem::path roms = roms_beside();
     const bool has_roms = std::filesystem::is_directory(roms, roms_error);
-    std::vector<std::pair<size_t, const launcher::Description*>> games;
+    struct Wanting {
+        size_t which;
+        const launcher::Description* about;
+        std::vector<std::string> kin;
+    };
+    std::vector<Wanting> games;
     for (size_t which = 0; which < slots_.size(); which++) {
         Slot& one = *slots_[which];
-        if (!one.about->game_page || (!one.about->find_beside && !(has_roms && one.about->candidates)) || !one.has_program()) {
-            continue;
-        }
+        // (a game that is another's program, started another way: that game's file may be its too)
+        std::vector<std::string> kin;
         bool usable = false;
         {
             std::lock_guard<std::mutex> lock(mutex_);
             usable = !one.file_path.empty() && one.file.usable();
+            for (const auto& other : slots_) {
+                if (other.get() != &one && other->exe == one.exe && !other->file_path.empty()) {
+                    kin.push_back(other->file_path);
+                }
+            }
+        }
+        if (!one.about->game_page || (kin.empty() && !one.about->find_beside && !(has_roms && one.about->candidates)) ||
+            !one.has_program()) {
+            continue;
         }
         if (!usable) {
-            games.push_back({which, one.about});
+            games.push_back({which, one.about, std::move(kin)});
         }
     }
     if (games.empty()) {
@@ -2438,13 +2454,18 @@ void App::look_beside() {
         std::vector<FoundBeside> found;
         // (the roms folder's folders, read once: as a chosen folder is, find_in)
         const std::vector<std::filesystem::path> roms_folders = has_roms ? recomp::FoldersWithin(roms) : std::vector<std::filesystem::path>();
-        for (const auto& [which, about] : games) {
+        for (const auto& [which, about, kin] : games) {
             if (stopping_) {
                 break;
             }
             std::vector<std::filesystem::path> tries;
+            for (const std::string& file : kin) {
+                tries.push_back(std::filesystem::u8path(file));
+            }
             if (about->find_beside) {
-                tries = about->find_beside(install);
+                for (std::filesystem::path& file : about->find_beside(install)) {
+                    tries.push_back(std::move(file));
+                }
             }
             if (about->candidates && !roms_folders.empty()) {
                 // (a game's first candidate in any of those folders before its second in any, the nearer folder first)

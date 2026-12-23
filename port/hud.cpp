@@ -102,11 +102,25 @@ void HudPanelChanged() {
     g_noteSerial++;
 }
 
+namespace {
+    const recomp::FrameTimeGraph *g_frameTime = nullptr;
+    uint64_t g_frameTimeMade = 0; // (its bars when last told of)
+} // namespace
+
+void SetHudFrameTime(const recomp::FrameTimeGraph *graph) {
+    const uint64_t made = graph ? graph->Made() : 0;
+    if (graph != g_frameTime || made != g_frameTimeMade) {
+        g_frameTime = graph;
+        g_frameTimeMade = made;
+        g_noteSerial++;
+    }
+}
+
 uint64_t HudShownSerial() {
     return satrecomp::HudSerial() + g_noteSerial;
 }
 bool HudShows() {
-    return g_panel || !g_note.empty() || !g_portLines.empty() || !satrecomp::Hud().empty() || !satrecomp::HudCircles().empty() || satrecomp::TheHudDiagram().width > 0;
+    return g_panel || g_frameTime || !g_note.empty() || !g_portLines.empty() || !satrecomp::Hud().empty() || !satrecomp::HudCircles().empty() || satrecomp::TheHudDiagram().width > 0;
 }
 
 void DrawHud(uint32_t *pixels, int width, int height) {
@@ -153,6 +167,24 @@ void DrawHud(uint32_t *pixels, int width, int height) {
         const float y = std::clamp(line.y * static_cast<float>(height), 0.0f, std::max(static_cast<float>(height) - h, 0.0f));
         layer.Rect(x, y, w, h, kPanel);
         layer.Text(x + pad, y + pad, d, kWhite, line.text);
+    }
+    if (g_frameTime) {
+        // (drawn small, then each of its dots as large as the lines' and its box as see-through as theirs)
+        constexpr int kW = recomp::FrameTimeGraph::kSmallWidth, kH = recomp::FrameTimeGraph::kSmallHeight;
+        constexpr uint32_t kBehind = 0xFF000000u | kPanel.b << 16 | kPanel.g << 8 | kPanel.r;
+        std::vector<uint32_t> dots(static_cast<size_t>(kW) * kH, kBehind);
+        g_frameTime->DrawSmall({dots.data(), kW, kH}, 0, 0, 255);
+        const float left = static_cast<float>(width) - (kW + 2) * d, top = 2 * d;
+        for (int y = 0; y < kH; y++) {
+            for (int x = 0; x < kW; x++) {
+                const uint32_t c = dots[static_cast<size_t>(y) * kW + static_cast<size_t>(x)];
+                // (from edge to edge in whole pixels, so that no two dots lie over each other or leave a gap)
+                const float x0 = std::floor(left + static_cast<float>(x) * d), x1 = std::floor(left + static_cast<float>(x + 1) * d);
+                const float y0 = std::floor(top + static_cast<float>(y) * d), y1 = std::floor(top + static_cast<float>(y + 1) * d);
+                layer.Rect(x0, y0, x1 - x0, y1 - y0,
+                           c == kBehind ? kPanel : Rgba{static_cast<uint8_t>(c), static_cast<uint8_t>(c >> 8), static_cast<uint8_t>(c >> 16), 255});
+            }
+        }
     }
     if (g_panel) {
         g_panel(pixels, width, height); // (over the rest)
