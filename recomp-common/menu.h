@@ -110,6 +110,8 @@ struct MenuPage {
     bool counts = true;      // its row says how many of its features are on
     // Speed and Mute rows at the top of this page, rather than on the first page (other kinds are left out here)
     std::vector<MenuRow::Kind> rows = {};
+    // Its commands first, above those rows (the Training mode page's Start, which a player comes to the page for)
+    bool commandsFirst = false;
 };
 
 // A tab of the tabbed menu (MenuConfig::tabs): the rows of its pages one after another (each page's under a heading of

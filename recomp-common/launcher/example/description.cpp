@@ -4,6 +4,8 @@
 // read is "the game". A real port checks the file against what it was made from, and only ever reads it.
 #include "launcher.h"
 
+#include <cstdlib>
+#include <string>
 #include <cstdio>
 
 namespace {
@@ -85,6 +87,9 @@ const launcher::Description &launcher::describe() {
             {"widescreen", "Widescreen", "16:9. Needs high resolution.", false, "high_resolution"},
         };
         d.bindings = {kActions, static_cast<int>(sizeof kActions / sizeof kActions[0]), 2};
+        if (const char* layout = std::getenv("EXAMPLE_LAYOUT"); layout && std::string(layout) == "tabs") {
+            d.layout = launcher::Description::Layout::Tabs;  // (for the tests: the example's own is the Sidebar layout)
+        }
         d.controls = {{"Keys", "Esc or F1: menu (save states, cheats, quit)   F11: full screen"}};
         return d;
     }();

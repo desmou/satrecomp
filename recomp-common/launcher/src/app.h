@@ -638,7 +638,7 @@ private:
     // Start up (startup.h): open with the computer, full screen, straight into a game; the computer restarted or shut
     // down from the games' menu and from here
     void startup_card(float width);
-    bool full_screen() const;    // (the window full screen: a close button of the launcher's own)
+    void close_button(ImVec2 at, ImVec2 cell, bool reachable);  // (the launcher's own, red, at the top right)
     void close_launcher();
     void start_game_step();      // (the Start up card's game, started once its file is checked)
     void power_after_game();     // (a game's menu asked for the computer to restart or shut down: done)
@@ -926,6 +926,10 @@ private:
     unsigned focus_seen_ = 0;      // what it was on in the last frame
     bool focus_page_ = false;      // put the ring on the first thing in the page
     bool right_from_sidebar_ = false;  // Right was pressed in the last frame with the ring in the sidebar
+    bool focus_close_ = false;     // put the ring on the close button (the Sidebar layout)
+    bool close_focused_ = false;   // the ring was on the close button in the last frame
+    bool page_at_top_ = true;      // the page is not scrolled
+    unsigned up_from_ = 0;         // Up was pressed in the last frame with the ring on this (the Sidebar layout; 0: it was not)
     unsigned left_from_ = 0;       // Left was pressed in the last frame with the ring on this (0: it was not)
     bool popup_was_open_ = false;  // a list was open in the last frame (Back closes that, and does no more)
 
