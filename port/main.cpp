@@ -2,6 +2,7 @@
 // Copyright (C) 2026 Tommy McLeroy. Part of satrecomp: https://github.com/tmcleroy/satrecomp
 // satrecomp port entry point: sets up the Saturn hardware, attaches the recompiled game code and runs it,
 // either in a window (frontend_sdl.cpp) or headless for tests and tools.
+#include "../recomp-common/start_launcher.h"
 #include "hud.h"
 #include "online.h"
 #include "pictures.h"
@@ -1819,6 +1820,9 @@ namespace {
 } // namespace
 
 int main(int argc, char **argv) {
+    if (recomp::StartLauncher(argc, GAME_ID)) {
+        return 0;
+    }
 #ifdef __ANDROID__
     port::StartOnAndroid();
 #endif

@@ -761,7 +761,7 @@ static ImGuiKey pad_back_key() {
     return ImGui::GetCurrentContext() && ImGui::GetIO().ConfigNavSwapGamepadButtons ? ImGuiKey_GamepadFaceDown : ImGuiKey_GamepadFaceRight;
 }
 
-int play_directly(const std::string& id, const std::vector<std::string>& extra) {
+int play_directly(const std::string& id, const std::vector<std::string>& extra, bool* needs_setup) {
     // Straight into the game with the file chosen earlier (e.g. a Steam shortcut in Game Mode).
     std::vector<Target> all = targets();
     const Target* target = &all.front();
@@ -788,6 +788,10 @@ int play_directly(const std::string& id, const std::vector<std::string>& extra) 
         recomp::shaders::Prepare(recomp::shaders::LauncherFolder(player_folder(LAUNCHER_GAME_NAME, LAUNCHER_HOME_ENV)));
     }
     if (about.game_page && !about.check(read_file(prefs.get(target->file_section, about.file_key))).usable()) {
+        if (needs_setup) {
+            *needs_setup = true;
+            return 0;
+        }
         say(SDL_MESSAGEBOX_INFORMATION, target->name, about.file_not_set_up);
         return 1;
     }
