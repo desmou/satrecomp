@@ -343,7 +343,8 @@ const Description &describe();
 struct CollectionGame {
     const char *id;          // short name: --play ID, --page ID, and its sections of the launcher.ini
     const char *name;        // as the player reads it; its folder too, unless `folder` says (as LAUNCHER_GAME_NAME is a port's)
-    const char *exe;         // its program, beside the launcher (as LAUNCHER_GAME_EXE)
+    const char *exe;         // its program, beside the launcher (as LAUNCHER_GAME_EXE); two games may share one, started
+                             // differently: one with no file of its own is given the other's, if its check takes it
     const char *home_env;    // a variable naming a folder to use instead of its own, for tests (LAUNCHER_HOME_ENV)
     Description description; // what a launcher of its own is told (its pages, if any, are not shown)
     // The series it is one of, as the player reads it ("Street Fighter Alpha"), or nullptr. Two or more games of a series

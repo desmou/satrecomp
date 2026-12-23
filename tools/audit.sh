@@ -19,8 +19,8 @@ grep_files() { grep -v -e '^tools/audit\.sh$' -e '^port/decoders/' "$LIST" | tr 
 
 check "no game, disc, BIOS, save or archive file types" "$(grep -iE '\.(bin|cue|iso|chd|ccd|img|sub|mdf|mds|gdi|rom|bkr|sav|srm|state|zip|7z|rar|key)$' "$LIST" || true)"
 check "nothing made from a game (block lists, generated code, memory dumps, input movies)" "$(grep -E '(^|/)(work|build)/|(^|/)blocks[^/]*\.txt|blocks_[0-9]+\.cpp$|decode\.bin$|(^|/)gen(-ref)?/|\.(dump|ram)$|(^|/)movies/' "$LIST" || true)"
-# (and recomp-common's made-up games, its launcher catalog's tests)
-check "no game but the stand-in" "$(grep -E '(^|/)games/' "$LIST" | grep -v -e '^example/games/example/game\.cfg$' -e '^recomp-common/launcher/catalog/tests/[a-z]*/games/[a-z_]*/game\.\(cfg\|toml\)$' || true)"
+# (and the made-up entries recomp-common's catalog checker is tested with)
+check "no game but the stand-in" "$(grep -E '(^|/)games/' "$LIST" | grep -v -e '^example/games/example/game\.cfg$' -e '^recomp-common/launcher/catalog/tests/' || true)"
 # (but recomp-common's country flags, compiled into the launcher: THIRD_PARTY_NOTICES.md)
 check "no pictures, sound or video" "$(grep -iE '\.(png|jpe?g|gif|bmp|ppm|webp|mp4|mov|webm|wav|ogg|mp3|flac)$' "$LIST" | grep -vx 'recomp-common/launcher/flags\.png' || true)"
 # (the published checksums of the libraries the builds download, the commits they are pinned to, and the hashes of
