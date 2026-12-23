@@ -129,6 +129,11 @@ static void RegisterPortFeatures() {
                              "4:3: as a television showed it (16:9 in widescreen). Square pixels: each pixel as wide as it "
                              "is tall, a little wider. Fill: the whole window or screen, stretched to it.",
                              0, {"4:3", "Square pixels", "Fill"}});
+    game.features.push_back({"frame_time_graph", "Display", "Frame time graph",
+                             "In the top right corner: how long this machine works on each frame, in milliseconds, as bars against "
+                             "the time the Saturn's screen gives one (the line): green with time to spare, yellow, then red where "
+                             "frames begin to drop. It is the processor's time: where the graphics chip is what falls behind, the "
+                             "late frame is marked red over the line."});
     // (display_shader: Port::ShaderPreset, shading.h; the presets are in shaders/ beside the program, kShaderPresets,
     // made with librashader by tools/librashader.sh)
     game.features.push_back({"display_shader", "Display", "Shader",

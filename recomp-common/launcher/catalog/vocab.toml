@@ -1,0 +1,102 @@
+# SPDX-License-Identifier: GPL-3.0-only
+# Copyright (C) 2026 Tommy McLeroy. Part of recomp-common: https://github.com/tmcleroy/recomp-common
+#
+# The fixed words of a game's catalog entry (games/<id>/game.toml; README.md here). Each list maps a key, as written in
+# game.toml, to the name a player reads. Add a word here before a game uses it; never rename a key (players' saved
+# filters and collections name them), only its label.
+schema = 1
+
+[genre]
+fighting = "Fighting"
+shmup = "Shoot 'em up"
+beat-em-up = "Beat 'em up"
+run-and-gun = "Run and gun"
+puzzle = "Puzzle"
+platform = "Platform"
+sports = "Sports"
+racing = "Racing"
+action = "Action"
+quiz = "Quiz"
+misc = "Other"
+
+[subgenre]
+2d-versus = "2D versus"
+3d-versus = "3D versus"
+tag-team = "Tag team"
+team = "Team battle"
+weapon = "Weapon fighting"
+boss-rush = "Boss rush"
+vertical = "Vertical"
+horizontal = "Horizontal"
+bullet-hell = "Bullet hell"
+falling-block = "Falling blocks"
+competitive = "Competitive"
+football = "Football"
+basketball = "Basketball"
+golf = "Golf"
+tennis = "Tennis"
+dodgeball = "Dodgeball"
+disc = "Flying disc"
+wrestling = "Wrestling"
+lightgun = "Light gun"
+typing = "Typing"
+
+[family]
+capcom-cps = "Capcom CPS"
+snk-neogeo = "SNK Neo Geo"
+sega-naomi = "Sega NAOMI"
+cave = "Cave"
+igs = "IGS"
+toaplan = "Toaplan"
+psikyo = "Psikyo"
+kaneko = "Kaneko"
+seibu = "Seibu Kaihatsu"
+seta = "Seta"
+taito = "Taito"
+
+# board key = { label, family }
+[board]
+cps1 = { label = "CPS-1", family = "capcom-cps" }
+"cps1.5" = { label = "CPS-1.5", family = "capcom-cps" }
+cps2 = { label = "CPS-2", family = "capcom-cps" }
+cps3 = { label = "CPS-3", family = "capcom-cps" }
+neogeo = { label = "Neo Geo MVS", family = "snk-neogeo" }
+naomi = { label = "NAOMI", family = "sega-naomi" }
+naomi-gd = { label = "NAOMI GD-ROM", family = "sega-naomi" }
+atomiswave = { label = "Atomiswave", family = "sega-naomi" }
+cv1000 = { label = "CV1000", family = "cave" }
+cave68k = { label = "Cave 68000", family = "cave" }
+pgm = { label = "IGS PGM", family = "igs" }
+toaplan2 = { label = "Toaplan 2", family = "toaplan" }
+psikyo = { label = "Psikyo 68EC020", family = "psikyo" }
+psikyosh = { label = "Psikyo SH-2", family = "psikyo" }
+skns = { label = "Kaneko Super Nova", family = "kaneko" }
+seibuspi = { label = "Seibu SPI", family = "seibu" }
+ssv = { label = "Seta SSV", family = "seta" }
+taitof2 = { label = "Taito F2", family = "taito" }
+
+[orientation]
+horizontal = "Yoko"
+vertical = "Tate"
+
+[status]
+complete = "Complete"
+beta = "Beta"
+experimental = "Experimental"
+
+[feature]
+online = "Online play"
+rollback = "Rollback"
+training = "Training mode"
+widescreen = "Widescreen"
+soundtrack = "Custom soundtrack"
+side-art = "Side art"
+replays = "Replays"
+modes = "Alternative modes"
+hit-boxes = "Hit boxes"
+colour-editor = "Colour editor"
+model-viewer = "Model viewer"
+stages = "Stage select"
+guest-stages = "Guest stages"
+crt = "Arcade monitor"
+save-states = "Save states"

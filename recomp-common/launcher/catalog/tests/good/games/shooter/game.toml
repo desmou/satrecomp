@@ -1,0 +1,18 @@
+# SPDX-License-Identifier: GPL-3.0-only
+# Copyright (C) 2026 Tommy McLeroy. Part of recomp-common: https://github.com/tmcleroy/recomp-common
+schema = 1
+id = "shooter"
+title = "Example Shooter"
+titles = ["Example Shooter Kai"]
+series = ["Example"]
+released = "1997-03"
+developer = ["Example Soft"]
+publisher = ["Example Publishing"]
+board = "cv1000"
+genre = "shmup"
+subgenre = ["vertical", "bullet-hell"]
+players = { max = 2, simultaneous = true, coop = true, versus = false }
+orientation = "vertical"
+controls = { stick = "8-way", buttons = 3 }
+status = "beta"
+features = ["online", "rollback", "side-art"]
