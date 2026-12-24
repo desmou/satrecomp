@@ -4,6 +4,7 @@
 #include "bindings.h"
 #include "game.h"
 #include "hud.h"
+#include "mono_sound.h"
 #include "online.h"
 #include "png_write.h"
 #include "port.h"
