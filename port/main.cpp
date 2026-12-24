@@ -146,6 +146,10 @@ static void RegisterPortFeatures() {
                              "the shaders folder beside the game's settings. The picture's shape stays as set.",
                              0, {"Off", "CRT Geom", "CRT Lottes", "CRT Royale", "CRT Guest", "CRT Light", "Scanlines: light",
                                  "Scanlines: strong", "Scanlines: OSSC", "Scanlines: dark", "xBRZ", "ScaleFX", "Your own"}});
+    // (mono_sound: mono_sound.h, in the frontend; only what is heard, so it is each player's own online)
+    game.features.push_back({"mono_sound", "Sound", "Mono sound",
+                             "Left and right played together, the same in both ears, so that with one earbud in you hear everything (many "
+                             "games send some sounds to one side only). Off: stereo, as the Saturn plays it."});
     // (custom_soundtrack: soundtrack.h; for a game whose sources name its music)
     if (!game.songs.empty()) {
         game.features.push_back({"custom_soundtrack", "Sound", "Custom soundtrack",
