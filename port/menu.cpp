@@ -48,7 +48,7 @@ namespace {
         static const char *const kOrder[] = {
             "run_ahead", "rewind", "music_carries_on", "quick_rounds",                                         // Game
             "display_shader", "display_shape", "display_scaling", "widescreen", "free_camera", "frame_time_graph",              // Display
-            "custom_soundtrack", "custom_soundtrack_volume",                                                  // Sound
+            "custom_soundtrack", "custom_soundtrack_volume", "mono_sound",                                                  // Sound
             "touch_controls",
         };
         for (size_t i = 0; i < std::size(kOrder); i++) {

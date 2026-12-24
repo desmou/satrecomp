@@ -1685,6 +1685,9 @@ int RunWindowed(Port &port) {
         if (audio.stream && !audio.pending.empty()) {
             // Drop audio rather than fall behind when running unthrottled
             if (!port.opt.unthrottled || SDL_GetAudioStreamQueued(audio.stream) < 44100 * 4 / 5) {
+                if (satrecomp::FeatureOn("mono_sound")) {
+                    MixToMono(audio.pending.data(), audio.pending.size() / 2);
+                }
                 SDL_PutAudioStreamData(audio.stream, audio.pending.data(),
                                        static_cast<int>(audio.pending.size() * sizeof(int16_t)));
             }
