@@ -312,7 +312,7 @@ int main(int argc, char** argv) {
     std::string screenshot_prefix;
     std::string press;
     bool pressing = false;
-    bool play = false;
+    bool play = false, setup = false;
     std::string play_id, page_id;
     bool big_picture = false;
     std::vector<std::string> extra;  // (after --: the game's)
@@ -332,7 +332,8 @@ int main(int argc, char** argv) {
         } else if (std::strcmp(argv[i], "--press") == 0 && i + 1 < argc) {
             press = argv[++i];
             pressing = true;
-        } else if (std::strcmp(argv[i], "--play") == 0) {
+        } else if (std::strcmp(argv[i], "--play") == 0 || std::strcmp(argv[i], "--play-or-setup") == 0) {
+            setup = std::strcmp(argv[i], "--play-or-setup") == 0;
             play = true;
             if (i + 1 < argc && argv[i + 1][0] != '-') {
                 play_id = argv[++i];
@@ -351,9 +352,13 @@ int main(int argc, char** argv) {
     }
     if (play) {
         // Straight into the game, e.g. from a Steam shortcut in Game Mode.
-        int code = play_directly(play_id, extra);
-        SDL_Quit();
-        return code;
+        bool needs_setup = false;
+        int code = play_directly(play_id, extra, setup ? &needs_setup : nullptr);
+        if (!needs_setup) {
+            SDL_Quit();
+            return code;
+        }
+        page_id = play_id;
     }
 #if defined(__linux__) && !defined(__ANDROID__)
     // (started by Steam, as on a Steam Deck in Game Mode: the Deck's own controller through Steam Input's pad, not SDL's

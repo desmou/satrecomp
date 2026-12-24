@@ -60,8 +60,8 @@ struct StoppedLog {
 StoppedLog keep_stopped_log(const std::filesystem::path& folder);
 
 // --play: straight into the game set up earlier (a collection's: --play ID), with `extra` after the launcher's
-// own arguments for it; the exit code
-int play_directly(const std::string& id, const std::vector<std::string>& extra = {});
+// own arguments for it. With needs_setup, return to the UI if the saved file is missing or unusable.
+int play_directly(const std::string& id, const std::vector<std::string>& extra = {}, bool* needs_setup = nullptr);
 
 // Portable mode (folders.h), before anything is read: its folder made, or the player told that it cannot be, and
 // false (the launcher then stops: their things never go elsewhere without their knowing). The first time, the
