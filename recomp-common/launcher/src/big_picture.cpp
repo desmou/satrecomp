@@ -544,7 +544,12 @@ void App::big_picture_live(size_t which) {
         if (wanted && SDL_GetTicks() - big_picture_.chosen_at >= kSettle) {
             big_picture_.preview_for = which;
             big_picture_.live_serial = 0;
-            if (!big_picture_.preview.start(slots_[which]->program(), preview_arguments(which), slots_[which]->folder)) {
+            // (a game never played has no folder yet, and a program can't be started in one that isn't there: the
+            // launcher's own then, since a preview saves nothing)
+            std::error_code error;
+            const std::filesystem::path& own = slots_[which]->folder;
+            const std::filesystem::path& start_in = std::filesystem::is_directory(own, error) ? own : folder_;
+            if (!big_picture_.preview.start(slots_[which]->program(), preview_arguments(which), start_in)) {
                 big_picture_.preview_failed.insert(which);
                 big_picture_.preview_for = static_cast<size_t>(-1);
             }

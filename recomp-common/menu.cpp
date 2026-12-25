@@ -14,6 +14,7 @@
 #include <cstring>
 #include <filesystem>
 #include <fstream>
+#include <utility>
 
 namespace recomp {
 
@@ -21,7 +22,7 @@ using namespace text;
 
 namespace {
     // (after MenuRow's kinds, which the first page's rows keep)
-    enum { kRowSave, kRowLoad, kRowSlot, kRowSpeed, kRowAction, kRowQuit, kRowResume, kRowCommand, kRowPage, kRowFeature, kRowBack, kRowMute, kRowFavourites, kRowReset, kRowResetOptions, kRowResetPage, kRowNo, kRowYes, kRowRestart, kRowShutdown };
+    enum { kRowSave, kRowLoad, kRowSlot, kRowSpeed, kRowAction, kRowQuit, kRowResume, kRowCommand, kRowPage, kRowFeature, kRowBack, kRowMute, kRowFavourites, kRowReset, kRowResetOptions, kRowResetPage, kRowNo, kRowYes, kRowRestart, kRowShutdown, kRowColours, kRowTheme, kRowColour, kRowResetColours, kRowMatch, kRowExport, kRowThemesFolder };
     constexpr unsigned kArrows = kMenuUp | kMenuDown | kMenuLeft | kMenuRight;
     enum { kValuePlain, kValueDim, kValueOn }; // (how a row's value is shown: Menu::Describe)
 } // namespace
@@ -422,12 +423,32 @@ void Menu::Open() {
     m_listen = -1;
     m_slotEdit = false;
     m_confirm = false; // (asked again each time: never left open across a close)
+    if (m_colours) {
+        m_colours = false; // (the tab's rows again)
+        m_wheel = -1;
+        m_selected = m_coloursFrom;
+        m_firstShown = 0;
+    }
     m_powerArmed = -1;
     Fill(); // (on the page, and the row, it was closed on)
     m_open = true;
 }
 
+// The colours now, as the look shown has them (Standard's: the CRT look has its own)
+theme::Colours Menu::ColoursNow() const {
+    return theme::IsStandard() && m_compact ? menu_look::ColoursOf(menu_look::CrtLook(384, 224)) : theme::Now();
+}
+
+void Menu::Close() {
+    m_wheel = -1;
+    m_open = false;
+    theme::Keep();
+}
+
 Menu::Chosen Menu::Buttons(unsigned pressed) {
+    if (pressed & ~static_cast<unsigned>(kMenuLeft | kMenuRight)) {
+        theme::Keep(); // (a colour's slider let go)
+    }
     if (Tabbed()) {
         return ButtonsTabbed(pressed);
     }
@@ -443,7 +464,7 @@ Menu::Chosen Menu::Buttons(unsigned pressed) {
     }
     if (pressed & kMenuBack) {
         if (m_page.empty()) {
-            m_open = false;
+            Close();
         } else {
             Leave();
         }
@@ -465,6 +486,11 @@ Menu::Chosen Menu::RowButtons(unsigned pressed) {
         return {};
     }
     const Row row = m_rows[static_cast<size_t>(std::clamp(m_selected, 0, static_cast<int>(m_rows.size()) - 1))];
+    if (row.kind == kRowTheme || row.kind == kRowColour || row.kind == kRowMatch || row.kind == kRowExport || row.kind == kRowThemesFolder ||
+        row.kind == kRowResetColours) {
+        ColourButtons(row, pressed);
+        return {};
+    }
     const bool press = pressed & kMenuConfirm;
     // Rows with several values: Left and Right go through them (Confirm goes on to the next, around)
     const int step = (pressed & kMenuLeft) ? -1 : (press || (pressed & kMenuRight)) ? 1 : 0;
@@ -597,7 +623,7 @@ Menu::Chosen Menu::RowButtons(unsigned pressed) {
         EndConfirm();
         SetSpeed(m_config.normalSpeed);
         return {Chosen::ResetOptions, 0};
-    case kRowResume: m_open = false; break;
+    case kRowResume: Close(); break;
     case kRowCommand: return {Chosen::Command, static_cast<int>(row.index)};
     case kRowPage: Enter(row.page); break;
     case kRowBack: Leave(); break;
@@ -699,6 +725,40 @@ void Menu::Describe(const Row &row, std::string &title, std::string &value, int 
     case kRowQuit:
         title = Tr("Quit game");
         rowDescription = Tr("Closes the game.");
+        break;
+    case kRowColours:
+        title = Tr("Menu colours");
+        rowDescription = Tr("The menu's own colours: a theme, or colours of your own.");
+        break;
+    case kRowTheme: {
+        const size_t at = theme::PlaceOf(theme::Current().id);
+        title = Tr("Theme");
+        value = Tr(at < theme::Themes().size() ? theme::Themes()[at].name : std::string("Custom"));
+        valueColor = at ? kValueOn : kValueDim;
+        rowDescription = Tr("The menu's colours, as you see them now. Custom: your own, which changing any colour below starts.");
+        break;
+    }
+    case kRowColour:
+        title = Tr(theme::kRoleInfo[row.index].name);
+        value = theme::Hex(ColoursNow()[row.index]);
+        rowDescription = std::string(Tr(theme::kRoleInfo[row.index].description)) + " " +
+                         i18n::TrFormat("{}: a colour wheel, or type its red, green and blue.", {Tr(m_config.confirmName)});
+        break;
+    case kRowMatch:
+        title = Tr("Match the rest");
+        rowDescription = Tr("Mixes every other colour from the accent, the background and the text, so that they go together.");
+        break;
+    case kRowExport:
+        title = Tr("Export theme");
+        rowDescription = Tr("Writes these colours to a JSON file in the menu_themes folder. The file works in any game with this menu.");
+        break;
+    case kRowThemesFolder:
+        title = Tr("Open themes folder");
+        rowDescription = Tr("To import a theme, put its JSON file in this folder (or drop it on the menu): it is then in the list of themes.");
+        break;
+    case kRowResetColours:
+        title = Tr("Reset colours");
+        rowDescription = Tr("The Standard theme again, and your own colours forgotten.");
         break;
     case kRowRestart:
         title = Tr("Restart the computer");
@@ -1015,6 +1075,9 @@ void Menu::FillTabbed() {
         default: break;
         }
     }
+    if (theme::Offered()) {
+        m_bar.push_back({kRowColours, 0}); // (the cog, beside Resume)
+    }
     m_bar.push_back({kRowResume, 0});
     m_barAt = std::clamp(m_barAt, 0, static_cast<int>(m_bar.size()) - 1);
 
@@ -1041,6 +1104,27 @@ void Menu::FillTabbed() {
         }
     }
     m_tabRow.resize(m_config.tabs.size(), 0);
+    if (m_colours) {
+        m_rows.push_back({kRowTheme, 0, ""});
+        if (theme::TheFiles().write) {
+            m_rows.push_back({kRowExport, 0, ""});
+        }
+        if (theme::TheFiles().open) {
+            m_rows.push_back({kRowThemesFolder, 0, ""});
+        }
+        for (size_t role = 0; role < theme::kRoles; role++) {
+            m_rows.push_back({kRowColour, role, ""});
+            if (role == 0) {
+                m_rows.back().heading = "Colours";
+            }
+            if (role == theme::kText) {
+                m_rows.push_back({kRowMatch, 0, ""});
+            }
+        }
+        m_rows.push_back({kRowResetColours, 0, "", true});
+        m_selected = std::clamp(m_selected, 0, static_cast<int>(m_rows.size()) - 1);
+        return;
+    }
     if (m_tabsShown.empty()) {
         m_page.clear();
         m_confirm = false;
@@ -1130,10 +1214,451 @@ void Menu::FillTabbed() {
     }
 }
 
+// The colours' rows in the tab's place, and back
+void Menu::StartColours() {
+    if (m_confirm) {
+        EndConfirm();
+    }
+    theme::Scan(); // (a file put in the folder since)
+    m_colours = true;
+    m_coloursFrom = m_selected;
+    m_selected = 0;
+    m_firstShown = 0;
+    m_zone = kZoneRows;
+    Fill();
+}
+
+void Menu::EndColours() {
+    m_colours = false;
+    m_wheel = -1;
+    m_selected = m_coloursFrom;
+    m_firstShown = 0;
+    theme::Keep();
+    Fill();
+}
+
+void Menu::ChooseTheme(size_t at) {
+    theme::Choice choice = theme::Current();
+    choice.id = at < theme::Themes().size() ? theme::Themes()[at].id : theme::kCustom;
+    theme::Set(choice);
+}
+
+void Menu::ColourButtons(const Row &row, unsigned pressed) {
+    const int step = (pressed & kMenuLeft) ? -1 : (pressed & (kMenuRight | kMenuConfirm)) ? 1 : 0;
+    if (row.kind == kRowTheme) {
+        const int count = static_cast<int>(theme::Themes().size()) + 1;
+        ChooseTheme((pressed & kMenuDefault) ? 0 : static_cast<size_t>((static_cast<int>(theme::PlaceOf(theme::Current().id)) + step + count) % count));
+        return;
+    }
+    if (row.kind == kRowColour) {
+        if (pressed & (kMenuConfirm | kMenuRight)) {
+            OpenWheel(row.index);
+        }
+        return;
+    }
+    if (!(pressed & kMenuConfirm)) {
+        return;
+    }
+    if (row.kind == kRowMatch) {
+        const theme::Colours now = ColoursNow();
+        theme::Set({theme::kCustom, theme::Derive(now[theme::kAccent], now[theme::kBackground], now[theme::kText])});
+        m_note = Tr("The other colours now match.");
+    } else if (row.kind == kRowExport) {
+        const size_t at = theme::PlaceOf(theme::Current().id);
+        const std::string file = theme::TheFiles().write(at < theme::Themes().size() ? theme::Themes()[at].name : "My theme", ColoursNow());
+        m_note = file.empty() ? std::string(Tr("The file could not be written.")) : i18n::TrFormat("Written: menu_themes/{}", {file});
+        theme::Scan();
+    } else if (row.kind == kRowThemesFolder) {
+        if (!theme::TheFiles().open()) {
+            m_note = Tr("The folder could not be opened.");
+        }
+    } else if (row.kind == kRowResetColours) {
+        theme::Set({});
+        theme::Keep();
+        m_note = Tr("Reset to defaults.");
+    }
+}
+
+bool Menu::TakeTheme(const std::string &path) {
+    if (!m_open || !Tabbed() || !theme::Offered() || !theme::TheFiles().take) {
+        return false;
+    }
+    const std::string id = theme::TheFiles().take(path);
+    if (id.empty()) {
+        m_note = Tr("That file is not a menu theme.");
+        return false;
+    }
+    m_wheel = -1;
+    theme::Choice choice = theme::Current();
+    choice.id = id;
+    theme::Set(choice);
+    theme::Keep();
+    theme::Scan();
+    const size_t at = theme::PlaceOf(id);
+    m_note = i18n::TrFormat("Theme: {}", {at < theme::Themes().size() ? theme::Themes()[at].name : id});
+    return true;
+}
+
+// The colour wheel: hues around it, white in the middle, dimmed as the colour is; beside it the brightness, the red, green
+// and blue (0 to 255) and the hex number, each of which can be typed
+void Menu::OpenWheel(size_t role) {
+    m_wheel = static_cast<int>(role);
+    m_wheelPart = kOnWheel;
+    m_typed.clear();
+    m_drag = -1;
+    m_note.clear();
+    const theme::Color now = ColoursNow()[role];
+    WheelSet(now.r, now.g, now.b, false);
+    std::copy(std::begin(m_rgb), std::end(m_rgb), std::begin(m_rgbWas));
+}
+
+void Menu::CloseWheel() {
+    m_wheel = -1;
+    m_drag = -1;
+    theme::Keep();
+}
+
+// The colour as red, green and blue: the menu has it at once, the first change from a theme making Custom of all that
+// theme's colours. (keepSpot: they came from the spot and the brightness, which are as they are)
+void Menu::WheelSet(uint8_t r, uint8_t g, uint8_t b, bool keepSpot) {
+    m_rgb[0] = r, m_rgb[1] = g, m_rgb[2] = b;
+    if (!keepSpot) {
+        const theme::Hsv hsv = theme::ToHsv({r, g, b, 255});
+        m_light = hsv.v;
+        if (hsv.v > 0) { // (black is anywhere on the wheel: where it was)
+            m_spotX = hsv.s * std::cos(hsv.h * 3.14159265f / 180);
+            m_spotY = hsv.s * std::sin(hsv.h * 3.14159265f / 180);
+        }
+    }
+    const theme::Colours now = ColoursNow();
+    const theme::Color to{r, g, b, 255};
+    if (!theme::Same(now[static_cast<size_t>(m_wheel)], to)) {
+        theme::Choice choice{theme::kCustom, now};
+        choice.custom[static_cast<size_t>(m_wheel)] = to;
+        theme::Set(choice);
+    }
+}
+
+namespace {
+    // A spot on the wheel, and how light, as a colour
+    theme::Color SpotColour(float x, float y, float light) {
+        float hue = std::atan2(y, x) * 180 / 3.14159265f;
+        return theme::FromHsv({hue < 0 ? hue + 360 : hue, std::min(std::sqrt(x * x + y * y), 1.0f), light});
+    }
+} // namespace
+
+void Menu::WheelTo(float x, float y) {
+    const float out = std::sqrt(x * x + y * y);
+    m_spotX = out > 1 ? x / out : x;
+    m_spotY = out > 1 ? y / out : y;
+    if (m_light <= 0) {
+        m_light = 1; // (from black: the colour pointed at, not black still)
+    }
+    const theme::Color c = SpotColour(m_spotX, m_spotY, m_light);
+    WheelSet(c.r, c.g, c.b, true);
+}
+
+void Menu::WheelButtons(unsigned pressed) {
+    if (m_wheel < 0 || !pressed) {
+        return;
+    }
+    m_note.clear();
+    m_movedOn = false;
+    const int dx = (pressed & kMenuRight ? 1 : 0) - (pressed & kMenuLeft ? 1 : 0), dy = (pressed & kMenuUp ? 1 : 0) - (pressed & kMenuDown ? 1 : 0);
+    if (pressed & kMenuBack) {
+        CloseWheel();
+    } else if (pressed & kMenuDefault) {
+        WheelSet(m_rgbWas[0], m_rgbWas[1], m_rgbWas[2], false);
+        m_typed.clear();
+    } else if (pressed & (kMenuTabNext | kMenuTabPrev)) {
+        m_wheelPart = (m_wheelPart + ((pressed & kMenuTabNext) ? 1 : kWheelParts - 1)) % kWheelParts;
+        m_typed.clear();
+    } else if (pressed & kMenuConfirm) {
+        if (m_wheelPart == kOnWheel) {
+            m_wheelPart = kOnBrightness;
+        } else {
+            CloseWheel();
+        }
+        m_typed.clear();
+    } else if (m_wheelPart == kOnWheel) {
+        if (dx || dy) {
+            WheelTo(m_spotX + dx * 0.04f, m_spotY + dy * 0.04f);
+        }
+    } else if (dy) {
+        // (up from the brightness: the wheel)
+        m_wheelPart = std::clamp(m_wheelPart - dy, 0, kWheelParts - 1);
+        m_typed.clear();
+    } else if (dx && m_wheelPart == kOnBrightness) {
+        m_light = std::clamp(m_light + dx * 0.02f, 0.0f, 1.0f);
+        const theme::Color c = SpotColour(m_spotX, m_spotY, m_light);
+        WheelSet(c.r, c.g, c.b, true);
+    } else if (dx && m_wheelPart <= kOnBlue) {
+        uint8_t to[3] = {m_rgb[0], m_rgb[1], m_rgb[2]};
+        to[m_wheelPart - kOnRed] = static_cast<uint8_t>(std::clamp(to[m_wheelPart - kOnRed] + dx, 0, 255));
+        WheelSet(to[0], to[1], to[2], false);
+        m_typed.clear();
+    }
+}
+
+bool Menu::TypeKey(char c, bool again) {
+    if (!ColourOpen()) {
+        return false;
+    }
+    const bool digit = c >= '0' && c <= '9';
+    if (std::exchange(m_movedOn, false) && (c == ',' || c == '\t')) {
+        return true;
+    }
+    if (c == '\b') {
+        if (m_typed.empty()) {
+            return again; // (nothing typed: Back, as ever; but not from the key still held that took the last one away)
+        }
+        m_typedKeys |= kMenuBack;
+        m_typed.pop_back();
+    } else if (c == '\t' || c == ',') {
+        m_wheelPart = m_wheelPart < kOnRed || m_wheelPart == kOnHex ? kOnRed : m_wheelPart + 1;
+        m_typed.clear();
+        return true;
+    } else if (c == '#') {
+        m_wheelPart = kOnHex;
+        m_typed.clear();
+        return true;
+    } else if (m_wheelPart == kOnHex && (digit || (c >= 'a' && c <= 'f') || (c >= 'A' && c <= 'F'))) {
+        if (c == 'e' || c == 'E') {
+            m_typedKeys |= kMenuTabNext;
+        }
+        if (m_typed.size() >= 6) {
+            m_typed.clear();
+        }
+        m_typed += c >= 'a' ? static_cast<char>(c - 'a' + 'A') : c;
+    } else if (digit) {
+        if (m_wheelPart < kOnRed) {
+            m_wheelPart = kOnRed; // (typed from the wheel: the red first)
+            m_typed.clear();
+        }
+        if (m_typed.size() >= 3) {
+            m_typed.clear();
+        }
+        m_typed += c;
+    } else {
+        return false;
+    }
+    if (m_wheelPart == kOnHex) {
+        if (theme::Color to{}; theme::ParseHex(m_typed, to)) {
+            WheelSet(to.r, to.g, to.b, false);
+        }
+    } else if (m_wheelPart >= kOnRed && !m_typed.empty()) {
+        uint8_t to[3] = {m_rgb[0], m_rgb[1], m_rgb[2]};
+        const int value = std::min(std::atoi(m_typed.c_str()), 255);
+        to[m_wheelPart - kOnRed] = static_cast<uint8_t>(value);
+        WheelSet(to[0], to[1], to[2], false);
+        m_typed = std::to_string(value).size() < m_typed.size() ? m_typed : value == 255 ? "255" : m_typed;
+        if (m_typed.size() == 3 && m_wheelPart < kOnBlue && c != '\b') { // (three digits: on to the next)
+            m_wheelPart++;
+            m_movedOn = true;
+            m_typed.clear();
+        }
+    }
+    return true;
+}
+
+bool Menu::TypeColour(const std::string &text) {
+    if (!ColourOpen()) {
+        return false;
+    }
+    std::string plain;
+    for (const char c : text) {
+        if (c != ' ' && c != '\n' && c != '\r' && c != '\t') {
+            plain += c;
+        }
+    }
+    theme::Color to{};
+    if (!theme::ParseHex(plain, to)) {
+        // (three numbers, whatever is between them)
+        int numbers[3] = {}, count = 0;
+        for (size_t at = 0; at < text.size();) {
+            if (text[at] < '0' || text[at] > '9') {
+                at++;
+                continue;
+            }
+            int value = 0;
+            for (; at < text.size() && text[at] >= '0' && text[at] <= '9'; at++) {
+                value = std::min(value * 10 + text[at] - '0', 256);
+            }
+            if (count == 3 || value > 255) {
+                return false;
+            }
+            numbers[count++] = value;
+        }
+        if (count != 3) {
+            return false;
+        }
+        to = {static_cast<uint8_t>(numbers[0]), static_cast<uint8_t>(numbers[1]), static_cast<uint8_t>(numbers[2]), 255};
+    }
+    WheelSet(to.r, to.g, to.b, false);
+    m_typed.clear();
+    return true;
+}
+
+void Menu::WheelMouse(MenuMouse what, float x, float y) {
+    const WheelPlace &at = m_place;
+    if (what == MenuMouse::Back) {
+        CloseWheel();
+        return;
+    }
+    if (what == MenuMouse::WheelUp || what == MenuMouse::WheelDown) {
+        const int by = what == MenuMouse::WheelUp ? 1 : -1;
+        if (m_wheelPart == kOnWheel || m_wheelPart == kOnHex) {
+            m_wheelPart = kOnBrightness;
+        }
+        WheelButtons(by > 0 ? kMenuRight : kMenuLeft);
+        return;
+    }
+    if (what == MenuMouse::Move) {
+        m_drag = -1; // (no button held)
+        return;
+    }
+    if (what == MenuMouse::Click) {
+        m_drag = -1;
+        if (x < at.x || x >= at.x + at.w || y < at.y || y >= at.y + at.h) {
+            CloseWheel(); // (away from it: done)
+            return;
+        }
+        const float dx = x - at.cx, dy = y - at.cy;
+        if (dx * dx + dy * dy <= at.radius * at.radius * 1.1f) {
+            m_drag = kOnWheel;
+        } else if (x >= at.left && x < at.left + at.width && y >= at.top && y < at.top + 5 * at.step) {
+            m_drag = kOnBrightness + static_cast<int>((y - at.top) / at.step);
+        }
+        if (m_drag >= 0) {
+            m_wheelPart = m_drag;
+            m_typed.clear();
+        }
+    }
+    if (m_drag == kOnWheel && at.radius > 0) {
+        WheelTo((x - at.cx) / at.radius, (at.cy - y) / at.radius);
+    } else if (m_drag == kOnBrightness && at.width > 0) {
+        m_light = std::clamp((x - at.left) / at.width, 0.0f, 1.0f);
+        const theme::Color c = SpotColour(m_spotX, m_spotY, m_light);
+        WheelSet(c.r, c.g, c.b, true);
+    }
+}
+
+void Menu::DrawWheel(uint32_t *pixels, int width, int height) const {
+    using namespace menu_look;
+    const Canvas canvas{pixels, width, height};
+    const Look look = m_compact ? CrtLook(width, height) : WindowLook(width, height);
+    const Type type{canvas, m_compact ? nullptr : m_font};
+    const float u = look.u;
+    const bool crt = look.crt;
+    const auto words = [crt](std::string s) { return crt ? Capitals(std::move(s)) : s; };
+    const float line = std::max(1.0f, std::round(crt ? u : 2 * u));
+    // The box (the menu around it not darkened: it shows the colour as it is changed), as wide as the picture lets it be: the wheel at its left, the boxes to type in at its right
+    const float pad = crt ? 7 * u : 26 * u, column = crt ? 104 * u : 250 * u, head = crt ? 13 * u : 46 * u, foot = crt ? 14 * u : 44 * u;
+    const float step = crt ? 14 * u : 40 * u, swatch = crt ? 18 * u : 50 * u;
+    const float wide = std::min(width - (crt ? 8 : 24) * u, (crt ? 224 : 620) * u);
+    const float radius = std::floor(std::max(std::min((wide - column - 3 * pad) / 2, (5 * step + swatch) / 2), 4.0f));
+    const float w = 2 * radius + column + 3 * pad, h = head + std::max(2 * radius, 5 * step + swatch) + foot;
+    const float x = std::round((width - w) / 2), y = std::round((height - h) / 2);
+    if (crt) {
+        canvas.Fill(x, y, w, h, look.panel);
+    } else {
+        FillRound(canvas, x, y, w, h, 14 * u, {look.panel.r, look.panel.g, look.panel.b, 255});
+    }
+    Ring(canvas, x, y, w, h, line, look.accent);
+    const auto middle = [](float top, float tall, float dot) { return std::round(top + (tall - 7 * dot) / 2); };
+    type.Draw(x + pad, middle(y, head, look.dot), look.dot, look.textColor,
+              type.Fit(words(Tr(theme::kRoleInfo[m_wheel].name)), look.dot, w - 2 * pad));
+
+    // The wheel, smooth at its rim
+    const float cx = std::round(x + pad + radius), cy = std::round(y + head + (h - head - foot) / 2);
+    for (int py = static_cast<int>(-radius) - 1; py <= static_cast<int>(radius) + 1; py++) {
+        for (int px = static_cast<int>(-radius) - 1; px <= static_cast<int>(radius) + 1; px++) {
+            const float out = std::sqrt(static_cast<float>(px * px + py * py));
+            const float edge = std::clamp(radius - out + 0.5f, 0.0f, 1.0f);
+            if (edge > 0) {
+                Color c = SpotColour(px / radius, -py / radius, std::max(m_light, 0.45f)); // (never so dark that its hues are lost)
+                c.a = static_cast<uint8_t>(edge * 255);
+                canvas.Fill(cx + px, cy + py, 1, 1, c);
+            }
+        }
+    }
+    const auto disc = [&](float mx, float my, float r, Color c) {
+        for (int py = static_cast<int>(-r) - 1; py <= static_cast<int>(r) + 1; py++) {
+            for (int px = static_cast<int>(-r) - 1; px <= static_cast<int>(r) + 1; px++) {
+                const float edge = std::clamp(r - std::sqrt(static_cast<float>(px * px + py * py)) + 0.5f, 0.0f, 1.0f);
+                if (edge > 0) {
+                    canvas.Fill(mx + px, my + py, 1, 1, {c.r, c.g, c.b, static_cast<uint8_t>(edge * 255)});
+                }
+            }
+        }
+    };
+    const Color now{m_rgb[0], m_rgb[1], m_rgb[2], 255};
+    const float spot = crt ? 3 * u : (m_wheelPart == kOnWheel ? 11 : 8) * u;
+    const float sx = std::round(cx + m_spotX * radius), sy = std::round(cy - m_spotY * radius);
+    disc(sx, sy, spot + 2 * line, {0, 0, 0, 255});
+    disc(sx, sy, spot + line, m_wheelPart == kOnWheel ? Color{255, 255, 255, 255} : Color{170, 170, 170, 255});
+    disc(sx, sy, spot, now);
+
+    // Its brightness, red, green, blue and hex, then the colour as it was beside the colour as it is
+    const float left = std::round(x + 2 * radius + 2 * pad), top = std::round(y + head + (h - head - foot - 5 * step - swatch) / 2);
+    const char *const names[5] = {"Brightness", "Red", "Green", "Blue", "Hex"};
+    for (int i = 0; i < 5; i++) {
+        const float ry = top + i * step, rh = step - (crt ? 2 : 6) * u;
+        const bool on = m_wheelPart == kOnBrightness + i;
+        const Color ink = on && crt ? look.onAccent : look.textColor;
+        if (on && crt) {
+            canvas.Fill(left, ry, column, rh, look.focusFill);
+        } else if (on) {
+            FillRound(canvas, left, ry, column, rh, 8 * u, look.focusFill);
+            Ring(canvas, left, ry, column, rh, line, look.accent);
+        }
+        const float inset = (crt ? 3 : 12) * u;
+        if (i == 0) {
+            // (the whole of the row the bar, from black to the colour at its lightest)
+            const float bx = left + (crt ? u : 6 * u), bw = column - 2 * (bx - left), by = ry + (crt ? 2 : 9) * u, bh = rh - 2 * (by - ry);
+            for (float at = 0; at < bw; at++) {
+                canvas.Fill(bx + at, by, 1, bh, SpotColour(m_spotX, m_spotY, at / bw));
+            }
+            const float kx = std::round(bx + m_light * (bw - 3 * line));
+            canvas.Fill(kx - line, ry + line, 5 * line, rh - 2 * line, {0, 0, 0, 255});
+            canvas.Fill(kx, ry + 2 * line, 3 * line, rh - 4 * line, {255, 255, 255, 255});
+            continue;
+        }
+        type.Draw(left + inset, middle(ry, rh, look.dot), look.dot, ink, words(Tr(names[i])));
+        std::string said = i == 4 ? theme::Hex(now) : std::to_string(m_rgb[i - 1]);
+        if (on && !m_typed.empty()) {
+            said = (i == 4 ? "#" : "") + m_typed + "_"; // (being typed)
+        }
+        type.Draw(left + column - inset - type.Width(said, look.dot), middle(ry, rh, look.dot), look.dot, ink, said);
+    }
+    const float swY = top + 5 * step + (crt ? 2 : 6) * u, swH = swatch - (crt ? 4 : 10) * u;
+    canvas.Fill(left, swY, column, swH, look.dim);
+    canvas.Fill(left + line, swY + line, column / 2 - line, swH - 2 * line, {m_rgbWas[0], m_rgbWas[1], m_rgbWas[2], 255});
+    canvas.Fill(left + column / 2, swY + line, column / 2 - line, swH - 2 * line, now);
+    // (as much as there is room for: a port's buttons can have long names, "Backspace or B")
+    const std::string next = i18n::TrFormat("{}: next", {Tr(m_config.tabsName)}), done = i18n::TrFormat("{}: done", {Tr(m_config.backName)}),
+                      undo = i18n::TrFormat("{}: undo", {"X"});
+    std::string hint;
+    for (const std::string &one : {next + "   " + done + "   " + undo, next + "   " + done, done + "   " + undo, done}) {
+        hint = words(one);
+        if (type.Width(hint, look.small) <= w - 2 * pad) {
+            break;
+        }
+    }
+    type.Draw(x + pad, middle(y + h - foot, foot, look.small), look.small, look.dim, type.Fit(hint, look.small, w - 2 * pad));
+    m_place = {cx, cy, radius, left, top, column, step, x, y, w, h};
+}
+
 // To another tab (by its place among those shown), on the row it was left on
 void Menu::ShowTab(int tab) {
     if (m_tabsShown.empty()) {
         return;
+    }
+    if (m_colours) {
+        m_colours = false;
+        m_wheel = -1;
+        m_selected = m_coloursFrom;
+        theme::Keep();
     }
     if (m_page.empty() && !m_confirm) {
         m_tabRow[static_cast<size_t>(Tab())] = m_selected;
@@ -1203,6 +1728,12 @@ Menu::Chosen Menu::ButtonsTabbed(unsigned pressed) {
     if (!m_open || !pressed || m_listen >= 0) {
         return {};
     }
+    // (a key typed into a colour's box is not a button of the menu's too)
+    pressed &= ~std::exchange(m_typedKeys, 0u);
+    if (m_wheel >= 0 || !pressed) {
+        WheelButtons(pressed);
+        return {};
+    }
     m_note.clear();
     m_powerWas = m_powerArmed; // (any other press puts Restart and Shut down down again)
     m_powerArmed = -1;
@@ -1222,11 +1753,14 @@ Menu::Chosen Menu::ButtonsTabbed(unsigned pressed) {
         return {};
     }
     if (pressed & kMenuBack) {
-        if (!m_page.empty()) {
+        if (m_colours) {
+            EndColours(); // (to the cog it was opened with)
+            m_zone = kZoneBar;
+        } else if (!m_page.empty()) {
             Leave();
             m_zone = kZoneRows;
         } else {
-            m_open = false;
+            Close();
         }
         return {};
     }
@@ -1247,14 +1781,23 @@ Menu::Chosen Menu::ButtonsTabbed(unsigned pressed) {
         } else if (pressed & kMenuConfirm) {
             const BarItem item = m_bar[static_cast<size_t>(std::clamp(m_barAt, 0, count - 1))];
             switch (item.kind) {
-            case kRowBack:
-                if (!m_page.empty()) {
-                    Leave();
+            case kRowColours:
+                if (m_colours) {
+                    EndColours();
                 } else {
-                    m_open = false;
+                    StartColours();
                 }
                 break;
-            case kRowResume: m_open = false; break;
+            case kRowBack:
+                if (m_colours) {
+                    EndColours();
+                } else if (!m_page.empty()) {
+                    Leave();
+                } else {
+                    Close();
+                }
+                break;
+            case kRowResume: Close(); break;
             case kRowSave: return {Chosen::Save, 0};
             case kRowLoad: return {Chosen::Load, 0};
             case kRowSlot: m_slotEdit = true; break; // (Left and Right then change it: a slot either way)
@@ -1328,6 +1871,10 @@ Menu::Chosen Menu::ButtonsTabbed(unsigned pressed) {
     }
     if (pressed & kMenuDefault) {
         const Row &row = m_rows[static_cast<size_t>(m_selected)];
+        if (row.kind == kRowTheme) {
+            ColourButtons(row, pressed);
+            return {};
+        }
         if (row.kind == kRowFeature && m_config.setValue) {
             m_config.setValue(row.index, FeatureDefault(row.index));
         } else if (row.kind == kRowSpeed) {
@@ -1347,6 +1894,13 @@ namespace {
 Menu::Chosen Menu::MouseTabbed(MenuMouse what, float x, float y) {
     if (!m_open) {
         return {};
+    }
+    if (m_wheel >= 0) {
+        WheelMouse(what, x, y);
+        return {};
+    }
+    if (what == MenuMouse::Drag) {
+        what = MenuMouse::Move;
     }
     if (what == MenuMouse::Back) {
         return ButtonsTabbed(kMenuBack);
@@ -1452,6 +2006,9 @@ Menu::Chosen Menu::MouseTabbed(MenuMouse what, float x, float y) {
             m_config.setValue(row.index, over->index);
         } else if (row.kind == kRowSpeed) {
             SetSpeed(over->index);
+        } else if (row.kind == kRowTheme) {
+            ChooseTheme(static_cast<size_t>(std::max(over->index, 0)));
+            theme::Keep();
         }
         return {};
     }
@@ -1460,6 +2017,40 @@ Menu::Chosen Menu::MouseTabbed(MenuMouse what, float x, float y) {
 }
 
 using namespace menu_look;
+
+namespace {
+    // The cog: eight teeth and a hole, its edges smooth; small (the CRT look), dot by dot
+    void DrawCog(const Canvas &canvas, float x, float y, float size, Color c) {
+        if (size < 16) {
+            static constexpr uint16_t rows[9] = {0x010, 0x0BA, 0x07C, 0x0EE, 0x1C7, 0x0EE, 0x07C, 0x0BA, 0x010};
+            const float dot = std::max(1.0f, std::floor(size / 9));
+            for (int row = 0; row < 9; row++) {
+                for (int col = 0; col < 9; col++) {
+                    if (rows[row] >> (8 - col) & 1) {
+                        canvas.Fill(x + col * dot, y + row * dot, dot, dot, c);
+                    }
+                }
+            }
+            return;
+        }
+        const float middle = size / 2;
+        for (int py = 0; py < static_cast<int>(std::ceil(size)); py++) {
+            for (int px = 0; px < static_cast<int>(std::ceil(size)); px++) {
+                int in = 0;
+                for (int s = 0; s < 16; s++) {
+                    const float dx = (px + (s % 4 + 0.5f) / 4 - middle) / middle, dy = (py + (s / 4 + 0.5f) / 4 - middle) / middle;
+                    const float r = std::sqrt(dx * dx + dy * dy);
+                    const float tooth = std::cos(8 * std::atan2(dy, dx)); // (1 in a tooth's middle, -1 between two)
+                    const float edge = 0.74f + 0.24f * std::clamp(tooth * 2.2f + 0.5f, 0.0f, 1.0f);
+                    in += r <= edge && r >= 0.34f;
+                }
+                if (in) {
+                    canvas.Fill(x + px, y + py, 1, 1, {c.r, c.g, c.b, static_cast<uint8_t>(c.a * in / 16)});
+                }
+            }
+        }
+    }
+} // namespace
 
 void Menu::DrawTabbed(uint32_t *pixels, int width, int height) const {
     m_hits.clear();
@@ -1525,6 +2116,7 @@ void Menu::DrawTabbed(uint32_t *pixels, int width, int height) const {
         float itemPad = 0, gap = 0, edge = 0, dot = look.dot;
         bool shortly = false;
         std::vector<float> w;
+        const float cogSize = crt ? 9 * u : std::round(20 * u);
         const auto label2 = [&](const BarItem &item) {
             return tight >= 3 && item.kind == kRowBack ? std::string("<") : label(item, shortly);
         };
@@ -1537,7 +2129,7 @@ void Menu::DrawTabbed(uint32_t *pixels, int width, int height) const {
             w.clear();
             float total = 0;
             for (const BarItem &item : m_bar) {
-                w.push_back(type.Width(label2(item), dot) + 2 * itemPad);
+                w.push_back((item.kind == kRowColours ? cogSize : type.Width(label2(item), dot)) + 2 * itemPad);
                 total += w.back() + gap;
             }
             iconRoom = hasIcon && tight < 5 ? iconSize + (crt ? 3 * u : 10 * u) : 0; // (at the last, no icon)
@@ -1551,10 +2143,13 @@ void Menu::DrawTabbed(uint32_t *pixels, int width, int height) const {
         }
         const float itemHeight = crt ? h - 2 * u : 42 * u;
         float middleWidth = 0;
-        for (size_t i = 1; i + 1 < m_bar.size(); i++) {
-            middleWidth += w[i] + (i + 2 < m_bar.size() ? gap : 0);
+        // (the cog, when there is one, stands by Resume, not among the host's)
+        const size_t cogAt = m_bar.size() >= 2 && m_bar[m_bar.size() - 2].kind == kRowColours ? m_bar.size() - 2 : m_bar.size() - 1;
+        for (size_t i = 1; i < cogAt; i++) {
+            middleWidth += w[i] + (i + 1 < cogAt ? gap : 0);
         }
-        const float left = px + edge + iconRoom + w.front(), right = px + pw - edge - w.back();
+        const float left = px + edge + iconRoom + w.front();
+        const float right = px + pw - edge - w.back() - (cogAt + 1 < m_bar.size() ? w[cogAt] + gap : 0);
         float mx = std::round(left + std::max((right - left - middleWidth) / 2, gap));
         for (size_t i = 0; i < m_bar.size(); i++) {
             const BarItem &item = m_bar[i];
@@ -1563,6 +2158,8 @@ void Menu::DrawTabbed(uint32_t *pixels, int width, int height) const {
                 ix = px + edge + iconRoom;
             } else if (i + 1 == m_bar.size()) {
                 ix = px + pw - edge - w[i];
+            } else if (i == cogAt) {
+                ix = right;
             } else {
                 ix = mx;
                 mx += w[i] + gap;
@@ -1573,12 +2170,15 @@ void Menu::DrawTabbed(uint32_t *pixels, int width, int height) const {
             const bool resume = item.kind == kRowResume;
             const bool back = item.kind == kRowBack;
             Color fill{0, 0, 0, 0}, ink = item.kind == kRowQuit ? look.danger : look.textColor;
-            if (back && m_page.empty()) {
+            if (back && m_page.empty() && !m_colours) {
                 ink = look.dim; // (nothing to go back to: it closes)
             }
             if (resume && !crt) {
                 fill = look.accent;
                 ink = look.onAccent;
+            }
+            if (item.kind == kRowColours && m_colours) {
+                ink = look.accent; // (its rows shown)
             }
             if (armed) {
                 fill = look.dangerFill;
@@ -1590,7 +2190,7 @@ void Menu::DrawTabbed(uint32_t *pixels, int width, int height) const {
                 fill = look.accent;
                 ink = look.onAccent;
             } else if (focused) {
-                fill = resume ? look.accent : Color{34, 42, 55, 255};
+                fill = resume ? look.accent : look.hover;
             }
             if (fill.a) {
                 if (crt) {
@@ -1600,7 +2200,7 @@ void Menu::DrawTabbed(uint32_t *pixels, int width, int height) const {
                 }
             }
             if (focused && !crt) {
-                Ring(canvas, ix, iy, w[i], itemHeight, std::max(1.0f, std::round(2 * u)), resume ? Color{255, 255, 255, 255} : look.accent);
+                Ring(canvas, ix, iy, w[i], itemHeight, std::max(1.0f, std::round(2 * u)), resume ? look.strong : look.accent);
             }
             if (resume && crt && !focused && !armed) {
                 ink = look.accent;
@@ -1617,7 +2217,7 @@ void Menu::DrawTabbed(uint32_t *pixels, int width, int height) const {
                     }
                     arrowAt[a] = std::round(ix + itemPad + type.Width(text.substr(0, at[a]), dot));
                     const float bx = arrowAt[a] - arrowPad, by = iy + (crt ? u : 6 * u), bw = arrowWidth + 2 * arrowPad, bh = itemHeight - (crt ? 2 * u : 12 * u);
-                    const Color box = fill.a ? Color{255, 255, 255, 40} : Color{48, 58, 74, 255};
+                    const Color box = fill.a ? Color{255, 255, 255, 40} : look.box;
                     if (crt) {
                         canvas.Fill(bx, by, bw, bh, box);
                     } else {
@@ -1625,7 +2225,11 @@ void Menu::DrawTabbed(uint32_t *pixels, int width, int height) const {
                     }
                 }
             }
-            type.Draw(ix + itemPad, middle(iy, itemHeight, dot), dot, ink, text);
+            if (item.kind == kRowColours) {
+                DrawCog(canvas, std::round(ix + itemPad), std::round(iy + (itemHeight - cogSize) / 2), cogSize, ink);
+            } else {
+                type.Draw(ix + itemPad, middle(iy, itemHeight, dot), dot, ink, text);
+            }
             m_hits.push_back({kHitBar, static_cast<int>(i), ix, iy, w[i], itemHeight});
             for (int a = 0; a < 2; a++) {
                 if (arrowAt[a] >= 0) {
@@ -1717,11 +2321,11 @@ void Menu::DrawTabbed(uint32_t *pixels, int width, int height) const {
                         Ring(canvas, tx + 2 * u, tabsY + 6 * u, tabWidth[i] - 4 * u, h - 12 * u, std::max(1.0f, std::round(2 * u)), look.accent);
                     }
                     const std::string name = Tr(m_config.tabs[static_cast<size_t>(m_tabsShown[i])].name);
-                    type.Draw(tx + tabPad, middle(tabsY, h, look.dot), look.dot, shown ? Color{255, 255, 255, 255} : look.dim, name);
+                    type.Draw(tx + tabPad, middle(tabsY, h, look.dot), look.dot, shown ? look.strong : look.dim, name);
                     if (!badge[i].empty()) {
                         const float bx = tx + tabPad + type.Width(name, look.dot) + 8 * u;
                         const float bw = type.Width(badge[i], look.small) + 10 * u, bh = 9 * look.small;
-                        FillRound(canvas, bx, std::round(tabsY + (h - bh) / 2), bw, bh, bh / 2, {29, 51, 71, 255});
+                        FillRound(canvas, bx, std::round(tabsY + (h - bh) / 2), bw, bh, bh / 2, look.badge);
                         type.Draw(bx + 5 * u, middle(tabsY, h, look.small), look.small, look.value, badge[i]);
                     }
                     if (shown) {
@@ -1768,6 +2372,8 @@ void Menu::DrawTabbed(uint32_t *pixels, int width, int height) const {
             if (item.kind == kRowSlot) {
                 description = SlotLine(m_slot) + ". " + description; // (Describe's said it, but that was replaced)
             }
+        } else if (item.kind == kRowBack && m_colours) {
+            description = Tr("Back to the tab.");
         } else if (item.kind == kRowBack) {
             description = m_page.empty() ? Tr("Back to the game.")
                                          : i18n::TrFormat("To the {} page (Left does the same).",
@@ -1796,7 +2402,10 @@ void Menu::DrawTabbed(uint32_t *pixels, int width, int height) const {
     const int belowLines = side ? 0 : crt ? (ph / u > 200 ? 3 : 2) : 3;
     const float belowHeight = belowLines ? belowLines * text::kLineHeight * look.small + (crt ? 6 * u : 16 * u) : 0;
     float y = top + (crt ? 3 * u : 8 * u);
-    if (!m_page.empty() && !m_confirm) {
+    if (m_colours) {
+        type.Draw(listX + (crt ? 4 * u : 10 * u), y + (crt ? 0 : 4 * u), look.small, look.dim, words(Tr("Menu colours")));
+        y += crt ? 10 * u : 28 * u;
+    } else if (!m_page.empty() && !m_confirm) {
         // (where in the tab: Training > Dummy)
         std::string path = Tr(m_page);
         for (std::string at = Parent(m_page); !at.empty() && !InTab(at); at = Parent(at)) {
@@ -1861,7 +2470,8 @@ void Menu::DrawTabbed(uint32_t *pixels, int width, int height) const {
         const bool isFeature = row.kind == kRowFeature;
         const bool changed = isFeature && Changed(row.index);
         const bool toggle = (isFeature && m_config.features[row.index].choices.empty()) || row.kind == kRowMute;
-        const bool choice = (isFeature && !toggle) || row.kind == kRowSpeed || row.kind == kRowSlot || row.kind == kRowFavourites;
+        const bool choice = (isFeature && !toggle) || row.kind == kRowSpeed || row.kind == kRowSlot || row.kind == kRowFavourites ||
+                            row.kind == kRowTheme;
         // (the computer's Restart and Shut down too: their words red, as Reset all options' are)
         const bool danger = row.kind == kRowResetOptions || row.kind == kRowQuit || row.kind == kRowYes || row.kind == kRowRestart ||
                             row.kind == kRowShutdown;
@@ -1873,7 +2483,7 @@ void Menu::DrawTabbed(uint32_t *pixels, int width, int height) const {
             FillRound(canvas, listX, y + u, listWidth, h - 2 * u, 8 * u, look.focusFill);
             Ring(canvas, listX, y + u, listWidth, h - 2 * u, std::max(1.0f, std::round(2 * u)), look.accent);
         } else if (selected && !crt) {
-            FillRound(canvas, listX, y + u, listWidth, h - 2 * u, 8 * u, {20, 26, 35, 255});
+            FillRound(canvas, listX, y + u, listWidth, h - 2 * u, 8 * u, look.selected);
         }
         const float ty = middle(y, h, look.dot);
         float tx = listX + (crt ? 4 * u : 22 * u);
@@ -1899,12 +2509,21 @@ void Menu::DrawTabbed(uint32_t *pixels, int width, int height) const {
                 valueLeft = right - vw;
             } else {
                 const float tw = 44 * u, th = 24 * u, tX = right - tw - 4 * u, tY = std::round(y + (h - th) / 2);
-                FillRound(canvas, tX, tY, tw, th, th / 2, on ? look.accent : Color{42, 49, 64, 255});
+                FillRound(canvas, tX, tY, tw, th, th / 2, on ? look.accent : look.track);
                 const float knob = 18 * u;
                 FillRound(canvas, on ? tX + tw - knob - 3 * u : tX + 3 * u, tY + 3 * u, knob, knob, knob / 2, on ? look.onAccent : look.dim);
                 valueLeft = tX;
             }
             m_hits.push_back({kHitNext, i, valueLeft - 6 * u, y, right - valueLeft + 12 * u, h});
+        } else if (row.kind == kRowColour) {
+            // (the colour, and its number)
+            const theme::Color c = ColoursNow()[row.index];
+            const float sw = (crt ? 14 : 34) * u, sh = (crt ? 7 : 18) * u, rim = std::max(1.0f, std::round(u));
+            const float sx = std::round(right - sw - rim), sy = std::round(y + (h - sh) / 2);
+            canvas.Fill(sx - rim, sy - rim, sw + 2 * rim, sh + 2 * rim, focused && crt ? look.onAccent : look.dim);
+            canvas.Fill(sx, sy, sw, sh, c);
+            valueLeft = sx - (crt ? 5 : 14) * u - type.Width(rowValue, look.small);
+            type.Draw(valueLeft, middle(y, h, look.small), look.small, focused && crt ? look.onAccent : look.textColor, rowValue);
         } else if (choice || row.kind == kRowPage || row.kind == kRowResetPage) {
             std::string fullSaid = rowValue;
             if (row.kind == kRowPage) {
@@ -1950,7 +2569,7 @@ void Menu::DrawTabbed(uint32_t *pixels, int width, int height) const {
                     const float fill = count > 1 ? 1.0f - static_cast<float>(now) / static_cast<float>(count - 1) : 1.0f;
                     const float trackW = boxWidth, trackH = 4 * u, knob = 16 * u;
                     const float trackX = right - trackW - knob / 2, midY = std::round(y + h / 2);
-                    FillRound(canvas, trackX, midY - trackH / 2, trackW, trackH, trackH / 2, Color{42, 49, 64, 255});
+                    FillRound(canvas, trackX, midY - trackH / 2, trackW, trackH, trackH / 2, look.track);
                     if (fill > 0.0f) {
                         FillRound(canvas, trackX, midY - trackH / 2, trackW * fill, trackH, trackH / 2, look.accent);
                     }
@@ -1996,7 +2615,7 @@ void Menu::DrawTabbed(uint32_t *pixels, int width, int height) const {
                 if (crt) {
                     type.Draw(kx, middle(y, h, look.small), look.small, keyInk, shown);
                 } else {
-                    FillRound(canvas, kx, ky, kw, kh, 5 * u, Color{30, 37, 49, 255});
+                    FillRound(canvas, kx, ky, kw, kh, 5 * u, look.key);
                     type.Draw(kx + 6 * u, middle(ky, kh, look.small), look.small, keyInk, shown);
                 }
                 valueLeft = kx;
@@ -2014,14 +2633,14 @@ void Menu::DrawTabbed(uint32_t *pixels, int width, int height) const {
     if (count > 0 && (m_firstShown > 0 || lastShown < count - 1)) {
         const float trackTop = listTop, trackHeight = listBottom - listTop, barWidth = crt ? 2 * u : 4 * u;
         const float barX = listX + listWidth + (crt ? u : 4 * u);
-        canvas.Fill(barX, trackTop, barWidth, trackHeight, {255, 255, 255, 24});
+        canvas.Fill(barX, trackTop, barWidth, trackHeight, look.scroll);
         const float from = static_cast<float>(m_firstShown) / count, to = static_cast<float>(lastShown + 1) / count;
         canvas.Fill(barX, trackTop + from * trackHeight, barWidth, std::max((to - from) * trackHeight, 4 * u), look.dim);
     }
 
     // What the row chosen is: its name, what it does, and its choices where they fit
     const std::string said = note.empty() ? description : note;
-    const Color saidInk = note.empty() ? (crt ? Color{215, 220, 245, 255} : Color{184, 194, 210, 255}) : look.accent;
+    const Color saidInk = note.empty() ? look.said : look.accent;
     if (side) {
         const float sx = px + pw - paneWidth, sy = top;
         canvas.Fill(sx, sy, paneWidth, bottom - sy, look.pane);
@@ -2030,7 +2649,7 @@ void Menu::DrawTabbed(uint32_t *pixels, int width, int height) const {
         float yy = sy + 22 * u;
         if (!title.empty()) {
             for (const std::string &line : type.Wrap(title, look.dot + (look.dot >= 2 ? 1 : 0), inner)) {
-                type.Draw(ix, yy, look.dot + (look.dot >= 2 ? 1 : 0), {255, 255, 255, 255}, line);
+                type.Draw(ix, yy, look.dot + (look.dot >= 2 ? 1 : 0), look.strong, line);
                 yy += text::kLineHeight * (look.dot + (look.dot >= 2 ? 1 : 0));
             }
             yy += 8 * u;
@@ -2054,6 +2673,13 @@ void Menu::DrawTabbed(uint32_t *pixels, int width, int height) const {
             names = m_config.speeds;
             now = m_speed;
             byDefault = m_config.normalSpeed;
+        } else if (chosen && chosen->kind == kRowTheme) {
+            for (const theme::Theme &one : theme::Themes()) {
+                names.push_back(one.name);
+            }
+            names.push_back("Custom");
+            now = static_cast<int>(theme::PlaceOf(theme::Current().id));
+            byDefault = 0;
         }
         std::vector<int> offered;
         for (int c = 0; c < static_cast<int>(names.size()); c++) {
@@ -2078,7 +2704,7 @@ void Menu::DrawTabbed(uint32_t *pixels, int width, int height) const {
         if (type.DrawScrolledLines(ix, yy, inner, descBoxH, look.small, descStep, saidInk, descLines, scrollElapsed)) {
             // (subtle scroll track along the right edge of the description when it overflows)
             const float barX = sx + paneWidth - 10 * u, barW = 3 * u;
-            canvas.Fill(barX, yy, barW, descBoxH, {255, 255, 255, 20});
+            canvas.Fill(barX, yy, barW, descBoxH, {look.scroll.r, look.scroll.g, look.scroll.b, 20});
             const float thumbH = std::max(12 * u, descBoxH * (descBoxH / std::max(descFullH, 1.0f)));
             const float speed = std::max(14.0f, 10.0f * look.small);
             const float overflow = descFullH - descBoxH;
@@ -2098,13 +2724,13 @@ void Menu::DrawTabbed(uint32_t *pixels, int width, int height) const {
                 const int c = offered[static_cast<size_t>(k)];
                 const bool is = c == now;
                 if (is) {
-                    FillRound(canvas, ix - 10 * u, yy, inner + 20 * u, lineHeight - 4 * u, 7 * u, {29, 51, 71, 255});
+                    FillRound(canvas, ix - 10 * u, yy, inner + 20 * u, lineHeight - 4 * u, 7 * u, look.badge);
                 }
                 const std::string name = Tr(names[static_cast<size_t>(c)]);
                 const float my = middle(yy, lineHeight - 4 * u, look.small);
                 const std::string tag = c == byDefault ? std::string(Tr("default")) : "";
                 const float tagWidth = tag.empty() ? 0 : type.Width(tag, look.small) + 8 * u;
-                const Color choiceInk = is ? Color{255, 255, 255, 255} : Color{184, 194, 210, 255};
+                const Color choiceInk = is ? look.strong : look.said;
                 if (is && type.Width(name, look.small) > inner - tagWidth) {
                     type.DrawMarquee(ix, my, inner - tagWidth, look.small, choiceInk, name, scrollElapsed);
                 } else {
@@ -2183,6 +2809,10 @@ void Menu::DrawTabbed(uint32_t *pixels, int width, int height) const {
         }
     }
 
+    m_typedKeys = 0;
+    if (m_wheel >= 0) {
+        DrawWheel(pixels, width, height);
+    }
     // Asking for a hotkey: a box over the rest
     if (m_listen >= 0 && static_cast<size_t>(m_listen) < m_config.features.size()) {
         canvas.Fill(px, py, pw, ph, crt ? Color{0, 0, 0, 150} : Color{7, 9, 12, 190});

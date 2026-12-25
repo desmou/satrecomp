@@ -11,7 +11,10 @@
 // C++17, no dependencies. C hosts use menu_c.h.
 #pragma once
 
+#include "text.h"
+
 #include <algorithm>
+#include <array>
 #include <cstddef>
 #include <chrono>
 #include <cstdint>
@@ -45,6 +48,7 @@ enum class MenuMouse {
     Back,      // the right button (anywhere): what Back does
     WheelUp,   // the wheel: the row above, as Up
     WheelDown, // the row below, as Down
+    Drag,      // moved with the left button held (on the colour wheel; elsewhere nothing)
 };
 
 // A row of the first page.
@@ -226,9 +230,7 @@ public:
     // the player was on are kept where they still exist.
     void Configure(MenuConfig config);
     void Open();
-    void Close() {
-        m_open = false;
-    }
+    void Close();
     bool IsOpen() const {
         return m_open;
     }
@@ -282,6 +284,17 @@ public:
     // A feature stepped as a hotkey does (1 the next choice, -1 the one before; around, a switch flipped), the menu
     // open or not: "Run-ahead: 2 frames", translated, for the host to show
     std::string Step(size_t feature, int direction);
+    // The colour wheel (the cog's: menu_theme.h) is open, and a host hands on what is typed: a digit, a letter of a hex
+    // colour, '#', '\b' (the last one away), ',' or '\t' (on to the next box). True when it was taken: the key is then not
+    // the game's nor another's. menu_sdl.h's MouseEvent does this.
+    bool ColourOpen() const {
+        return m_open && m_wheel >= 0;
+    }
+    bool TypeKey(char c, bool again = false);
+    // A whole colour, pasted: "#FF8A4C", "255, 138, 76", "rgb(255 138 76)"
+    bool TypeColour(const std::string &text);
+    // A theme's file dropped on the menu: taken in and shown. False: not a theme.
+    bool TakeTheme(const std::string &path);
     void Note(const std::string &text) {
         m_note = text;
     }
@@ -365,6 +378,35 @@ private:
     void Enter(const std::string &page);
     void Leave();
     void EndConfirm();
+    // (the colours, the command row's cog: their rows shown in the tab's place, and where the rows were left)
+    void StartColours();
+    void EndColours();
+    void ColourButtons(const Row &row, unsigned pressed);
+    bool m_colours = false;
+    int m_coloursFrom = 0;
+    // (the colour wheel, over the rows: the colour being changed, which part of it the buttons are on, and what it was)
+    enum { kOnWheel, kOnBrightness, kOnRed, kOnGreen, kOnBlue, kOnHex, kWheelParts };
+    std::array<text::Color, 18> ColoursNow() const; // (theme::Colours)
+    void ChooseTheme(size_t at);
+    void OpenWheel(size_t role);
+    void CloseWheel();
+    void WheelButtons(unsigned pressed);
+    void WheelMouse(MenuMouse what, float x, float y);
+    void WheelTo(float x, float y);
+    void WheelSet(uint8_t r, uint8_t g, uint8_t b, bool keepSpot);
+    void DrawWheel(uint32_t *pixels, int width, int height) const;
+    int m_wheel = -1;    // the colour (menu_theme.h's Role; -1: closed)
+    int m_wheelPart = 0;
+    float m_spotX = 0, m_spotY = 0, m_light = 1; // (the spot: -1 to 1 each way, up; kept through black and grey)
+    uint8_t m_rgb[3] = {}, m_rgbWas[3] = {};
+    std::string m_typed;          // (what has been typed on the part, "": nothing yet)
+    bool m_movedOn = false;       // (three digits typed: on this box by itself, so a comma after them is not another)
+    int m_drag = -1;              // (the part the mouse went down on and has not left)
+    mutable unsigned m_typedKeys = 0; // (buttons a typed key also is, not to be taken as those too: until drawn)
+    struct WheelPlace {
+        float cx = 0, cy = 0, radius = 0, left = 0, top = 0, width = 0, step = 0, x = 0, y = 0, w = 0, h = 0;
+    };
+    mutable WheelPlace m_place; // (where it was last drawn)
     MenuConfig m_config;
     std::vector<MenuRow> m_first; // the first page's rows as given, groups one after another
     bool m_open = false;
