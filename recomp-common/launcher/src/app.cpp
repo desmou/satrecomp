@@ -2124,6 +2124,30 @@ void App::set_folder_choice(size_t which, int choice, const std::string& path) {
     prefs_.save();
 }
 
+#ifdef __ANDROID__
+// Files of the player's copied into a Sound card's folder in the game's own (FolderChoice::add_button)
+void App::add_folder_files(size_t which, int choice) {
+    {
+        std::lock_guard<std::mutex> lock(mutex_);
+        if (folder_add_.adding) {
+            return;
+        }
+        folder_add_ = FolderAdd{which, choice, true, -1};
+    }
+    const std::filesystem::path folder =
+        slots_[which]->folder / std::filesystem::u8path(slots_[which]->about->folders[static_cast<size_t>(choice)].add_folder);
+    std::thread([this, folder] {
+        const size_t count = import_files(folder, true).size();
+        {
+            std::lock_guard<std::mutex> lock(mutex_);
+            folder_add_.adding = false;
+            folder_add_.added = count ? static_cast<int>(count) : -1;
+        }
+        wake();
+    }).detach();
+}
+#endif
+
 // A Sound card's folder made from a file of the player's (FolderChoice::make_button): the file asked for first
 void App::choose_make_file(size_t which, int choice) {
     const launcher::FolderChoice& folder = slots_[which]->about->folders[static_cast<size_t>(choice)];
@@ -4067,6 +4091,27 @@ void App::display_cards(size_t which, float width) {
             if (mine && !folder_make_.said.empty()) {
                 detail += "\n" + (folder_make_.failed ? TrFormat("Not made: {}", {folder_make_.said}) : folder_make_.said);
             }
+#ifdef __ANDROID__
+            if (folder.add_button && folder.add_folder) {
+                FolderAdd add;
+                {
+                    std::lock_guard<std::mutex> lock(mutex_);
+                    add = folder_add_;
+                }
+                std::string words = Tr(folder.add_detail ? folder.add_detail : folder.detail);
+                if (add.which == which && add.choice == static_cast<int>(n) && add.added > 0) {
+                    words += "\n" + (add.added == 1 ? std::string(Tr("1 file added.")) : TrFormat("{} files added.", {std::to_string(add.added)}));
+                }
+                ImGui::PushID(static_cast<int>(n));
+                row(width, folder.title, words.c_str(), 190.0f, 36.0f, [&] {
+                    if (ui::button(add.adding ? Tr("Adding…") : Tr(folder.add_button), Kind::Secondary, 190.0f, !add.adding)) {
+                        add_folder_files(which, static_cast<int>(n));
+                    }
+                });
+                ImGui::PopID();
+                continue;
+            }
+#endif
             const float make_width = 220.0f;
             ImGui::PushID(static_cast<int>(n));
             row(width, folder.title, detail.c_str(), (chosen.empty() ? 130.0f : 230.0f) + (makes ? make_width + 10.0f : 0.0f), 36.0f, [&] {

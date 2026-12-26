@@ -1174,6 +1174,14 @@ int RunWindowed(Port &port) {
                     continue;
                 }
             }
+            // The menu's colour wheel: the keys typed on it, and a theme's file dropped on the menu (menu_sdl.h's MouseEvent)
+            if (port.menu.IsOpen() && !port.menu.MatchOpen() && (ev.type == SDL_EVENT_KEY_DOWN || ev.type == SDL_EVENT_DROP_FILE)) {
+                recomp::Menu::Chosen chosen;
+                if (recomp::sdl::MouseEvent(ev, window, menuPlace(), port.menu.Shared(), chosen)) {
+                    menuDirty = true;
+                    continue;
+                }
+            }
             switch (ev.type) {
             case SDL_EVENT_QUIT:
                 port.KeepPicture(); // (the launcher's tile of the game: its last picture)

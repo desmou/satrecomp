@@ -12,6 +12,7 @@
 // Drawn on 32-bit pixels, red in the low byte. No dependencies but text.h.
 #pragma once
 
+#include "overlay_text.h"
 #include "text.h"
 
 #include <algorithm>
@@ -149,9 +150,9 @@ public:
     }
 
     // The small one, kSmallWidth x kSmallHeight, for a corner of the game's own picture (240 lines or so), under an FPS
-    // counter: the graph and the words in the small letters, no title. `panel`, `ink`: how solid the box behind and what
+    // counter: the graph and, under it, the words in the overlay's smallest size (overlay_text.h), no title. `panel`, `ink`: how solid the box behind and what
     // is on it are (a port's overlay opacity)
-    static constexpr int kSmallWidth = 64, kSmallHeight = 28;
+    static constexpr int kSmallWidth = 64, kSmallHeight = 31;
     void DrawSmall(const text::Canvas &canvas, float x, float y, uint8_t panel = 220, uint8_t ink = 255) const {
         constexpr int kWide = kSmallWidth - 4, kHigh = 18;
         const auto colour = [ink](uint32_t c) {
@@ -174,7 +175,7 @@ public:
             }
         }
         canvas.Fill(x + 2, foot - line, kWide, 1, colour(0xFFE8E0D8u));
-        canvas.SmallText(x + 2, foot + 1, 1, colour(0xFFFFFFFFu), Words(kWide / text::kSmallCharWidth, kWide).c_str());
+        overlay::Draw(canvas, x + 2, foot + 1, overlay::Size::Small, colour(0xFFFFFFFFu), Words(kWide / overlay::CharWidth(overlay::Size::Small), kWide));
     }
 
 private:
