@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- The app's tile on Android TV, 16:9 (the manifest's banner): the game's icon on a dark tile (tools/release/android.sh of each game puts its icon in) -->
+<layer-list xmlns:android="http://schemas.android.com/apk/res/android">
+    <item>
+        <shape android:shape="rectangle">
+            <size android:width="160dp" android:height="90dp" />
+            <solid android:color="#0D1016" />
+        </shape>
+    </item>
+    <item android:width="72dp" android:height="72dp" android:gravity="center" android:drawable="@mipmap/ic_launcher" />
+</layer-list>
