@@ -6,6 +6,7 @@
 #pragma once
 
 #include "menu.h"
+#include "menu_theme.h"
 #include "text.h"
 
 #include <algorithm>
@@ -225,7 +226,55 @@ struct Look {
     float dot, small; // the dot font's dot for the rows and for the small text
     float rowHeight, headingHeight, barHeight, tabsHeight, footHeight;
     Color shade, panel, strip, line, textColor, dim, accent, onAccent, value, changed, danger, dangerFill, focusFill, pane;
+    // (what stands on the panel: a command under the mouse, a switch that is off, a count's and a choice's ground, the row
+    // chosen while the tabs or the commands are, a hotkey's box, the slot's arrows' boxes, a scroll bar's ground)
+    Color hover, track, badge, selected, key, box, scroll;
+    Color said, strong; // (a description, a title)
 };
+
+// The look in the colours the player chose (menu_theme.h). Standard: the look's own, untouched. The rows' words, the
+// titles and the words on the accent are kept from vanishing into what they stand on, whatever was chosen, so that a
+// menu can always be read well enough to put its colours right.
+inline Look Themed(Look look) {
+    if (theme::IsStandard()) {
+        return look;
+    }
+    const theme::Colours &of = theme::Now();
+    look.panel = of[theme::kBackground];
+    look.panel.a = look.crt ? 255 : 246;
+    look.strip = of[theme::kBars];
+    look.pane = of[theme::kPane];
+    look.line = of[theme::kLine];
+    look.textColor = theme::Readable(of[theme::kText], look.panel, 2);
+    look.strong = theme::Readable(of[theme::kTitle], look.pane, 2);
+    look.said = of[theme::kDescription];
+    look.dim = of[theme::kDim];
+    look.value = of[theme::kValue];
+    look.changed = of[theme::kChanged];
+    look.accent = theme::Readable(of[theme::kAccent], look.panel, 1.5f);
+    look.onAccent = theme::Readable(of[theme::kOnAccent], look.accent, 2);
+    look.focusFill = look.crt ? look.accent : of[theme::kChosen];
+    look.selected = theme::Mix(look.panel, of[theme::kChosen], 0.45f);
+    look.selected.a = 255;
+    look.hover = look.key = look.box = of[theme::kButton];
+    look.track = of[theme::kSwitch];
+    look.badge = of[theme::kBadge];
+    look.danger = of[theme::kDanger];
+    look.dangerFill = of[theme::kDangerFill];
+    look.scroll = look.textColor;
+    look.scroll.a = 28;
+    return look;
+}
+
+// A look's colours as a theme's (Standard's in the CRT look, to change or to write to a file)
+inline theme::Colours ColoursOf(const Look &look) {
+    theme::Colours c = {{look.accent, look.panel, look.textColor, look.strong, look.said, look.dim, look.value, look.changed, look.onAccent,
+                         look.focusFill, look.strip, look.pane, look.line, look.hover, look.track, look.badge, look.danger, look.dangerFill}};
+    for (Color &one : c) {
+        one.a = 255;
+    }
+    return c;
+}
 
 inline Look WindowLook(int width, int height) {
     // (as the height allows, and no larger than a narrow width allows: a stood-up picture's narrow one)
@@ -254,7 +303,16 @@ inline Look WindowLook(int width, int height) {
     look.dangerFill = {92, 38, 36, 255};
     look.focusFill = {26, 36, 49, 255};
     look.pane = {15, 19, 26, 255};
-    return look;
+    look.hover = {34, 42, 55, 255};
+    look.track = {42, 49, 64, 255};
+    look.badge = {29, 51, 71, 255};
+    look.selected = {20, 26, 35, 255};
+    look.key = {30, 37, 49, 255};
+    look.box = {48, 58, 74, 255};
+    look.scroll = {255, 255, 255, 24};
+    look.said = {184, 194, 210, 255};
+    look.strong = {255, 255, 255, 255};
+    return Themed(look);
 }
 
 inline Look CrtLook(int width, int height) {
@@ -285,7 +343,12 @@ inline Look CrtLook(int width, int height) {
     look.dangerFill = {150, 40, 32, 255};
     look.focusFill = {255, 210, 63, 255};
     look.pane = {16, 24, 74, 255};
-    return look;
+    look.hover = look.track = look.badge = look.selected = look.key = {27, 38, 104, 255};
+    look.box = {48, 58, 74, 255};
+    look.scroll = {255, 255, 255, 24};
+    look.said = {215, 220, 245, 255};
+    look.strong = {255, 255, 255, 255};
+    return Themed(look);
 }
 
 } // namespace recomp::menu_look

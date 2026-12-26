@@ -22,6 +22,8 @@
 #include "../video/renderer.h"
 #include "../recomp-common/arcade_screen.h"
 #include "../recomp-common/borderless.h"
+#include "../recomp-common/menu_sdl.h"
+#include "../recomp-common/menu_theme_file.h"
 #include "game.h"
 #include "lift.h"
 #include "state.h"
@@ -614,6 +616,12 @@ bool Port::Init() {
     satrecomp::RegisterGame(); // (the game's own sources: lifted routines, features, widescreen layout)
     RegisterPortFeatures();
     menu.settingsPath = opt.settingsPath;
+    // (the menu's colours, its cog: kept beside the launcher's settings)
+#ifdef __ANDROID__
+    recomp::KeepTheme(opt.settingsPath); // (no desktop to show the themes' folder on)
+#else
+    recomp::KeepTheme(opt.settingsPath, recomp::sdl::OpenFolder);
+#endif
     menu.statePath = [this](int slot) { return StatePath(slot); }; // (the menu says what each slot holds)
     // (widescreen as the launcher said, by --widescreen, whatever settings.ini has: launcher.ini keeps it)
     satrecomp::LoadFeatures(opt.settingsPath, opt.features + (opt.aspect > 1.34f ? ",widescreen" : ",-widescreen"));

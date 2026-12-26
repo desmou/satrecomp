@@ -18,12 +18,17 @@
 #include "menu_buttons.h"
 #include "menu_turn.h"
 
+#include <SDL3/SDL_clipboard.h>
 #include <SDL3/SDL_events.h>
 #include <SDL3/SDL_gamepad.h>
 #include <SDL3/SDL_keyboard.h>
+#include <SDL3/SDL_misc.h>
 #include <SDL3/SDL_mouse.h>
+#include <SDL3/SDL_stdinc.h>
 #include <SDL3/SDL_touch.h>
 #include <SDL3/SDL_video.h>
+
+#include <string>
 
 namespace recomp::sdl {
 
@@ -148,6 +153,72 @@ struct MenuPlace {
     }
 };
 
+// A key typed on the menu's colour wheel (Menu::TypeKey): the digits, a hex number's letters, Backspace, a comma or Tab to
+// the next box; Ctrl+V (Cmd+V) a whole colour. By the letter the key gives, on any layout. False: not one of these.
+inline bool ColourKey(const SDL_KeyboardEvent &key, Menu &menu) {
+    if (key.mod & (SDL_KMOD_CTRL | SDL_KMOD_GUI)) {
+        if (key.key != SDLK_V || key.repeat) {
+            return false;
+        }
+        char *text = SDL_GetClipboardText();
+        menu.TypeColour(text ? text : "");
+        SDL_free(text);
+        return true;
+    }
+    if (key.mod & SDL_KMOD_ALT) {
+        return false;
+    }
+    char c = 0;
+    if (key.scancode >= SDL_SCANCODE_1 && key.scancode <= SDL_SCANCODE_0) {
+        // (by the key's place: a French keyboard's digits are on it with Shift)
+        c = key.key == SDLK_3 && (key.mod & SDL_KMOD_SHIFT) ? '#' : key.scancode == SDL_SCANCODE_0 ? '0' : static_cast<char>('1' + (key.scancode - SDL_SCANCODE_1));
+    } else if (key.scancode >= SDL_SCANCODE_KP_1 && key.scancode <= SDL_SCANCODE_KP_0) {
+        c = key.scancode == SDL_SCANCODE_KP_0 ? '0' : static_cast<char>('1' + (key.scancode - SDL_SCANCODE_KP_1));
+    } else if (key.key >= SDLK_A && key.key <= SDLK_F) {
+        c = static_cast<char>('a' + (key.key - SDLK_A));
+    } else if (key.key == SDLK_HASH) {
+        c = '#';
+    } else if (key.key == SDLK_COMMA) {
+        c = ',';
+    } else if (key.key == SDLK_TAB) {
+        c = '\t';
+    } else if (key.key == SDLK_BACKSPACE) {
+        c = '\b';
+    }
+    return c && menu.TypeKey(c, key.repeat);
+}
+
+// A theme's JSON file dropped on the window while the menu is open: taken in and shown. False: another file, the port's.
+inline bool ThemeDropped(const SDL_Event &event, Menu &menu) {
+    const std::string path = event.drop.data ? event.drop.data : "";
+    if (!menu.IsOpen() || path.size() < 5 || SDL_strcasecmp(path.c_str() + path.size() - 5, ".json") != 0) {
+        return false;
+    }
+    menu.TakeTheme(path);
+    return true;
+}
+
+// A folder shown on the desktop (menu_theme_file.h's KeepTheme takes it)
+inline bool OpenFolder(const std::string &folder) {
+    std::string url = "file://";
+    if (!folder.empty() && folder[0] != '/') {
+        url += '/'; // (C:/..)
+    }
+    for (const char c : folder) {
+        const unsigned char b = static_cast<unsigned char>(c);
+        if ((b >= '0' && b <= '9') || (b >= 'A' && b <= 'Z') || (b >= 'a' && b <= 'z') || std::string("/-_.~:").find(c) != std::string::npos) {
+            url += c;
+        } else if (c == '\\') {
+            url += '/';
+        } else {
+            char hex[4];
+            SDL_snprintf(hex, sizeof hex, "%%%02X", b);
+            url += hex;
+        }
+    }
+    return SDL_OpenURL(url.c_str());
+}
+
 // The mouse, for the menu: an SDL event of the mouse's, while the menu is open, handed on to Menu::Mouse. True when
 // the event was the mouse's (so the picture is to be drawn again); `chosen` is what the menu returned. A touch the
 // system has also made into a mouse event is left to the port's touch controls.
@@ -155,12 +226,18 @@ inline bool MouseEvent(const SDL_Event &event, SDL_Window *window, const MenuPla
     chosen = {};
     float px = 0, py = 0;
     MenuMouse what;
+    if (event.type == SDL_EVENT_DROP_FILE) {
+        return ThemeDropped(event, menu);
+    }
+    if (menu.ColourOpen() && event.type == SDL_EVENT_KEY_DOWN && ColourKey(event.key, menu)) {
+        return true;
+    }
     switch (event.type) {
     case SDL_EVENT_MOUSE_MOTION:
         if (event.motion.which == SDL_TOUCH_MOUSEID) {
             return false;
         }
-        what = MenuMouse::Move;
+        what = event.motion.state & SDL_BUTTON_LMASK ? MenuMouse::Drag : MenuMouse::Move;
         px = event.motion.x, py = event.motion.y;
         break;
     case SDL_EVENT_MOUSE_BUTTON_DOWN:
