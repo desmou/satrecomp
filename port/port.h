@@ -7,6 +7,7 @@
 
 #include "disc_files.h"
 #include "menu.h"
+#include "soundtrack.h"
 
 #include <atomic>
 #include <cstdint>
@@ -14,6 +15,7 @@
 #include <map>
 #include <memory>
 #include <mutex>
+#include <functional>
 #include <string>
 #include <vector>
 
@@ -49,6 +51,8 @@ enum PadButton : uint16_t {
 struct Options {
     std::string biosPath;
     std::string discPath;
+    std::string extraDiscPath; // another disc of the game: files not on discPath are read from it (optional)
+    std::string soundtrack;   // a custom soundtrack's folder (soundtrack.h; none: "soundtrack" beside settings.ini)
     std::string backupPath;   // internal backup memory image (created when missing)
     std::string moviePlay;    // input movie to replay
     std::string movieRecord;  // input movie to write
@@ -86,6 +90,8 @@ struct Movie {
     bool Save(const std::string &path) const;
 };
 
+struct Online; // (online.h)
+
 struct Port {
     Options opt;
     std::unique_ptr<satrecomp::Machine> saturn;
@@ -113,6 +119,12 @@ struct Port {
     bool temporaryBackup = false;
     uint64_t audioHash = 0xcbf29ce484222325ull; // of every sound sample so far
     DiscFiles discFiles;
+    DiscFiles extraDiscFiles; // (--extra-disc: open when one was given and could be read)
+    bool haveExtraDisc = false;
+    Soundtrack soundtrack; // (a custom soundtrack: soundtrack.h)
+    void OpenSoundtrack();
+    bool OpenDiscFiles();
+    void SetWideSplitsOn();
     satrecomp::video::YmirAdapter *videoAdapter = nullptr; // (owned by the video hardware)
     satrecomp::video::Renderer *videoRenderer = nullptr;   // (the adapter's)
     // Drawing by the GPU (video/gpu.h), when that is how the picture is made
@@ -125,6 +137,13 @@ struct Port {
     // draw the menu over.
     Menu menu;
     void MenuAct(Menu::Action action);
+    bool editTouch = false; // the player chose the menu's Edit touch layout (the frontend starts it)
+    bool crtPictureAsked = false; // the player chose the menu's CRT picture (the frontend shows its test grid)
+    bool buttonSetupAsked = false; // the player chose the menu's Set up buttons (the frontend opens it over the menu)
+    // The picture as the Saturn sends it now, for the frames' pace and an arcade monitor (frontend_sdl.cpp): its
+    // columns at low resolution (320 or 352: a high-resolution picture's halved), and the rate of its frames: with
+    // `progressive`, of a frame of 263 lines (a CRT's mode is made at it, interlaced or not), else as they come now
+    void ScreenMode(int &columns, double &rate, bool progressive) const;
     bool quit = false; // the player chose the menu's "Quit game": the run stops
     bool MenuPicture(std::vector<uint32_t> &pixels, uint32_t &width, uint32_t &height);
     std::string menuTest; // tests: "FRAME:KEYS[:shot.png]": open the menu at that frame and press (u d l r a s)
@@ -147,6 +166,13 @@ struct Port {
     bool wideShown = false;
     void Shutdown();
     void SaveShot(const std::string &path);
+    // The picture as the window shows it (red in the low byte), for SaveShot and a state's picture; false: none yet
+    bool ShownPicture(std::vector<uint32_t> &pixels, uint32_t &width, uint32_t &height);
+    // F12: the picture as the window shows it (but the menu) to screenshots/ beside settings.ini, named after the
+    // game and the time; what to tell the player
+    std::string Screenshot();
+    // The picture as it is, for the launcher's tile of the game (picture.png in the game's folder): on quitting
+    void KeepPicture();
     // Save states: the whole game as it is between two frames, to a file and back. False (and why, in
     // `error`) if that did not work; a failed load leaves the game as it was.
     bool SaveState(const std::string &path, std::string &error);
@@ -154,15 +180,33 @@ struct Port {
     bool LoadStateData(const std::vector<uint8_t> &data, std::string &error);
     // The reset point: a state kept in memory to go back to at a press, for practising a situation
     std::vector<uint8_t> resetPoint;
+    // The game as it was switched on (a state taken before its first frame): the menu's Reset game goes back to
+    // it. The save memory is not part of a state, so the player's saves stay as they are.
+    std::vector<uint8_t> powerOn;
+    bool ResetGame(std::string &error);
     bool SetResetPoint(std::string &error);
     bool GoToResetPoint(std::string &error);
     std::string resetTest; // tests: "SET:GO": the reset point set at one frame and gone back to at another
+    std::string exportTest; // tests: "FRAME[:FOLDER]": Export pictures at that frame (to that folder)
+    // Shows a folder in the system's file manager (the frontend's; nothing without a window)
+    std::function<void(const std::string &folder)> openFolder;
     bool LoadState(const std::string &path, std::string &error);
     // Where slot n's state is kept (beside the save memory)
     std::string StatePath(int slot) const;
     // The Display page's Shader: the preset to draw through (a .slangp file), or "" for none (port/shading.h)
     std::string ShaderPreset() const;
     uint64_t StateHash();
+
+    // Online play (online.h): the match --host or --join asked for (nullptr: none), and what it needs of the game: the
+    // game kept and put back for rollback, a frame with both players' controls, a hash of the game the two sides
+    // compare, and the save memory the host sends and the joining side plays the match with
+    Online *online = nullptr;
+    void KeepGame(std::vector<uint8_t> &data);
+    void PutGameBack(const std::vector<uint8_t> &data);
+    void NetStep(const uint16_t players[2], bool drawing, bool picture);
+    uint32_t GameHash();
+    std::vector<uint8_t> SaveMemory();
+    bool TakeSaveMemory(const std::vector<uint8_t> &memory);
 };
 
 // Debugging aid (--video-stats): see video_stats.cpp
@@ -171,5 +215,10 @@ void VideoStatsReport();
 
 // Windowed frontend (SDL3). Returns the process exit code.
 int RunWindowed(Port &port);
+
+#ifdef __ANDROID__
+// Android (port/android.cpp): the game's folder and log, which its activity says, before anything else
+void StartOnAndroid();
+#endif
 
 } // namespace port

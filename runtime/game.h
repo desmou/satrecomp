@@ -8,6 +8,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <initializer_list>
+#include <functional>
 #include <string>
 #include <vector>
 
@@ -56,6 +57,7 @@ struct SaveField {
         kAtLeast, // a count, at least this
     } kind;
     uint32_t value;
+    const char *needs = nullptr; // another feature that must be on too for this field (nullptr: none)
 };
 struct SaveUnlocks {
     const char *feature = nullptr; // the cheat's feature (FeatureOn)
@@ -63,14 +65,66 @@ struct SaveUnlocks {
     std::vector<SaveField> fields;
 };
 
+// A page of the in-game menu with more to it than a category's name: one under another page (reached from that
+// page's, not from the first), or one at the head of the first page (parent ""), as the other ports' "Alternative
+// modes" with "Training mode" under it and "Dummy" under that. A category's features are on the page of its name.
+struct Page {
+    const char *name;
+    const char *parent = "";       // the page it is under ("": the first page, among the rows at its head)
+    const char *description = "";  // what its row says ("": the menu's own words)
+};
+
+// A piece of the game's music: one of its disc's audio tracks, by the name a custom soundtrack's file for it goes by
+// (port/soundtrack.h: "vf2_akira.flac") and what it is
+struct Song {
+    int track;
+    const char *name;
+    const char *title;
+};
+
+// Another disc whose audio tracks hold some of the game's music (as recorded for another game, often longer): when
+// its disc image is in a custom soundtrack's folder (or soundtrack.ini names it: disc = ...), its tracks play for
+// those songs, unless the folder has music of its own for them
+struct SongDisc {
+    // Which disc: by the product number its header gives ("MK-81041"; a disc whose number starts so), or, where
+    // every release has the same tracks, by the title there ("VIRTUA FIGHTER 2") with product nullptr
+    const char *product;
+    const char *title;
+    const char *name;                        // as the player knows it ("Fighting Vipers (USA)")
+    const char *what;                        // what music it gives (songs.txt; nullptr: nothing said)
+    std::vector<std::pair<int, int>> tracks; // this game's track, and that disc's with the same music
+};
+
+// Pictures a game can write out for the player (the menu's Export pictures: port/pictures.h), handed over one at a
+// time. `picture`: in the Saturn's colour (16-bit words, big-endian, red in the low five bits), `width` by `height`
+// dots, `stride` dots from one row to the next; written as a PNG (exactly). `file`: a file that is a picture already (a
+// JPEG on the disc, say), written as it is. `name`: the file's name without its extension.
+struct PictureOut {
+    std::function<void(const std::string &name, const uint8_t *pixels, int width, int height, int stride)> picture;
+    std::function<void(const std::string &name, const std::vector<uint8_t> &bytes, const std::string &extension)> file;
+};
+
 struct Game {
     std::vector<Feature> features;
+    // The disc's music, for a custom soundtrack (port/soundtrack.h); none: its files go by the tracks' numbers alone
+    std::vector<Song> songs;
+    std::vector<SongDisc> songDiscs;
+    std::vector<Page> pages;
+    // The game's pictures for Export pictures (the menu has that row only with this)
+    void (*exportPictures)(PictureOut &out) = nullptr;
     // With saveUnlocks.feature on, the backup library (hle_bios.cpp) gives the game its save file with these
     // fields raised, and takes out again what it added when the game writes the file: the game sees all it
     // unlocks by them, and the file keeps what the player has done (a count goes on from the player's own). It
     // takes effect when the game next reads the file (at its start, or a reset).
     SaveUnlocks saveUnlocks;
     std::vector<WideSplit> wideSplits;
+    // Whether wideSplits apply to the frame about to run (the screen they were made for is up; a layer's same rows
+    // on another screen hold something else). Not given: always.
+    bool (*wideSplitsOn)() = nullptr;
+    // Whether the frame about to run is a screen laid out for 4:3 alone, shown in widescreen with black at the
+    // sides even where the game draws its 3D floor (a scene framed by its own borders, with whatever the scroll
+    // screens hold beyond them). Not given: never.
+    bool (*pillarbox)() = nullptr;
     void (*frame)() = nullptr;                                     // after every frame the game ran
     void (*state)(Archive &ar) = nullptr;                          // the game sources' own state, for save states
     // A training session is on (the game's own idea of one): the training aids (kFeatureTraining) work only
@@ -79,6 +133,15 @@ struct Game {
     // Not to run ahead now (the port's run-ahead): a moment whose workings a save state does not wholly
     // hold, so that frames run and taken back would change it. Not given: run-ahead whenever it is on.
     bool (*noRunAhead)() = nullptr;
+    // Online sets (port/first_to.h: first to 3, 5 or 10 matches), read as each frame ends: the match's result, -1 no
+    // fight between the two sides now (the attract show, a menu, the select), 0 a match being fought, 1 or 2 the side
+    // (player 1's, player 2's) that has won the match, 3 a draw; and whether both sides are played by people (not the
+    // computer). Not given: online play has Casual only, with no score
+    int (*matchResult)() = nullptr;
+    bool (*versus)() = nullptr;
+    // The game's free camera is on now and takes the look keys (Look): O is then its key, not the frame step's.
+    // Not given: never.
+    bool (*lookOn)() = nullptr;
 };
 // Filled in by RegisterGame (lift.h)
 Game &TheGame();
@@ -99,6 +162,11 @@ void SetFeatureValue(const char *name, int value);
 // What the player has chosen for a feature, whether it works now or not (the menu shows this; FeatureValue
 // gives 0 for a training aid outside a training session)
 int FeatureSetting(const char *name);
+// For this run only, settings.ini left as it is (an online match's: the host's choices, training off: port/netplay.h)
+void SetFeatureForNow(const char *name, int value);
+// Every feature back as the launcher's default preset (Enhanced) has it, and settings.ini so (the menu's Reset all
+// options)
+void ResetFeatures();
 // The game's sources mark features of theirs as training aids (kFeatureTraining), by name
 void TrainingAids(std::initializer_list<const char *> names);
 // Run-ahead (the port's "run_ahead" feature) is running frames that will be taken back: the game's sources

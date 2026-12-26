@@ -63,6 +63,17 @@ void Machine::VdpUpdateResolution() {
     m_video->SetResolution(m_vdp.width, m_vdp.height, exclusive);
 }
 
+double Machine::LineRate() const {
+    const uint32 cycles = m_vdp.hTimings[0] + m_vdp.hTimings[1] + m_vdp.hTimings[2] + m_vdp.hTimings[3];
+    return static_cast<double>(m_clock) / cycles;
+}
+
+double Machine::FrameLines() const {
+    const uint32 interlace = (m_vdp.regs2[0] >> 6) & 3;
+    const uint32 lines = m_vdp.vTimings[0][kVLastLine];
+    return interlace >= 2 ? (lines + m_vdp.vTimings[1][kVLastLine]) / 2.0 : lines;
+}
+
 // The next part of the line begins
 void Machine::VdpPhase() {
     auto &v = m_vdp;

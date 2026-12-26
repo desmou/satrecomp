@@ -43,6 +43,16 @@ void BackupMemory::Open(const std::string &path, size_t size) {
     }
 }
 
+void BackupMemory::SetImage(const std::vector<uint8_t> &image, bool write) {
+    if (image.size() != m_image.size() || image == m_image) {
+        return;
+    }
+    m_image = image;
+    if (write) {
+        Save();
+    }
+}
+
 void BackupMemory::Save() const {
     if (m_path.empty()) {
         return;

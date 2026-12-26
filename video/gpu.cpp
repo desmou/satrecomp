@@ -111,6 +111,7 @@ bool Gpu::Init(SDL_GPUDevice *device) {
         info.primitive_type = SDL_GPU_PRIMITIVETYPE_TRIANGLELIST;
         info.rasterizer_state.fill_mode = SDL_GPU_FILLMODE_FILL;
         info.rasterizer_state.cull_mode = SDL_GPU_CULLMODE_NONE;
+        info.rasterizer_state.enable_depth_clip = true; // (no depth clamping: CreateDevice)
         info.target_info.color_target_descriptions = &target;
         info.target_info.num_color_targets = 1;
         m_hudPipeline = SDL_CreateGPUGraphicsPipeline(m_device, &info);
@@ -147,6 +148,7 @@ bool Gpu::Init(SDL_GPUDevice *device) {
         info.primitive_type = SDL_GPU_PRIMITIVETYPE_TRIANGLELIST;
         info.rasterizer_state.fill_mode = SDL_GPU_FILLMODE_FILL;
         info.rasterizer_state.cull_mode = SDL_GPU_CULLMODE_NONE;
+        info.rasterizer_state.enable_depth_clip = true; // (no depth clamping: CreateDevice)
         info.target_info.color_target_descriptions = &target;
         info.target_info.num_color_targets = 1;
         m_quadPipeline = SDL_CreateGPUGraphicsPipeline(m_device, &info);
@@ -160,6 +162,7 @@ bool Gpu::Init(SDL_GPUDevice *device) {
         info.primitive_type = SDL_GPU_PRIMITIVETYPE_TRIANGLELIST;
         info.rasterizer_state.fill_mode = SDL_GPU_FILLMODE_FILL;
         info.rasterizer_state.cull_mode = SDL_GPU_CULLMODE_NONE;
+        info.rasterizer_state.enable_depth_clip = true; // (no depth clamping: CreateDevice)
         info.target_info.color_target_descriptions = &target;
         info.target_info.num_color_targets = 1;
         m_composePipeline = SDL_CreateGPUGraphicsPipeline(m_device, &info);
@@ -210,6 +213,11 @@ void Gpu::Shutdown() {
     Release(m_output);
     Release(m_hud);
     Release(m_plain);
+    Release(m_windowLayer);
+    if (m_windowLayerPipeline) {
+        SDL_ReleaseGPUGraphicsPipeline(m_device, m_windowLayerPipeline);
+        m_windowLayerPipeline = nullptr;
+    }
     if (m_hudPipeline) {
         SDL_ReleaseGPUGraphicsPipeline(m_device, m_hudPipeline);
         m_hudPipeline = nullptr;
@@ -226,6 +234,12 @@ void Gpu::Shutdown() {
     }
     if (m_download) {
         SDL_ReleaseGPUTransferBuffer(m_device, m_download);
+    }
+    for (SDL_GPUTransferBuffer *&reading : m_readings) {
+        if (reading) {
+            SDL_ReleaseGPUTransferBuffer(m_device, reading);
+            reading = nullptr;
+        }
     }
     if (m_nearest) {
         SDL_ReleaseGPUSampler(m_device, m_nearest);
@@ -770,14 +784,207 @@ void Gpu::ApplyHud() {
     SDL_SubmitGPUCommandBuffer(cmd);
 }
 
+bool Gpu::Upload(SDL_GPUTexture *&texture, uint32_t &textureWidth, uint32_t &textureHeight, const uint32_t *pixels, uint32_t width,
+                 uint32_t height) {
+    if (!texture || width != textureWidth || height != textureHeight) {
+        Release(texture);
+        texture = Texture(SDL_GPU_TEXTUREFORMAT_R8G8B8A8_UNORM, width, height, false);
+        textureWidth = width;
+        textureHeight = height;
+        if (!texture) {
+            return false;
+        }
+    }
+    const uint32_t size = width * height * 4;
+    SDL_GPUTransferBufferCreateInfo info{};
+    info.usage = SDL_GPU_TRANSFERBUFFERUSAGE_UPLOAD;
+    info.size = size;
+    SDL_GPUTransferBuffer *transfer = SDL_CreateGPUTransferBuffer(m_device, &info);
+    if (!transfer) {
+        return false;
+    }
+    bool done = false;
+    if (void *bytes = SDL_MapGPUTransferBuffer(m_device, transfer, false)) {
+        memcpy(bytes, pixels, size);
+        SDL_UnmapGPUTransferBuffer(m_device, transfer);
+        SDL_GPUCommandBuffer *cmd = SDL_AcquireGPUCommandBuffer(m_device);
+        SDL_GPUCopyPass *pass = SDL_BeginGPUCopyPass(cmd);
+        SDL_GPUTextureTransferInfo source{};
+        source.transfer_buffer = transfer;
+        source.pixels_per_row = width;
+        source.rows_per_layer = height;
+        SDL_GPUTextureRegion region{};
+        region.texture = texture;
+        region.w = width;
+        region.h = height;
+        region.d = 1;
+        SDL_UploadToGPUTexture(pass, &source, &region, false);
+        SDL_EndGPUCopyPass(pass);
+        SDL_SubmitGPUCommandBuffer(cmd);
+        done = true;
+    }
+    SDL_ReleaseGPUTransferBuffer(m_device, transfer);
+    return done;
+}
+
+void Gpu::SetWindowLayer(const uint32_t *pixels, uint32_t width, uint32_t height) {
+    m_windowLayerShown = m_device && pixels && width && height &&
+                         Upload(m_windowLayer, m_windowLayerWidth, m_windowLayerHeight, pixels, width, height);
+}
+
+void Gpu::DrawWindowLayer(SDL_GPUCommandBuffer *cmd, SDL_Window *window, SDL_GPUTexture *swapchain) {
+    if (!m_windowLayerShown || !m_windowLayer || !m_linear) {
+        return;
+    }
+    const SDL_GPUTextureFormat format = SDL_GetGPUSwapchainTextureFormat(m_device, window);
+    if (!m_windowLayerPipeline || format != m_windowLayerFormat) {
+        if (m_windowLayerPipeline) {
+            SDL_ReleaseGPUGraphicsPipeline(m_device, m_windowLayerPipeline);
+            m_windowLayerPipeline = nullptr;
+        }
+        m_windowLayerFormat = format;
+        SDL_GPUShader *vertex = SATRECOMP_SHADER(SDL_GPU_SHADERSTAGE_VERTEX, screen_vert, 0, 0);
+        SDL_GPUShader *fragment = SATRECOMP_SHADER(SDL_GPU_SHADERSTAGE_FRAGMENT, hud_frag, 1, 0);
+        if (vertex && fragment) {
+            // (premultiplied: the layer's colour as it is, over what is left of the window's)
+            SDL_GPUColorTargetDescription target{};
+            target.format = format;
+            target.blend_state.enable_blend = true;
+            target.blend_state.src_color_blendfactor = SDL_GPU_BLENDFACTOR_ONE;
+            target.blend_state.dst_color_blendfactor = SDL_GPU_BLENDFACTOR_ONE_MINUS_SRC_ALPHA;
+            target.blend_state.color_blend_op = SDL_GPU_BLENDOP_ADD;
+            target.blend_state.src_alpha_blendfactor = SDL_GPU_BLENDFACTOR_ONE;
+            target.blend_state.dst_alpha_blendfactor = SDL_GPU_BLENDFACTOR_ONE_MINUS_SRC_ALPHA;
+            target.blend_state.alpha_blend_op = SDL_GPU_BLENDOP_ADD;
+            SDL_GPUGraphicsPipelineCreateInfo info{};
+            info.vertex_shader = vertex;
+            info.fragment_shader = fragment;
+            info.primitive_type = SDL_GPU_PRIMITIVETYPE_TRIANGLELIST;
+            info.rasterizer_state.fill_mode = SDL_GPU_FILLMODE_FILL;
+            info.rasterizer_state.cull_mode = SDL_GPU_CULLMODE_NONE;
+        info.rasterizer_state.enable_depth_clip = true; // (no depth clamping: CreateDevice)
+            info.target_info.color_target_descriptions = &target;
+            info.target_info.num_color_targets = 1;
+            m_windowLayerPipeline = SDL_CreateGPUGraphicsPipeline(m_device, &info);
+            if (!m_windowLayerPipeline) {
+                fprintf(stderr, "video: window layer: %s\n", SDL_GetError());
+            }
+        }
+        if (vertex) {
+            SDL_ReleaseGPUShader(m_device, vertex);
+        }
+        if (fragment) {
+            SDL_ReleaseGPUShader(m_device, fragment);
+        }
+    }
+    if (!m_windowLayerPipeline) {
+        return;
+    }
+    SDL_GPUColorTargetInfo target{};
+    target.texture = swapchain;
+    target.load_op = SDL_GPU_LOADOP_LOAD;
+    target.store_op = SDL_GPU_STOREOP_STORE;
+    SDL_GPURenderPass *pass = SDL_BeginGPURenderPass(cmd, &target, 1, nullptr);
+    SDL_BindGPUGraphicsPipeline(pass, m_windowLayerPipeline);
+    const SDL_GPUTextureSamplerBinding sampler{m_windowLayer, m_linear};
+    SDL_BindGPUFragmentSamplers(pass, 0, &sampler, 1);
+    SDL_DrawGPUPrimitives(pass, 3, 1, 0, 0);
+    SDL_EndGPURenderPass(pass);
+}
+
 bool Gpu::ReadShown(std::vector<uint32_t> &pixels) {
     ApplyHud();
     return Read(pixels);
 }
 
+bool Gpu::StartRead(Reading &reading) {
+    reading = {};
+    if (!m_output) {
+        return false;
+    }
+    ApplyHud();
+    const int slot = m_nextReading;
+    m_nextReading ^= 1;
+    const uint32_t size = m_outputWidth * m_outputHeight * 4;
+    if (size > m_readingCapacity[slot]) {
+        if (m_readings[slot]) {
+            SDL_ReleaseGPUTransferBuffer(m_device, m_readings[slot]);
+        }
+        SDL_GPUTransferBufferCreateInfo info{};
+        info.usage = SDL_GPU_TRANSFERBUFFERUSAGE_DOWNLOAD;
+        info.size = size;
+        m_readings[slot] = SDL_CreateGPUTransferBuffer(m_device, &info);
+        m_readingCapacity[slot] = m_readings[slot] ? size : 0;
+        if (!m_readings[slot]) {
+            return false;
+        }
+    }
+    SDL_GPUCommandBuffer *cmd = SDL_AcquireGPUCommandBuffer(m_device);
+    SDL_GPUCopyPass *pass = SDL_BeginGPUCopyPass(cmd);
+    SDL_GPUTextureRegion region{};
+    region.texture = m_output;
+    region.w = m_outputWidth;
+    region.h = m_outputHeight;
+    region.d = 1;
+    SDL_GPUTextureTransferInfo destination{};
+    destination.transfer_buffer = m_readings[slot];
+    destination.pixels_per_row = m_outputWidth;
+    destination.rows_per_layer = m_outputHeight;
+    SDL_DownloadFromGPUTexture(pass, &region, &destination);
+    SDL_EndGPUCopyPass(pass);
+    reading.fence = SDL_SubmitGPUCommandBufferAndAcquireFence(cmd);
+    reading.slot = slot;
+    reading.width = m_outputWidth;
+    reading.height = m_outputHeight;
+    return reading.fence != nullptr;
+}
+
+bool Gpu::FinishRead(Reading &reading, std::vector<uint32_t> &pixels) {
+    if (!reading.fence) {
+        return false;
+    }
+    // (a fence may be waited for on any thread: SDL_gpu.h)
+    SDL_WaitForGPUFences(m_device, true, &reading.fence, 1);
+    SDL_ReleaseGPUFence(m_device, reading.fence);
+    reading.fence = nullptr;
+    const void *data = SDL_MapGPUTransferBuffer(m_device, m_readings[reading.slot], false);
+    if (!data) {
+        return false;
+    }
+    pixels.resize(static_cast<size_t>(reading.width) * reading.height);
+    memcpy(pixels.data(), data, pixels.size() * 4);
+    SDL_UnmapGPUTransferBuffer(m_device, m_readings[reading.slot]);
+    return true;
+}
+
+SDL_GPUDevice *CreateDevice(bool debug) {
+    const SDL_PropertiesID props = SDL_CreateProperties();
+    SDL_SetBooleanProperty(props, SDL_PROP_GPU_DEVICE_CREATE_SHADERS_SPIRV_BOOLEAN, true);
+    SDL_SetBooleanProperty(props, SDL_PROP_GPU_DEVICE_CREATE_SHADERS_MSL_BOOLEAN, true);
+    SDL_SetBooleanProperty(props, SDL_PROP_GPU_DEVICE_CREATE_DEBUGMODE_BOOLEAN, debug);
+    SDL_SetBooleanProperty(props, SDL_PROP_GPU_DEVICE_CREATE_FEATURE_CLIP_DISTANCE_BOOLEAN, false);
+    SDL_SetBooleanProperty(props, SDL_PROP_GPU_DEVICE_CREATE_FEATURE_DEPTH_CLAMPING_BOOLEAN, false);
+    SDL_SetBooleanProperty(props, SDL_PROP_GPU_DEVICE_CREATE_FEATURE_INDIRECT_DRAW_FIRST_INSTANCE_BOOLEAN, false);
+    SDL_SetBooleanProperty(props, SDL_PROP_GPU_DEVICE_CREATE_FEATURE_ANISOTROPY_BOOLEAN, false);
+    SDL_GPUDevice *device = SDL_CreateGPUDeviceWithProperties(props);
+    SDL_DestroyProperties(props);
+    return device;
+}
+
 SDL_FRect FitPicture(int width, int height, float columns, float lines, float aspect, int scaling, int shape) {
     // The picture's shape: its own; with square pixels, as many times wider than tall as it has columns for
     // lines (352 x 224 is 11:7; interlaced 704 x 448 the same); or the window's
+    if (shape == kShapeCrt) {
+        // (the mode's columns all the picture's, the monitor giving it its shape; its lines one for one, in the middle of
+        // a mode of more: a picture of 224 lines in one of 240, as a Saturn's signal has it)
+        const float rows = lines > 300.0f ? lines / 2.0f : lines;
+        SDL_FRect where{0, 0, static_cast<float>(width), static_cast<float>(height)};
+        if (static_cast<float>(height) > rows && static_cast<float>(height) < 2.0f * rows) {
+            where.h = rows;
+            where.y = std::floor((static_cast<float>(height) - rows) / 2.0f);
+        }
+        return where;
+    }
     const float window = height > 0 ? static_cast<float>(width) / static_cast<float>(height) : aspect;
     const float ratio = shape == 1 ? columns / lines : shape == 2 ? window : aspect;
     SDL_FRect where{};
@@ -802,6 +1009,11 @@ SDL_FRect FitPicture(int width, int height, float columns, float lines, float as
 }
 
 SDL_FRect Gpu::Fit(int width, int height) const {
+    if (m_shape == kShapeCrt && m_overlayShown && m_overlay) {
+        // (on a CRT, a picture in place of the drawn one by its own lines: the menu's, or the CRT picture's test grid of the
+        // mode's whole height)
+        return FitPicture(width, height, static_cast<float>(m_overlayWidth), static_cast<float>(m_overlayHeight), m_aspect, m_scaling, m_shape);
+    }
     return FitPicture(width, height, m_layerWidth ? static_cast<float>(m_layerWidth) : 352.0f,
                       m_layerHeight ? static_cast<float>(m_layerHeight) : 224.0f, m_aspect, m_scaling, m_shape);
 }
@@ -855,6 +1067,7 @@ void Gpu::Present(SDL_Window *window) {
         blit.filter = SDL_GPU_FILTER_LINEAR;
         SDL_BlitGPUTexture(cmd, &blit);
     }
+    DrawWindowLayer(cmd, window, swapchain);
     SDL_SubmitGPUCommandBuffer(cmd);
 }
 

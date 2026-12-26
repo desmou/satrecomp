@@ -2,6 +2,8 @@
 // Copyright (C) 2026 Tommy McLeroy. Part of recomp-common: https://github.com/tmcleroy/recomp-common
 #include "update.h"
 
+#include "i18n.h"
+#include "json.h"
 #include "run_program.h"
 
 #include <algorithm>
@@ -17,6 +19,10 @@
 #ifdef _WIN32
 #include <windows.h>
 #else
+#ifdef __ANDROID__
+#include <SDL3/SDL_system.h>
+#include <jni.h>
+#endif
 #include <fcntl.h>
 #include <spawn.h>
 #include <sys/wait.h>
@@ -102,189 +108,6 @@ private:
     uint64_t length_ = 0;
 };
 
-// ---- JSON, as much as the list of releases needs -------------------------------------------------
-
-struct Json {
-    enum class Type { Null, Bool, Number, String, Array, Object } type = Type::Null;
-    bool boolean = false;
-    std::string text;  // a string's, or a number as written
-    std::vector<Json> items;
-    std::vector<std::pair<std::string, Json>> fields;
-
-    const Json& operator[](const char* key) const {
-        static const Json kNone;
-        for (const auto& [name, value] : fields) {
-            if (name == key) {
-                return value;
-            }
-        }
-        return kNone;
-    }
-};
-
-class JsonReader {
-public:
-    explicit JsonReader(const std::string& text) : at_(text.data()), end_(text.data() + text.size()) {}
-    bool read(Json& out) {
-        out = value(0);
-        space();
-        return ok_ && at_ == end_;
-    }
-
-private:
-    void space() {
-        while (at_ < end_ && (*at_ == ' ' || *at_ == '\n' || *at_ == '\r' || *at_ == '\t')) {
-            at_++;
-        }
-    }
-    bool take(char c) {
-        space();
-        if (at_ < end_ && *at_ == c) {
-            at_++;
-            return true;
-        }
-        return false;
-    }
-    bool word(const char* w) {
-        size_t n = std::strlen(w);
-        if (static_cast<size_t>(end_ - at_) >= n && std::memcmp(at_, w, n) == 0) {
-            at_ += n;
-            return true;
-        }
-        return ok_ = false;
-    }
-    static void utf8(std::string& out, uint32_t c) {
-        if (c < 0x80) {
-            out += static_cast<char>(c);
-        } else if (c < 0x800) {
-            out += static_cast<char>(0xc0 | (c >> 6));
-            out += static_cast<char>(0x80 | (c & 0x3f));
-        } else if (c < 0x10000) {
-            out += static_cast<char>(0xe0 | (c >> 12));
-            out += static_cast<char>(0x80 | ((c >> 6) & 0x3f));
-            out += static_cast<char>(0x80 | (c & 0x3f));
-        } else {
-            out += static_cast<char>(0xf0 | (c >> 18));
-            out += static_cast<char>(0x80 | ((c >> 12) & 0x3f));
-            out += static_cast<char>(0x80 | ((c >> 6) & 0x3f));
-            out += static_cast<char>(0x80 | (c & 0x3f));
-        }
-    }
-    uint32_t hex4() {
-        if (end_ - at_ < 4) {
-            ok_ = false;
-            return 0;
-        }
-        uint32_t c = 0;
-        for (int i = 0; i < 4; i++, at_++) {
-            char h = *at_;
-            c = c * 16 + (h >= '0' && h <= '9' ? h - '0' : h >= 'a' && h <= 'f' ? h - 'a' + 10 : h >= 'A' && h <= 'F' ? h - 'A' + 10 : (ok_ = false, 0));
-        }
-        return c;
-    }
-    std::string string() {
-        std::string out;
-        if (!take('"')) {
-            ok_ = false;
-            return out;
-        }
-        while (ok_ && at_ < end_ && *at_ != '"') {
-            char c = *at_++;
-            if (c != '\\') {
-                out += c;
-                continue;
-            }
-            if (at_ == end_) {
-                break;
-            }
-            switch (char e = *at_++) {
-            case 'b': out += '\b'; break;
-            case 'f': out += '\f'; break;
-            case 'n': out += '\n'; break;
-            case 'r': out += '\r'; break;
-            case 't': out += '\t'; break;
-            case 'u': {
-                uint32_t code = hex4();
-                if (code >= 0xd800 && code < 0xdc00 && end_ - at_ >= 2 && at_[0] == '\\' && at_[1] == 'u') {
-                    at_ += 2;
-                    code = 0x10000 + ((code - 0xd800) << 10) + (hex4() - 0xdc00);
-                }
-                utf8(out, code);
-                break;
-            }
-            default: out += e; break;
-            }
-        }
-        if (at_ == end_) {
-            ok_ = false;
-        } else {
-            at_++;
-        }
-        return out;
-    }
-    Json value(int depth) {
-        Json v;
-        space();
-        if (!ok_ || at_ == end_ || depth > 64) {
-            ok_ = false;
-            return v;
-        }
-        char c = *at_;
-        if (c == '{') {
-            at_++;
-            v.type = Json::Type::Object;
-            if (take('}')) {
-                return v;
-            }
-            do {
-                std::string name = string();
-                if (!take(':')) {
-                    ok_ = false;
-                    return v;
-                }
-                v.fields.emplace_back(std::move(name), value(depth + 1));
-            } while (ok_ && take(','));
-            if (!take('}')) {
-                ok_ = false;
-            }
-        } else if (c == '[') {
-            at_++;
-            v.type = Json::Type::Array;
-            if (take(']')) {
-                return v;
-            }
-            do {
-                v.items.push_back(value(depth + 1));
-            } while (ok_ && take(','));
-            if (!take(']')) {
-                ok_ = false;
-            }
-        } else if (c == '"') {
-            v.type = Json::Type::String;
-            v.text = string();
-        } else if (c == 't' || c == 'f') {
-            v.type = Json::Type::Bool;
-            v.boolean = c == 't';
-            word(v.boolean ? "true" : "false");
-        } else if (c == 'n') {
-            word("null");
-        } else if (c == '-' || (c >= '0' && c <= '9')) {
-            v.type = Json::Type::Number;
-            while (at_ < end_ && std::strchr("+-0123456789.eE", *at_)) {
-                v.text += *at_++;
-            }
-        } else {
-            ok_ = false;
-        }
-        return v;
-    }
-
-    const char* at_;
-    const char* end_;
-    bool ok_ = true;
-};
-
-
 // What curl's exit code means, for the player
 std::string curl_problem(int code) {
     switch (code) {
@@ -320,21 +143,23 @@ int fetch_file(const std::string& url, const fs::path& to) {
     }
     return run_program(curl_program(),
                        {"-fsSL", "--connect-timeout", "15", "--speed-limit", "1024", "--speed-time", "60", "--retry", "2", "-A", "recomp-launcher", "-o",
-                        to.string(), url},
+                        to.u8string(), url},
                        nullptr);
 }
 
 // The archive unpacked into `into` by the system's own program for it (no shell): its exit code
+// (run_program takes its arguments as UTF-8, as every path here is given: a narrow .string() is the system's code page
+// on Windows, which a folder with an accent in it is not in)
 int unpack_archive(const fs::path& archive, const fs::path& into) {
 #if defined(__APPLE__)
-    return run_program("/usr/bin/ditto", {"-x", "-k", archive.string(), into.string()}, nullptr);
+    return run_program("/usr/bin/ditto", {"-x", "-k", archive.u8string(), into.u8string()}, nullptr);
 #elif defined(_WIN32)
     wchar_t system[MAX_PATH];
     UINT n = GetSystemDirectoryW(system, MAX_PATH);
     const fs::path tar = n > 0 && n < MAX_PATH ? fs::path(system) / L"tar.exe" : fs::path(L"tar.exe");  // (it reads zips too)
-    return run_program(tar, {"-xf", archive.string(), "-C", into.string()}, nullptr);
+    return run_program(tar, {"-xf", archive.u8string(), "-C", into.u8string()}, nullptr);
 #else
-    return run_program("tar", {"-xzf", archive.string(), "-C", into.string()}, nullptr);
+    return run_program("tar", {"-xzf", archive.u8string(), "-C", into.u8string()}, nullptr);
 #endif
 }
 
@@ -370,6 +195,38 @@ std::string megabytes(uint64_t bytes) {
 std::string plain_version(std::string tag) {
     return !tag.empty() && (tag[0] == 'v' || tag[0] == 'V') ? tag.substr(1) : tag;
 }
+
+#ifdef __ANDROID__
+// Where the APK is downloaded: the app's cache (the port's activity gives Android's installer only files from there)
+fs::path apk_folder() {
+    const char* cache = SDL_GetAndroidCachePath();
+    return cache && *cache ? fs::path(cache) / "update" : fs::path();
+}
+
+// The port's activity's installPackage(String path): 0 the installer opened, 1 Settings first, -1 it couldn't
+int android_install(const fs::path& apk) {
+    JNIEnv* env = static_cast<JNIEnv*>(SDL_GetAndroidJNIEnv());
+    jobject activity = static_cast<jobject>(SDL_GetAndroidActivity());
+    if (!env || !activity) {
+        return -1;
+    }
+    int result = -1;
+    jclass activity_class = env->GetObjectClass(activity);
+    jmethodID install = env->GetMethodID(activity_class, "installPackage", "(Ljava/lang/String;)I");
+    if (install) {
+        jstring path = env->NewStringUTF(apk.string().c_str());
+        result = env->CallIntMethod(activity, install, path);
+        env->DeleteLocalRef(path);
+    }
+    if (env->ExceptionCheck()) {
+        env->ExceptionClear();
+        result = -1;
+    }
+    env->DeleteLocalRef(activity_class);
+    env->DeleteLocalRef(activity);
+    return result;
+}
+#endif
 
 }  // namespace
 
@@ -489,6 +346,28 @@ int Updater::compare_versions(const std::string& a, const std::string& b) {
     return pa.size() < pb.size() ? -1 : pa.size() > pb.size() ? 1 : 0;
 }
 
+std::string Updater::sum_in(const std::string& sums, const std::string& name) {
+    std::stringstream lines(sums);
+    std::string line;
+    while (std::getline(lines, line)) {
+        if (!line.empty() && line.back() == '\r') {
+            line.pop_back();
+        }
+        const size_t space = line.find(' ');
+        if (space != 64 || !is_sha256(line.substr(0, 64))) {
+            continue;
+        }
+        size_t at = line.find_first_not_of(' ', space);
+        if (at != std::string::npos && line[at] == '*') {
+            at++;
+        }
+        if (at != std::string::npos && line.compare(at, std::string::npos, name) == 0) {
+            return line.substr(0, 64);
+        }
+    }
+    return "";
+}
+
 std::string Updater::sha256_of_file(const fs::path& path) {
     std::ifstream in(path, std::ios::binary);
     if (!in) {
@@ -522,6 +401,12 @@ Updater::Updater(fs::path program_folder, std::string launcher_name, std::string
     if (fs::is_directory(top_ / ".update", error)) {
         fs::remove_all(top_ / ".update", error);
     }
+#ifdef __ANDROID__
+    // (the APK of the last update, installed by now or not wanted)
+    if (const fs::path apks = apk_folder(); !apks.empty()) {
+        fs::remove_all(apks, error);
+    }
+#endif
 }
 
 Updater::~Updater() {
@@ -571,7 +456,7 @@ void Updater::check() {
 }
 
 void Updater::install() {
-    if (status().state == State::Available) {
+    if (status().state == State::Available || status().state == State::Downloaded) {
         run(&Updater::install_work);
     }
 }
@@ -586,8 +471,17 @@ void Updater::install_work() {
         std::lock_guard<std::mutex> lock(mutex_);
         status_.fraction = 0.0;
     }
+#ifdef __ANDROID__
+    if (!apk_.empty()) {
+        set(State::Installing, "Opening Android's installer…");  // (downloaded already)
+    } else {
+        set(State::Installing, "Downloading…");
+    }
+    do_install_apk();
+#else
     set(State::Installing, "Downloading…");
     do_install();
+#endif
 }
 
 bool Updater::do_check() {
@@ -596,7 +490,7 @@ bool Updater::do_check() {
     const std::string list_url = other && *other ? other : "https://api.github.com/repos/" + repo_ + "/releases?per_page=30";
     std::string text;
     if (int code = fetch_text(list_url, text); code != 0) {
-        set(State::Failed, "Couldn't check for a new version: " + curl_problem(code) + ".");
+        set(State::Failed, recomp::i18n::TrFormat("Couldn't check for a new version: {}.", {recomp::Tr(curl_problem(code))}));
         return false;
     }
     Json releases;
@@ -609,13 +503,20 @@ bool Updater::do_check() {
     // (Android: an app can't replace its own files, only the system's installer can, so there's no manifest: the
     // newest release's APK, which the player downloads and opens, and Android installs over this one)
     const Json* newest = nullptr;
-    std::string newest_version, apk;
+    std::string newest_version, apk, apk_name, sums;
+    uint64_t apk_size = 0;
     for (const Json& release : releases.items) {
-        std::string url;
+        std::string url, name_of_apk, sums_url;
+        uint64_t size = 0;
         for (const Json& asset : release["assets"].items) {
             const std::string& name = asset["name"].text;
-            if (name.size() > 4 && name.compare(name.size() - 4, 4, ".apk") == 0 && name.find("DO-NOT-SHARE") == std::string::npos) {
+            if (name.size() > 4 && name.compare(name.size() - 4, 4, ".apk") == 0 && name.find("DO-NOT-SHARE") == std::string::npos &&
+                safe_path(name) && name.find('/') == std::string::npos) {
                 url = asset["browser_download_url"].text;
+                name_of_apk = name;
+                size = std::strtoull(asset["size"].text.c_str(), nullptr, 10);
+            } else if (name == "SHA256SUMS.txt") {
+                sums_url = asset["browser_download_url"].text;
             }
         }
         const std::string version = plain_version(release["tag_name"].text);
@@ -624,6 +525,9 @@ bool Updater::do_check() {
             newest = &release;
             newest_version = version;
             apk = url;
+            apk_name = name_of_apk;
+            apk_size = size;
+            sums = sums_url;
         }
     }
     if (!newest || compare_versions(newest_version, version_) <= 0) {
@@ -636,8 +540,21 @@ bool Updater::do_check() {
         status_.notes_url = (*newest)["html_url"].text;
         status_.download_url = apk;
     }
-    set(State::NotInstalled, "You have " + version_ + ". Download the new one and open it: Android installs it over this one, and your " +
-                                 "settings, saves and ROM sets stay.");
+    if (sums.empty() || apk_size == 0 || apk_folder().empty()) {
+        // (nothing to check the APK with here: the player downloads it in the browser)
+        set(State::NotInstalled, "You have " + version_ + ". Download the new one and open it: Android installs it over this one, and your " +
+                                     "settings, saves and ROM sets stay.");
+        return true;
+    }
+    if (apk_url_ != apk) {
+        apk_.clear();  // (a download of an older new version isn't this one)
+    }
+    apk_url_ = apk;
+    apk_name_ = apk_name;
+    apk_size_ = apk_size;
+    sums_url_ = sums;
+    set(State::Available, "You have " + version_ + ". The download is " + megabytes(apk_size_) + "; Android asks you to confirm, " +
+                              "and your settings, saves and ROM sets stay.");
     return true;
 #endif
     // The newest release with a manifest for this system (a beta only while this is a beta), and this one's own
@@ -705,8 +622,10 @@ bool Updater::do_check() {
         }
     }
     const size_t n = needed_.size();
-    set(State::Available, "You have " + version_ + ". The download is " + megabytes(next_.archive_size) + "; " + std::to_string(n) +
-                              (n == 1 ? " file changes." : " files change."));
+    // (in the player's language: i18n.h)
+    set(State::Available, n == 1 ? recomp::i18n::TrFormat("You have {}. The download is {}; 1 file changes.", {version_, megabytes(next_.archive_size)})
+                                 : recomp::i18n::TrFormat("You have {}. The download is {}; {} files change.",
+                                                          {version_, megabytes(next_.archive_size), std::to_string(n)}));
     return true;
 }
 
@@ -715,34 +634,18 @@ bool Updater::do_install() {
     const fs::path staging = top_ / ".update";
     fs::remove_all(staging, error);
     if (!fs::create_directories(staging / "old", error) || error) {
-        set(State::Failed, "Couldn't update: the launcher can't write to its folder (" + top_.string() +
+        set(State::Failed, "Couldn't update: the launcher can't write to its folder (" + top_.u8string() +
                                "). Move it to a folder of your own, or download the new version from the releases page.");
         return false;
     }
     auto fail = [&](const std::string& why) {
         fs::remove_all(staging, error);
-        set(State::Failed, "Couldn't update: " + why + " Nothing was changed.");
+        set(State::Failed, recomp::i18n::TrFormat("Couldn't update: {} Nothing was changed.", {recomp::Tr(why)}));
         return false;
     };
     // 1. The archive, downloaded and checked, unpacked, and every file that differs checked
     const fs::path archive = staging / next_.archive, unpacked = staging / "new";
-    std::atomic<bool> downloading{true};
-    std::thread progress([&] {  // (curl writes the file as it comes)
-        while (downloading) {
-            std::error_code ignored;
-            const uint64_t got = fs::exists(archive, ignored) ? fs::file_size(archive, ignored) : 0;
-            {
-                std::lock_guard<std::mutex> lock(mutex_);
-                status_.fraction = next_.archive_size ? std::min(1.0, static_cast<double>(got) / static_cast<double>(next_.archive_size)) : 0.0;
-            }
-            set(State::Installing, "Downloading " + megabytes(got) + " of " + megabytes(next_.archive_size) + "…");
-            std::this_thread::sleep_for(std::chrono::milliseconds(250));
-        }
-    });
-    const int code = fetch_file(archive_url_, archive);
-    downloading = false;
-    progress.join();
-    if (code != 0) {
+    if (const int code = download(archive_url_, archive, next_.archive_size); code != 0) {
         return fail(curl_problem(code) + ".");
     }
     if (fs::file_size(archive, error) != next_.archive_size || sha256_of_file(archive) != next_.archive_sha256) {
@@ -827,6 +730,83 @@ bool Updater::do_install() {
     }
     set(State::Installed, "Starting the new version…");
     return true;
+}
+
+int Updater::download(const std::string& url, const fs::path& to, uint64_t size) {
+    std::atomic<bool> downloading{true};
+    std::thread progress([&] {  // (curl writes the file as it comes)
+        while (downloading) {
+            std::error_code ignored;
+            const uint64_t got = fs::exists(to, ignored) ? fs::file_size(to, ignored) : 0;
+            {
+                std::lock_guard<std::mutex> lock(mutex_);
+                status_.fraction = size ? std::min(1.0, static_cast<double>(got) / static_cast<double>(size)) : 0.0;
+            }
+            set(State::Installing, recomp::i18n::TrFormat("Downloading {} of {}…", {megabytes(got), megabytes(size)}));
+            std::this_thread::sleep_for(std::chrono::milliseconds(250));
+        }
+    });
+    const int code = fetch_file(url, to);
+    downloading = false;
+    progress.join();
+    return code;
+}
+
+bool Updater::do_install_apk() {
+#ifdef __ANDROID__
+    std::error_code error;
+    const fs::path folder = apk_folder();
+    auto fail = [&](const std::string& why) {
+        apk_.clear();
+        fs::remove_all(folder, error);
+        set(State::Failed, recomp::i18n::TrFormat("Couldn't update: {} Nothing was changed.", {recomp::Tr(why)}));
+        return false;
+    };
+    // 1. The APK, downloaded and checked against the release's SHA256SUMS.txt (once: a second Update only opens the installer)
+    if (apk_.empty() || !fs::is_regular_file(apk_, error)) {
+        apk_.clear();
+        fs::remove_all(folder, error);
+        if (!fs::create_directories(folder, error) || error) {
+            return fail("the app can't write to its cache (" + folder.u8string() + ").");
+        }
+        std::string sums;
+        if (const int code = fetch_text(sums_url_, sums); code != 0) {
+            return fail("the release's checksums couldn't be downloaded: " + curl_problem(code) + ".");
+        }
+        const std::string sha256 = sum_in(sums, apk_name_);
+        if (sha256.empty()) {
+            return fail("the release's checksums don't name " + apk_name_ + ".");
+        }
+        const fs::path apk = folder / apk_name_;
+        if (const int code = download(apk_url_, apk, apk_size_); code != 0) {
+            return fail(curl_problem(code) + ".");
+        }
+        set(State::Installing, "Checking the download…");
+        if (fs::file_size(apk, error) != apk_size_ || sha256_of_file(apk) != sha256) {
+            return fail("the download was not what the release says it is.");
+        }
+        apk_ = apk;
+    }
+    {
+        std::lock_guard<std::mutex> lock(mutex_);
+        status_.fraction = 1.0;
+    }
+    // 2. Handed to Android's installer, which asks the player and installs it over this app (ending it)
+    switch (android_install(apk_)) {
+    case 0:
+        set(State::Downloaded, "Android asks you to install it: choose Install there. Your settings, saves and ROM sets stay. If you said not now, " +
+                                   std::string("choose Install here again."));
+        return true;
+    case 1:
+        set(State::Downloaded, "Android's Settings opened: allow this app to install apps, then come back, and Android asks you to install it. " +
+                                   std::string("If it doesn't, choose Install here."));
+        return true;
+    default:
+        return fail("Android's installer couldn't be opened.");
+    }
+#else
+    return false;
+#endif
 }
 
 bool Updater::relaunch(const std::vector<std::string>& args) const {

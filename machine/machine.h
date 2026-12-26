@@ -79,6 +79,11 @@ public:
     uint64 Now() const {
         return m_now;
     }
+    // The lines a second the video chips send now (the dot clock's: 15,718 with 320 dots a line, 15,734 with 352),
+    // and the lines of a frame: 263, or 262.5 interlaced (its two fields, of 263 and 262). For the frame rate, and an
+    // arcade monitor's mode (port/frontend_sdl.cpp)
+    double LineRate() const;
+    double FrameLines() const;
     // Save states: everything of the machine that a later moment depends on (runtime/state.h)
     void Serialize(Archive &ar);
     // What the CPUs have asked of the SMPC and the CD drive (for --stats)

@@ -5,16 +5,23 @@ that game's knowledge, in its own sources (`games/<id>/src`).
 
 ## The in-game menu
 
-Esc, F1, a gamepad's Back/Select button (alone, or together with Start, as in the other ports) or a stick's
-click opens a menu over the game, and closes it. The
-game stands still while it is open. Up/Down choose; A, B, C or Start change a row or go into a page;
-Left/Right change a row with several values (the slot, the speed) and leave a page. Buttons held as it
-closes do not reach the game until let go. Nothing but the menu's "Quit game" row (and closing the window)
-ends the game: Esc does not.
+The controls are the other ports' (recomp-common's `menu_sdl.h`). Esc, F1, Tab (unless a player has it), a gamepad's
+Guide button, its left stick's click, or Start and Back (Select) held together open a menu over the game, and close
+it from any page. The game stands still while it is open. The arrows, the d-pad, the left stick and the game's own
+directions choose (held, they go on: `MenuRepeat`); Enter, Space or A change a row or go into a page; Backspace or B
+go back a page; Left/Right change a row with several values (the slot, the speed) and leave a page. The mouse: over
+a row chooses it, a click confirms, the right button goes back, the wheel goes up and down (`sdl::MouseEvent`, given
+where each way of showing the picture puts it: the GPU's swapchain, the SDL renderer's output, the shader's
+window). Buttons held as it closes do not reach the game until let go. Nothing but the menu's "Quit game" row (and
+closing the window) ends the game: Esc does not.
 
-The first page, in three groups with a line between them: Save state, Load state, Slot (1-9); a row for
-each category of the game's features (which opens a page of them, with Back), Speed, Set reset point, Go to
-reset point; Quit game, Resume. It opens on the page and the row it was closed on.
+The menu is in tabs (recomp-common's `menu_layout.h`, `layout::Tabbed`, which lays the pages out as `layout::Standard`
+does as well). A row at the top has Back, Save state, Load state, Slot (1-9), Reset game, Quit game and Resume; the
+tabs are Game, Display, Sound, Online, Training, Modes, Stage, Cheats and Capture, the same in every port (a tab with
+nothing in it is hidden). Game has Speed, Mute, the Saturn's own rows (Set reset point, Go to reset point), the game's
+options, Pictures and Reset all options; the game's head pages (Alternative modes, with Training mode under it) are
+under Modes and Training. LB/RB (or Q/E) change tab, X (or Delete) puts an option back as the Enhanced preset has it
+(`config.defaultValue`), and an option changed from that is marked. It opens on the tab and the row it was closed on.
 
 The menu itself (its look, its rules, the pages made from the features) is the one the recomp ports share:
 `recomp-common/menu.{h,cpp}` and `recomp-common/text.h` are a copy of the `recomp-common` repository's `src/`, made by
@@ -25,8 +32,21 @@ then run `tools/sync-common.sh` here and commit the copy. `port/menu.{h,cpp}` is
 about it: the first page's rows, the Saturn pad's buttons turned into the menu's six, the speeds, and the
 games' features handed over.
 
-Test hook: `--menu FRAME:KEYS[:shot.png]` opens it at that frame and presses (u d l r a s), headless. A run that
+Test hook: `--menu FRAME:KEYS[:shot.png]` opens it at that frame and presses (u d l r a s; b: Back; q and e: the tab before and after; x: an option's default), headless. A run that
 chooses "Quit game" this way ends there.
+
+**Pages.** A game may give the menu pages beyond its categories (`Game::pages`: a name, the page it is under, a
+line saying what it is): those with no parent head the first page, in a group of their own, and the others are
+reached from their parent's page, before its features. A category's features are on the page of its name. As in
+the other ports: "Alternative modes" with "Training mode" under it and "Dummy" under that (Fighting Vipers).
+
+**Reset all options.** Every feature back as the launcher's Enhanced preset has it (`ResetFeatures` in
+`runtime/game.h`; settings.ini says `preset = enhanced` again, and launcher.ini's switches of the first page's
+features follow), and the speed back to full; the note says "Every option is back as it first was."
+
+**Reset game.** The menu's last group has Reset game above Quit and Resume: the port keeps a state taken before
+the game's first frame and goes back to it, so the game starts again as when it was switched on. The save memory
+is not part of a state, so the player's saves are as they were.
 
 ## Save states
 
@@ -71,14 +91,70 @@ the picture shown after frame N with run-ahead on is, byte for byte, that of fra
 off. Speed on an Apple silicon Mac, no window, picture not read back, 1920 x 1080 widescreen: 250 frames a
 second off, 100 with 1 frame, 74 with 2. (On the Steam Deck, which does 71 to 95 off, it would not keep up.)
 
+## Online play
+
+Two players, each on their own computer with the game, play each other over the internet with rollback
+(`port/online.h`, `port/netplay.h`: cps2recomp's netplay, by way of naomicomp). The launcher's Online page hosts and
+joins: by a match's code, from the lobby, by an invitation, or at an address. A game offers it when its `game.cfg`
+names its own introduction service (`online_service = <name>`: `https://<name>.tmcleroy.workers.dev`, deployed from
+the game repository's `online/`); with none, nothing about it is shown. Each game has its own service, never another's.
+
+- **Both games start from the beginning** on the host's save memory (sent in the welcome: the unlocks, the options)
+  and the host's settings for what the match shares: the Game, Modes and Cheats pages, the set's length and
+  widescreen (the games' sources lay a fight out wider in it, so both sides follow the host's from the first frame; a
+  joining player whose software video has no widescreen is told so and the host keeps waiting). Training aids,
+  run-ahead and the free camera (it moves the game's own camera) are off. What stays each player's own is a list
+  (`NetShared`): the picture's scaling, shape and shader, the window, full screen and CRT rows, touch controls, the
+  custom soundtrack and the Online page's readout rows, each checked to leave the game's memory alone.
+- **The match's menu**: Esc, F1 or the gamepad's menu button opens a small menu over the match, which goes on for both
+  players while it is open (your own controls are let go): those own rows, Mute and Leave match. Save states, the
+  reset point, pausing, frame steps and the speed keys are off.
+- **Both sides must have the same discs**: the Japanese disc beside the game's adds to it (Pepsiman, the clothes), so
+  the two copies are only the same build when both have it or neither; the host's message says which disc differs.
+- **Rollback**: each side runs its own player's controls at once, with a frame or two of delay, and guesses the
+  other's. When the other's real controls differ, the game goes back to the last frame both knew (a save state
+  kept with the save memory and the frame count, `Port::KeepGame`) and runs the frames again on the right controls:
+  unheard, and with no picture made but the last's (`Renderer::SetSkipPicture`: each line's state is moved on, as the
+  next frames read it, but no line or sprite is drawn and nothing goes to the GPU). A state is kept only on frames
+  run on a guess.
+- **Connecting** as cps2recomp does: the address the internet sees (STUN), a forward asked of the router (UPnP or
+  NAT-PMP), then a relay (TURN) when the routers stop a direct connection.
+- **Both sides stay the same**: a hash of the game's memory and both processors (`Port::GameHash`) is compared every
+  few seconds; a difference ends the match with a message. The Saturn here has no host clock, no threads and no
+  floating point, so a machine's run on one computer is the same on another. A game's feature code must keep nothing
+  outside the game's memory that changes what it writes there: a rollback puts only the memory back (Honey's clothes
+  once kept the picture names it had replaced, and a rollback in arcade mode then split the two games).
+
+Checks:
+- `make check-online [FRAMES=… MOVIE=… BACK=EVERY:BACK]` (`tools/check_online.sh`): a movie run straight and again
+  going back BACK frames every EVERY frames must give the same game every frame. Then with every feature the host
+  shares on (a choice at its last, the Japanese disc given where `disc/jp/` has it), the frames first run with made-up
+  controls, as a wrong guess runs them, and run again with the real ones (`--rollback-test 4:8:1`): every fourth frame
+  the same as straight. Fighters Megamix, 8,000 frames
+  (title, character select, two rounds, attract) going back 4 every 5: the same game, and the picture of each frame
+  shown after a rollback the same byte for byte as the straight run's; Fighting Vipers, 6,000 frames, 5 every 7: the same.
+- Two copies on one computer, `--host PORT --net-service off` and `--join 127.0.0.1:PORT --net-service off` with
+  `--net-fake LAG:JITTER:LOSS` and the same movie (each plays its own player's column) and `--hash-log`: both sides'
+  logs the same. 4,000 frames at 40 ms with 15 ms of jitter and 5% lost, 640 rollbacks: the same, and the same as the
+  movie run alone. Through the service by a match's code: the same.
+
+Cost: a frame run again takes about a third of a frame shown (Fighters Megamix on the GPU: 1.3 ms against 4 ms on an
+Apple silicon Mac), with about 3 ms more for each rollback (the state put back, and the frames kept).
+
 ## For practice: the reset point, pausing, speed
 
 - **The reset point** is a state kept in memory (not a slot's file) to go back to at a press: F2 sets it, F3
   goes back to it; on a gamepad the right stick's click does both (the first click sets it); or the menu.
   Check: `--reset-test SET:GO`; with nothing pressed, the 98 frames after going back gave the same state
   hashes as those after it was set.
-- **F4** stops the game and lets it go on; **F8** goes on one frame (and stops it if it was running).
-- **Speed**: 100, 50 or 25 percent (the - and = keys, or the menu). There is no sound in slow motion.
+- **P** (or F4) stops the game and lets it go on; **O** (or F8) goes on one frame (and stops it if it was
+  running). P and O are the game's when a player has given them to it; while a game's free camera is on
+  (`Game::lookOn`) O is its key (farther) and F8 alone steps.
+- **Speed**: the other ports' speeds, 1/8 to 8x (`layout::Speeds`; the - and = keys, or the Game page). The
+  frontend runs the game's frames as `Menu::Rate` says, frames in ticks of the Saturn's field rate: slowed, one
+  every so many; faster, several before the picture is shown. There is no sound off full speed.
+- **F12** saves the picture as shown (but the menu) to `screenshots/` beside settings.ini, named after the game and
+  the time.
 
 A note at the top of the picture says what was done, or that the game is stopped or slowed.
 
@@ -91,10 +167,13 @@ nothing on the screen:
 - `SATRECOMP_WINDOW_HIDDEN=1`: the window is made but not shown, and the program stays in the background
   (run with `--mute`).
 - `SATRECOMP_WINDOW_KEYS=PASS:KEY,...`: on that pass of the loop the key goes down as if from the keyboard
-  (`F1` to `F12`, `ESC`, `MINUS`, `EQUALS`: it is put into SDL's queue and taken by the same code as a real
-  press); `SHOT=path` saves the picture as last shown; `QUIT` ends the run.
+  (`F1` to `F12`, `ESC`, `MINUS`, `EQUALS`, `P`, `O`: it is put into SDL's queue and taken by the same code as a
+  real press); `MOUSE=XxY`, `CLICK=XxY`, `RIGHT=XxY` move the mouse there (the window's points) and press its left
+  or right button; `SHOT=path` saves the picture as last shown (the menu's, while it is open); `QUIT` ends the run.
 - `SATRECOMP_WINDOW_LOG=1`: a line whenever the game stops or goes on, the menu opens, or the speed, the
   slot or the note changes, and every 60 frames, each with the time.
+- `SATRECOMP_CRT_LOOK=1`: the window drawn as on a CRT's mode (the picture filling it, the menu compact and on
+  the Saturn's own pixels: Arcade monitor, below), with no CRT, for `SHOT`.
 
 What was tried this way (2026-10-12), with the GPU renderer and a movie playing:
 
@@ -132,6 +211,52 @@ launcher would.
 and says when a training session is on (`Game::inTraining`). Outside one an aid reads as off (`FeatureOn`,
 `FeatureValue`), so a readout or a dummy left on does nothing in the game's other modes; the menu still
 shows, and `settings.ini` still keeps, what the player chose (`FeatureSetting`).
+
+**Save unlocks.** `Game::saveUnlocks` names a cheat, the game's save file and fields of it: with the cheat on,
+the backup library gives the game the file with those fields raised (bits set, or a count at least a value)
+and takes out again what it added when the game writes it, so the file kept stays the player's own. A field
+may name a second feature it needs on too (`SaveField::needs`): Fighting Vipers raises Pepsiman's bit only
+while he is in.
+
+**A second disc.** A game may read files from a second disc of the same game that the player has too
+(`--extra-disc PATH`): the game's file loading (`ReadDiscFile`) takes a file from the first disc, and from
+the second only when the first has none of that name. `game.cfg`'s `extra_disc_product` (the product number
+in its header) and `extra_disc_name` let the launcher find it beside the player's disc (in the same folder, or
+a folder in it), say so under the disc, and start the game with it. Only read, like the first. Fighting
+Vipers takes Pepsiman from its Japanese release this way.
+
+**A custom soundtrack.** The port's feature `custom_soundtrack` (the menu's Sound page; on in the Enhanced
+preset), for a game whose sources name its music (`Game::songs`: each audio track's name, as `vf2_akira`): the
+player's own music plays in place of the disc's tracks (`port/soundtrack.h`). It comes from a folder (the
+launcher's game page chooses it, `--soundtrack DIR`; none: `soundtrack` beside `settings.ini`), one file a song,
+named after the song or its track's number, as Ogg Vorbis, FLAC, MP3 or WAV; the game writes the names into the
+folder as `songs.txt` (`--list-songs` prints them). `soundtrack.ini` there can name a file for a song, its loop,
+its volume, or a track of another disc image the player has (`disc = ...`, `track = N`). A game may list other
+discs with some of its music (`Game::songDiscs`: a disc's product number, or its title where every release has
+the same tracks, and which of its tracks are which of the game's): such a disc image put in the folder (its .chd or .cue,
+or a folder with it) is found and used with nothing more. `songs.txt`, written at every start, says how, which
+discs were found, and what plays for each song; game.cfg's `soundtrack_discs` names the discs on the launcher's
+row, which shows only for a game whose game.cfg says `custom_soundtrack = yes` (one with `Game::songs`). Fighters Megamix takes the Vipers' and Virtua Fighter 2's stage music, full length, from their discs this
+way.
+
+`custom_soundtrack_volume` (**Custom music volume**, a slider on the same page) turns the player's music down from 100% to off as
+the game plays, on top of the volumes in `soundtrack.ini`.
+
+The music goes where the disc's would, into the sound chip's CD audio input (`runtime/music.h`, `Replacement`),
+so the game's volume, fades and effects apply to it. The game sees its own track play as before (its length,
+where it is), and its memory stays the same as without it, so save states, run-ahead and the checks are not
+touched; only the sound differs. A song repeats when the game repeats its track and is played once when the
+game plays it once, and a song longer than the track plays on to its end unless the game asks for other music
+first. A file is read on a thread of its own from the moment its song is asked for (the samples of the last
+three songs kept in memory), changed to the CD's rate on the way.
+**Export pictures.** A game that sets `Game::exportPictures` hands the toolkit its pictures (in the Saturn's 16-bit
+colour, or files that are pictures already), and the menu gets a Pictures page under Game (on the first page for a
+game with no Game page) with two commands: Export pictures writes them as PNG files, exactly as the Saturn
+shows them (`port/png_write.h`; files that are pictures already are written as they are), to `pictures/` in the
+player's folder (where settings.ini is: the launcher's YOUR FILES), saying in its description where and, when done, how many; Show pictures
+folder opens that folder in the file manager. `--export-pictures FRAME[:FOLDER]` does the same in a test. A game
+reaches both discs' files for them through `DiscFileNames`, `ReadDiscFile` and `ReadExtraDiscFile` (the second
+disc's own copy of a file both have).
 
 **Widescreen in the menu.** The port's feature `widescreen` (the menu's Display page; GPU renderer only)
 switches the wide picture while playing, from the next frame. Its switch is the launcher's own (on its
@@ -282,7 +407,12 @@ renderer; with the GPU renderer as one picture of at most 720 lines that the GPU
 
 The launcher's switch (`--widescreen`), or the menu's Display page while playing (above). See docs/VIDEO.md. What of a game's 2D display belongs at the picture's edges is the game's knowledge too
 (`Game::wideSplits`; Fighting Vipers: `games/fighting_vipers/src/widescreen.cpp`, the gauges and names move
-out to the edges, the timer and messages stay in the middle).
+out to the edges, the timer and messages stay in the middle). A game says frame by frame whether its splits
+apply (`Game::wideSplitsOn`): the same rows of the same layer hold other screens too (Fighting Vipers' character
+select, its training display), which the splits would cut apart. A screen with a 3D floor that is laid out for
+4:3 alone (a scene in a frame of the game's own, with what the scroll screens hold beyond it) keeps to the
+hardware's picture, black at the sides, when the game says so frame by frame (`Game::pillarbox`; Fighting Vipers'
+staff roll).
 
 ## The Display page
 
@@ -308,7 +438,45 @@ how the port always drew it):
   Without a shader nothing is read back and nothing changes.
 
 `SATRECOMP_WINDOW_KEYS` takes `FEATURE=name=value` too (as the menu would set it), and `SHOT=` of a shaded window
-is what the preset drew.
+is what the preset drew. With `SATRECOMP_TOUCH_MOUSE=1` the left mouse button is a finger (the touch controls are
+on), and `DOWN=XxY`, `DRAG=XxY` and `UP=XxY` move it (the window's points), `EDITTOUCH` starts the layout editor
+(as the menu's Edit touch layout) and `TOUCHSHOT=path` writes the touch controls' picture alone over grey.
+
+## Arcade monitor
+
+A CRT of 15 kHz, as cps2recomp has it (recomp-common's `arcade_screen.h`, `arcade_sdl.h` and `crt_picture.h`;
+`port/frontend_sdl.cpp`). Two settings, on the launcher only (`port/main.cpp`'s `LauncherFeatureList`; the in-game
+menu leaves their category out), so a mode the monitor can't take is never chosen while playing. Not on Android.
+
+- **CRT output** (`crt_output`): Off, TV or Arcade monitor (Switchres's `generic_15` or `arcade_15` ranges). On: the
+  window opens on the CRT and goes full screen there, even with full screen off. On Windows Switchres makes a super
+  resolution, 2560 x 240, at the Saturn's own rate as the game starts and switches the CRT to it (the desktop's mode
+  comes back at the end); elsewhere, or where it can't, a mode the system lists (2560 or more x 240, else 320 x 240,
+  within 5 Hz), else the desktop as it is, the picture fitted as the Display page says.
+- **CRT screen** (`crt_display`): Auto (the screen whose desktop has 576 lines or fewer, else the main one), or the
+  main, second, third or fourth.
+- **CRT picture** (the menu's Display > Arcade monitor; only on a mode Switchres made): a test grid in place of the
+  game, its size and place on the CRT changed with the d-pad, the shoulders (or the arrows, Q and E), X / Delete puts
+  it back, A / Enter keeps it, B / Esc goes back. Kept for every recomp port on the computer (recomp's `crt.ini`).
+
+The mode is always 240 lines, whatever the picture's, as a Saturn's signal is: its frame is 263 lines at 15.7 kHz in
+every mode, and a picture of 224 lines is that many of them in the middle (`video/gpu.h`'s `kShapeCrt`: the mode's
+columns all the picture's, its lines one for one). A high-resolution or interlaced picture (640 or 704 columns, 448 or
+480 lines) goes on the same lines, a field's worth: the CRT's mode never changes with the picture's, which on a real CRT
+would be a second of a dark screen each time. Its rate is a frame of 263 lines at the dot clock's line rate
+(`Machine::LineRate`: 59.826 Hz with 352 dots a line, 59.763 with 320); a game that changes its dot clock has the mode
+made again (`ArcadeScreen::SetBoard`; the new rate kept half a second first, as the display's registers can take a
+frame to follow the clock, and never in the game's first five seconds, which begin at the reset's 320 dots: the first
+mode is made at the 352 dots' rate, which both games take at once). Fighters Megamix's opening movie is in 320 dots, so
+its mode is made again as the movie starts and as it ends. On the CRT's mode the frames are synced to the screen (VSync on; one frame a
+refresh, with the frame delay where the system says when it refreshes: the log's "sync to the screen" line), so an
+interlaced picture, whose fields come at 59.94 Hz, runs 0.2% slower there. The menu is compact and drawn on the
+Saturn's own pixels (320 or 352 across), which the mode stretches as it does the game's. Turn Widescreen off with it.
+Elsewhere the frames are paced at the Saturn's rate as the picture is now (`Port::ScreenMode`: 59.83, or 59.94 a
+second interlaced).
+
+The log says what it chose: `crt: output ...` as the window opens, then recomp-common's `full screen: ...` lines (the
+mode found or made, or why none was).
 
 ## Combined buttons
 

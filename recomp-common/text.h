@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-only
 // Copyright (C) 2026 Tommy McLeroy. Part of recomp-common: https://github.com/tmcleroy/recomp-common
 // Text for what a port draws itself (the in-game menu, a readout over the picture): a 5x7 dot matrix font on
-// a canvas of 32-bit pixels (red in the low byte). No dependencies.
+// a canvas of 32-bit pixels (red in the low byte). UTF-8, with the accented letters of Latin-1 (á, ç, ñ...). No
+// dependencies. Hangul uses the 7x7 Galmuri7 syllables (Galmuri-OFL.txt).
 #pragma once
 
 #include <algorithm>
@@ -41,6 +42,187 @@ inline constexpr uint8_t kFont[95][5] = {
 
 constexpr int kCharWidth = 6, kLineHeight = 10; // a character's cell and a line, in font dots
 
+// UTF-8: the character at s (of the n bytes left), and how many bytes it takes (a broken one: '?', a byte)
+inline uint32_t Decode(const char *s, size_t n, size_t &bytes) {
+    const unsigned char b = static_cast<unsigned char>(s[0]);
+    bytes = 1;
+    if (b < 0x80) {
+        return b;
+    }
+    const size_t want = b >= 0xF0 ? 4 : b >= 0xE0 ? 3 : b >= 0xC0 ? 2 : 0;
+    if (!want || want > n) {
+        return '?';
+    }
+    uint32_t c = b & (0x7F >> want);
+    for (size_t i = 1; i < want; i++) {
+        const unsigned char more = static_cast<unsigned char>(s[i]);
+        if ((more & 0xC0) != 0x80) {
+            return '?';
+        }
+        c = c << 6 | (more & 0x3F);
+    }
+    bytes = want;
+    return c;
+}
+
+// The characters in the first n bytes of s
+inline size_t Count(const char *s, size_t n) {
+    size_t count = 0;
+    for (size_t at = 0, bytes = 0; at < n; at += bytes, count++) {
+        Decode(s + at, n - at, bytes);
+    }
+    return count;
+}
+
+// The bytes of s's first `chars` characters (at most n)
+inline size_t Bytes(const char *s, size_t n, size_t chars) {
+    size_t at = 0;
+    for (size_t bytes = 0; at < n && chars > 0; at += bytes, chars--) {
+        Decode(s + at, n - at, bytes);
+    }
+    return at;
+}
+
+inline bool Hangul(uint32_t c) {
+    return c >= 0xAC00 && c <= 0xD7A3;
+}
+
+// Width in dots, including the space after each letter.
+inline size_t Dots(const char *s, size_t n, size_t latin) {
+    size_t width = 0;
+    for (size_t at = 0, bytes = 0; at < n; at += bytes) {
+        width += Hangul(Decode(s + at, n - at, bytes)) ? 8 : latin;
+    }
+    return width;
+}
+
+// A character's dots: the 5 columns of its cell (rows 0-7, bit 0 on top) and two rows over it (bit 0 the upper),
+// where a capital's accent goes. Latin-1's letters with accents are their letter and a mark.
+struct Glyph {
+    uint8_t columns[5];
+    uint8_t over[5];
+};
+
+inline Glyph GlyphOf(uint32_t c) {
+    Glyph g{};
+    auto copy = [&](unsigned ascii) {
+        for (int i = 0; i < 5; i++) {
+            g.columns[i] = kFont[ascii - 32][i];
+        }
+    };
+    if (c >= 32 && c <= 126) {
+        copy(c);
+        return g;
+    }
+    // (marks, each two rows of the five columns, bit 0 the left column)
+    enum Mark { kNone, kAcute, kGrave, kCircumflex, kTilde, kDiaeresis, kCedilla };
+    static constexpr uint8_t kMarks[][2] = {{0, 0}, {0x08, 0x04}, {0x02, 0x04}, {0x04, 0x0A}, {0x16, 0x09}, {0, 0x0A}, {0, 0}};
+    struct Accented {
+        uint16_t c;
+        char base;
+        uint8_t mark;
+    };
+    static constexpr Accented kAccented[] = {
+        {0xC0, 'A', kGrave}, {0xC1, 'A', kAcute}, {0xC2, 'A', kCircumflex}, {0xC3, 'A', kTilde}, {0xC4, 'A', kDiaeresis},
+        {0xC7, 'C', kCedilla}, {0xC8, 'E', kGrave}, {0xC9, 'E', kAcute}, {0xCA, 'E', kCircumflex}, {0xCB, 'E', kDiaeresis},
+        {0xCC, 'I', kGrave}, {0xCD, 'I', kAcute}, {0xCE, 'I', kCircumflex}, {0xCF, 'I', kDiaeresis}, {0xD1, 'N', kTilde},
+        {0xD2, 'O', kGrave}, {0xD3, 'O', kAcute}, {0xD4, 'O', kCircumflex}, {0xD5, 'O', kTilde}, {0xD6, 'O', kDiaeresis},
+        {0xD9, 'U', kGrave}, {0xDA, 'U', kAcute}, {0xDB, 'U', kCircumflex}, {0xDC, 'U', kDiaeresis}, {0xDD, 'Y', kAcute},
+        {0xE0, 'a', kGrave}, {0xE1, 'a', kAcute}, {0xE2, 'a', kCircumflex}, {0xE3, 'a', kTilde}, {0xE4, 'a', kDiaeresis},
+        {0xE7, 'c', kCedilla}, {0xE8, 'e', kGrave}, {0xE9, 'e', kAcute}, {0xEA, 'e', kCircumflex}, {0xEB, 'e', kDiaeresis},
+        {0xEC, 'i', kGrave}, {0xED, 'i', kAcute}, {0xEE, 'i', kCircumflex}, {0xEF, 'i', kDiaeresis}, {0xF1, 'n', kTilde},
+        {0xF2, 'o', kGrave}, {0xF3, 'o', kAcute}, {0xF4, 'o', kCircumflex}, {0xF5, 'o', kTilde}, {0xF6, 'o', kDiaeresis},
+        {0xF9, 'u', kGrave}, {0xFA, 'u', kAcute}, {0xFB, 'u', kCircumflex}, {0xFC, 'u', kDiaeresis}, {0xFD, 'y', kAcute},
+        {0xFF, 'y', kDiaeresis},
+    };
+    for (const Accented &a : kAccented) {
+        if (a.c != c) {
+            continue;
+        }
+        copy(static_cast<unsigned char>(a.base));
+        if (a.base == 'i') {
+            g.columns[2] = 0x7C; // (no dot under the mark)
+        }
+        const bool capital = a.base >= 'A' && a.base <= 'Z';
+        for (int i = 0; i < 5; i++) {
+            const uint8_t upper = (kMarks[a.mark][0] >> i) & 1, lower = (kMarks[a.mark][1] >> i) & 1;
+            if (capital) {
+                g.over[i] = static_cast<uint8_t>(upper | lower << 1);
+            } else {
+                g.columns[i] = static_cast<uint8_t>(g.columns[i] | upper | lower << 1);
+            }
+        }
+        if (a.mark == kCedilla) {
+            g.columns[2] |= 0x80;
+            g.columns[3] |= 0x80;
+        }
+        return g;
+    }
+    struct Own {
+        uint16_t c;
+        uint8_t columns[5];
+    };
+    static constexpr Own kOwn[] = {
+        {0xA1, {0x00, 0x00, 0x7D, 0x00, 0x00}}, // ¡
+        {0xBF, {0x30, 0x48, 0x45, 0x40, 0x20}}, // ¿
+        {0xBA, {0x00, 0x12, 0x15, 0x12, 0x00}}, // º
+        {0xAA, {0x00, 0x16, 0x15, 0x17, 0x00}}, // ª
+        {0xB0, {0x00, 0x02, 0x05, 0x02, 0x00}}, // °
+        {0xB7, {0x00, 0x00, 0x08, 0x00, 0x00}}, // ·
+        {0xA0, {0x00, 0x00, 0x00, 0x00, 0x00}}, // (a space that does not break)
+        {0x2026, {0x40, 0x00, 0x40, 0x00, 0x40}}, // …
+        {0x2013, {0x08, 0x08, 0x08, 0x08, 0x08}}, // –
+        {0x2014, {0x08, 0x08, 0x08, 0x08, 0x08}}, // —
+        {0x2018, {0x00, 0x06, 0x05, 0x00, 0x00}}, // ‘
+        {0x2019, {0x00, 0x05, 0x03, 0x00, 0x00}}, // ’
+        {0x201C, {0x06, 0x05, 0x00, 0x06, 0x05}}, // “
+        {0x201D, {0x05, 0x03, 0x00, 0x05, 0x03}}, // ”
+        {0x2192, {0x08, 0x08, 0x2A, 0x1C, 0x08}}, // →
+    };
+    for (const Own &o : kOwn) {
+        if (o.c == c) {
+            for (int i = 0; i < 5; i++) {
+                g.columns[i] = o.columns[i];
+            }
+            return g;
+        }
+    }
+    copy('?');
+    return g;
+}
+
+// A smaller font for a readout that must not cover the picture (the input lag readout): 3x5 dots, capitals, digits and
+// ASCII's signs (ASCII 32-96 and 123-126; small letters drawn as capitals, anything else as '?'), a row per byte (bit 2
+// on the left)
+constexpr int kSmallCharWidth = 4, kSmallLineHeight = 6; // a character's cell and a line, in font dots
+inline constexpr uint8_t kSmallFont[69][5] = {
+  {0x0,0x0,0x0,0x0,0x0}, {0x2,0x2,0x2,0x0,0x2}, {0x5,0x5,0x0,0x0,0x0}, {0x5,0x7,0x5,0x7,0x5}, {0x3,0x6,0x2,0x3,0x6}, {0x5,0x1,0x2,0x4,0x5},
+  {0x2,0x5,0x2,0x5,0x3}, {0x2,0x2,0x0,0x0,0x0}, {0x1,0x2,0x2,0x2,0x1}, {0x4,0x2,0x2,0x2,0x4}, {0x0,0x5,0x2,0x5,0x0}, {0x0,0x2,0x7,0x2,0x0},
+  {0x0,0x0,0x0,0x2,0x4}, {0x0,0x0,0x7,0x0,0x0}, {0x0,0x0,0x0,0x0,0x2}, {0x1,0x1,0x2,0x4,0x4}, {0x7,0x5,0x5,0x5,0x7}, {0x2,0x6,0x2,0x2,0x7},
+  {0x7,0x1,0x7,0x4,0x7}, {0x7,0x1,0x3,0x1,0x7}, {0x5,0x5,0x7,0x1,0x1}, {0x7,0x4,0x7,0x1,0x7}, {0x7,0x4,0x7,0x5,0x7}, {0x7,0x1,0x1,0x2,0x2},
+  {0x7,0x5,0x7,0x5,0x7}, {0x7,0x5,0x7,0x1,0x7}, {0x0,0x2,0x0,0x2,0x0}, {0x0,0x2,0x0,0x2,0x4}, {0x1,0x2,0x4,0x2,0x1}, {0x0,0x7,0x0,0x7,0x0},
+  {0x4,0x2,0x1,0x2,0x4}, {0x7,0x1,0x2,0x0,0x2}, {0x2,0x5,0x7,0x4,0x3}, {0x2,0x5,0x7,0x5,0x5}, {0x6,0x5,0x6,0x5,0x6}, {0x3,0x4,0x4,0x4,0x3},
+  {0x6,0x5,0x5,0x5,0x6}, {0x7,0x4,0x6,0x4,0x7}, {0x7,0x4,0x6,0x4,0x4}, {0x3,0x4,0x5,0x5,0x3}, {0x5,0x5,0x7,0x5,0x5}, {0x7,0x2,0x2,0x2,0x7},
+  {0x1,0x1,0x1,0x5,0x2}, {0x5,0x5,0x6,0x5,0x5}, {0x4,0x4,0x4,0x4,0x7}, {0x5,0x7,0x7,0x5,0x5}, {0x6,0x5,0x5,0x5,0x5}, {0x2,0x5,0x5,0x5,0x2},
+  {0x6,0x5,0x6,0x4,0x4}, {0x2,0x5,0x5,0x6,0x3}, {0x6,0x5,0x6,0x5,0x5}, {0x3,0x4,0x2,0x1,0x6}, {0x7,0x2,0x2,0x2,0x2}, {0x5,0x5,0x5,0x5,0x7},
+  {0x5,0x5,0x5,0x5,0x2}, {0x5,0x5,0x7,0x7,0x5}, {0x5,0x5,0x2,0x5,0x5}, {0x5,0x5,0x2,0x2,0x2}, {0x7,0x1,0x2,0x4,0x7}, {0x3,0x2,0x2,0x2,0x3},
+  {0x4,0x4,0x2,0x1,0x1}, {0x6,0x2,0x2,0x2,0x6}, {0x2,0x5,0x0,0x0,0x0}, {0x0,0x0,0x0,0x0,0x7}, {0x4,0x2,0x0,0x0,0x0}, {0x3,0x2,0x4,0x2,0x3},
+  {0x2,0x2,0x2,0x2,0x2}, {0x6,0x2,0x1,0x2,0x6}, {0x0,0x3,0x6,0x0,0x0},
+};
+inline const uint8_t *SmallGlyphOf(uint32_t c) {
+    if (c >= 'a' && c <= 'z') {
+        c -= 'a' - 'A';
+    }
+    if (c < 32 || c > 126) {
+        c = '?';
+    }
+    return kSmallFont[c <= 96 ? c - 32 : c - 32 - 26];
+}
+
+inline float SmallTextWidth(const char *s, float dot) {
+    return Dots(s, strlen(s), kSmallCharWidth) * dot;
+}
+
 struct Color {
     uint8_t r, g, b, a;
 };
@@ -63,16 +245,58 @@ struct Canvas {
             }
         }
     }
-    void Chars(float x, float y, float dot, const char *s, size_t n, Color c) const {
-        for (size_t i = 0; i < n; i++, x += kCharWidth * dot) {
-            unsigned ch = static_cast<unsigned char>(s[i]);
-            if (ch < 32 || ch > 126) {
-                ch = '?';
+    void Syllable(float x, float y, float dot, uint32_t code, Color c) const {
+        static constexpr uint64_t rows[] = {
+#include "hangul.inc"
+        };
+        static_assert(sizeof(rows) / sizeof(rows[0]) == 11172);
+        const uint64_t bits = rows[code - 0xAC00];
+        for (int row = 0; row < 7; ++row) {
+            for (int col = 0; col < 7; ++col) {
+                if ((bits >> (55 - 8 * row - col)) & 1) {
+                    Fill(x + col * dot, y + row * dot, dot, dot, c);
+                }
             }
-            const uint8_t *glyph = kFont[ch - 32];
+        }
+    }
+    // The first n bytes of s (UTF-8)
+    void Chars(float x, float y, float dot, const char *s, size_t n, Color c) const {
+        for (size_t at = 0, bytes = 0; at < n; at += bytes, x += kCharWidth * dot) {
+            const uint32_t code = Decode(s + at, n - at, bytes);
+            if (Hangul(code)) {
+                Syllable(x, y, dot, code, c);
+                x += (8 - kCharWidth) * dot;
+                continue;
+            }
+            const Glyph glyph = GlyphOf(code);
             for (int col = 0; col < 5; col++) {
                 for (int row = 0; row < 8; row++) {
-                    if (glyph[col] & (1 << row)) {
+                    if (glyph.columns[col] & (1 << row)) {
+                        Fill(x + col * dot, y + row * dot, dot, dot, c);
+                    }
+                }
+                for (int row = 0; row < 2; row++) {
+                    if (glyph.over[col] & (1 << row)) {
+                        Fill(x + col * dot, y + (row - 2) * dot, dot, dot, c);
+                    }
+                }
+            }
+        }
+    }
+    // One line of the smaller font (kSmallFont)
+    void SmallText(float x, float y, float dot, Color c, const char *s) const {
+        const size_t n = strlen(s);
+        for (size_t at = 0, bytes = 0; at < n; at += bytes, x += kSmallCharWidth * dot) {
+            const uint32_t code = Decode(s + at, n - at, bytes);
+            if (Hangul(code)) {
+                Syllable(x, y - dot, dot, code, c);
+                x += (8 - kSmallCharWidth) * dot;
+                continue;
+            }
+            const uint8_t *glyph = SmallGlyphOf(code);
+            for (int row = 0; row < 5; row++) {
+                for (int col = 0; col < 3; col++) {
+                    if (glyph[row] & (4 >> col)) {
                         Fill(x + col * dot, y + row * dot, dot, dot, c);
                     }
                 }
@@ -80,57 +304,68 @@ struct Canvas {
         }
     }
     // Text in lines of at most maxWidth, broken at spaces (0: one line); the lines drawn
-    int Text(float x, float y, float dot, float maxWidth, Color c, const char *s) const {
-        size_t perLine = maxWidth > 0 ? static_cast<size_t>(maxWidth / (kCharWidth * dot)) : strlen(s);
-        perLine = std::max<size_t>(perLine, 1);
-        int lines = 0;
-        while (*s) {
-            size_t n = strlen(s);
-            if (n > perLine) {
-                n = perLine;
-                while (n > 0 && s[n] != ' ') {
-                    n--;
-                }
-                if (n == 0) {
-                    n = perLine; // (a word longer than the line)
-                }
-            }
-            Chars(x, y + lines * kLineHeight * dot, dot, s, n, c);
-            lines++;
-            s += n;
-            while (*s == ' ') {
-                s++;
-            }
-        }
-        return lines;
-    }
+    int Text(float x, float y, float dot, float maxWidth, Color c, const char *s) const;
 };
 
+// The bytes of the next line of s, of at most perLine dots, broken at a space; and where the line after begins
+inline size_t NextLine(const char *s, size_t perLine, size_t &next) {
+    const size_t length = strlen(s);
+    size_t n = 0, width = 0;
+    while (n < length) {
+        size_t bytes = 0;
+        width += Hangul(Decode(s + n, length - n, bytes)) ? 8 : kCharWidth;
+        if (n && width > perLine) {
+            break;
+        }
+        n += bytes;
+    }
+    if (n < length) {
+        size_t cut = n;
+        while (cut > 0 && s[cut] != ' ') {
+            cut--;
+        }
+        if (cut > 0) {
+            n = cut; // (else a word longer than the line)
+        }
+    }
+    next = n;
+    while (s[next] == ' ') {
+        next++;
+    }
+    return n;
+}
+
+inline size_t PerLine(const char *s, float dot, float maxWidth) {
+    const size_t perLine = maxWidth > 0 ? static_cast<size_t>(maxWidth / dot) : Dots(s, strlen(s), kCharWidth);
+    return std::max<size_t>(perLine, 1);
+}
+
+inline int Canvas::Text(float x, float y, float dot, float maxWidth, Color c, const char *s) const {
+    const size_t perLine = PerLine(s, dot, maxWidth);
+    int lines = 0;
+    while (*s) {
+        size_t next = 0;
+        const size_t n = NextLine(s, perLine, next);
+        Chars(x, y + lines * kLineHeight * dot, dot, s, n, c);
+        lines++;
+        s += next;
+    }
+    return lines;
+}
+
 inline float TextWidth(const char *s, float dot) {
-    return strlen(s) * kCharWidth * dot;
+    return Dots(s, strlen(s), kCharWidth) * dot;
 }
 
 // The lines Canvas::Text would draw the text in
 inline int TextLines(const char *s, float dot, float maxWidth) {
-    size_t perLine = maxWidth > 0 ? static_cast<size_t>(maxWidth / (kCharWidth * dot)) : strlen(s);
-    perLine = std::max<size_t>(perLine, 1);
+    const size_t perLine = PerLine(s, dot, maxWidth);
     int lines = 0;
     while (*s) {
-        size_t n = strlen(s);
-        if (n > perLine) {
-            n = perLine;
-            while (n > 0 && s[n] != ' ') {
-                n--;
-            }
-            if (n == 0) {
-                n = perLine;
-            }
-        }
+        size_t next = 0;
+        NextLine(s, perLine, next);
         lines++;
-        s += n;
-        while (*s == ' ') {
-            s++;
-        }
+        s += next;
     }
     return lines;
 }

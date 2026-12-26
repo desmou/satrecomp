@@ -30,6 +30,13 @@ for exe in "$APP/Contents/MacOS/$GAME-launcher" "$APP/Contents/MacOS/$GAME"; do
     done
 done
 
+# (the game's icon, its repository's assets/icon, when it has one: Info.plist's CFBundleIconFile)
+ICON_KEY=
+if [ -f assets/icon/icon.icns ]; then
+    cp assets/icon/icon.icns "$APP/Contents/Resources/"
+    ICON_KEY="<key>CFBundleIconFile</key><string>icon</string>"
+fi
+
 cat > "$APP/Contents/Info.plist" <<PLIST
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
@@ -39,6 +46,7 @@ cat > "$APP/Contents/Info.plist" <<PLIST
     <key>CFBundleDisplayName</key><string>$NAME</string>
     <key>CFBundleIdentifier</key><string>$APP_ID</string>
     <key>CFBundleExecutable</key><string>$GAME-launcher</string>
+    $ICON_KEY
     <key>CFBundlePackageType</key><string>APPL</string>
     <key>CFBundleShortVersionString</key><string>0.1</string>
     <key>CFBundleVersion</key><string>1</string>

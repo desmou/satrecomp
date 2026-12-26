@@ -19,7 +19,128 @@
   - Only the drive's own addresses answer (4 KiB of every 32 KiB of its megabyte, its registers repeated every
     64 bytes). Every other address there was taken for the data port: the game looks for the modem that
     shares the area all the while it runs, and each look took a word out of a sector being transferred.
+- **Android TV**: the app is listed among a TV's apps, with a picture of its own.
+- **Mono sound** (Sound): left and right played together, the same in both ears, so that with one earbud in nothing is
+  missed. Recordings stay stereo.
+- Opening a game executable without arguments uses the launcher’s saved disc path and settings. If the disc is missing, the launcher opens that game’s setup page.
 
+- **The sticks can be given to any action**: each way of the right stick, and of the left one, in the launcher's
+  Controllers page and in the game's own Set up buttons. The right stick was not heard at all. A way of the left stick
+  given to something does that alone, so a stick can be turned a quarter for a screen held upright.
+- **A controller's layout set up in the launcher works in the game**: Set up buttons (Controllers) was kept for the
+  launcher alone, so the game played the controller as if it had not been set up. The layout keeps the right stick now
+  too (one saved before has none: Reset to default, or set it up again). An arcade stick the system knows only as a
+  joystick plays as well, as it did in the launcher.
+- **Frame time graph** (Display, off by default): how long this machine works on each frame, as bars against the
+  Saturn's own frame time, in the top right corner: green with time to spare, yellow, then red at the line where frames
+  begin to drop, so how close a game is to that shows while it still runs at full speed.
+- **A red close button in the launcher**, always at its top right: with a gamepad, Right along the tabs gets to it. It was
+  there only in full screen, and not in Steam's game mode, so a gamepad alone could not close the launcher.
+- **Custom music volume** (Sound): how loud a custom soundtrack plays beside the game's effects and voices, from 100% down to
+  off, changed as you play and kept for each game. It is on top of any `volume` in `soundtrack.ini`.
+- **Saves and settings from before are back**: a launcher update in December kept each game's things in a new folder and
+  began with an empty one, leaving the old folder unused. The old folder is now moved in, and where the game has been
+  played since, the two are joined: nothing is written over, and a file both have is kept in `earlier/`.
+- **Online play with rollback** (docs/FEATURES.md#online-play): two players, each on their own computer, host and join
+  from the launcher's Online page (a match's code, the lobby, an invitation or an address), as in cps2recomp. Both
+  games start from the beginning with the host's saves and match settings; the router is asked for a forward, and a
+  relay is the last resort. A game offers it by naming its own service in game.cfg (`online_service`).
+  `make check-online` checks the rollback against a straight run, also with every shared feature on and wrong guesses.
+  In a match, Esc opens a small match menu over the game, which goes on for both players: the picture, sound and
+  touch rows that are your own, Mute and Leave match. When the two copies have different discs (the Japanese disc
+  beside one only), the message says which.
+- **Save states from a gamepad button, and what each slot holds**: the launcher's Controllers page has rows for Save state,
+  Load state, the slot before and the slot after (empty until you give them keys or buttons; F5, F9, F6 and F7 still work).
+  Changing slot says what it holds ("Slot 3: Dec 15 20:41"); after a save the menu shows when and a small picture of the
+  screen with Save state, Load state and Slot. Also from recomp-common: the right face button confirms.
+- **Quit to launcher, one key or button**: the launcher's Controllers page has a new row for it, empty until you give it
+  one. Pressed, the game quits at once and the launcher is back, as the menu's Quit game does.
+- **The mouse pointer hides while it is still**: two seconds after it last moved, in the game; it comes back as soon as
+  the mouse moves, and stays while the menu or the CRT picture adjustment is open.
+- **Launcher: messages from the developer**: news about the port (online play being down, say) in a strip like the new
+  version's, with Dismiss until the launcher is next opened, or for good with "Do not show again". Read from GitHub when
+  the launcher opens, with the update check, and switched off with it.
+- **Full screen as** (the launcher's Display page, recomp-common's `borderless.h`): Full screen, or a Borderless window as
+  large as the screen (for NVIDIA RTX HDR, overlays and recorders). The launcher's Full screen, F11 and Alt+Enter go to
+  whichever is chosen; not with CRT output, which takes the screen over.
+- **Start up** (the launcher's Settings tab): open the launcher with the computer, open it full screen, and start a game
+  full screen as soon as it opens; quitting the game comes back to the launcher. With Restart and shut down on, the
+  game's menu has a System tab with Restart the computer and Shut down the computer, in red, each asking for a second
+  press, and the launcher has the same buttons. While full screen the launcher has a close button (an × at the right
+  of the top bar, and "Close the launcher" at the foot of the Sidebar layout).
+- **Card size** (the Library's Filter & Sort): Small, as the game cards were, Medium or Large.
+- **Arcade monitor** (recomp-common's `arcade_screen.h`, as cps2recomp has it; docs/FEATURES.md): two launcher
+  settings, CRT output (Off, TV, Arcade monitor) and CRT screen (Auto, or the main to the fourth). On, the game goes
+  full screen on the CRT in a mode of 240 lines at the Saturn's own rate (2560 x 240 at 59.826 Hz, or 59.763 Hz with
+  320 dots a line): on Windows made by Switchres as the game starts, nothing to install; elsewhere one the system
+  lists, or the desktop's. A picture of 224 lines sits in its middle and a high-resolution or interlaced one goes on
+  the same lines, so the mode never changes with the picture, as a Saturn's signal doesn't; a game changing its dot
+  clock has it made again (recomp-common `ArcadeScreen::SetBoard`). The frames are synced to the screen with a frame
+  delay, and the menu is compact, on the Saturn's own pixels. The menu's Display > Arcade monitor has CRT picture,
+  the picture's size and place on the CRT on a test grid (Windows). Switchres is linked into the Windows build
+  (`recomp-common/switchres.cmake`). In a window the frames are now paced at the Saturn's rate as its picture is
+  (`Port::ScreenMode`: 59.94 a second interlaced, not 59.83).
+- **The in-game menu sharp through a shader**: with a Display page shader on (or smoothed from a fixed resolution), the
+  game is drawn at the Saturn's own size for it, and the menu was drawn that small too and blown up, blurry. The
+  picture under it is now enlarged to the size it is shown first, and the menu drawn on that at the window's pixels.
+- **A game's own icon** (recomp-common's docs/ICONS.md): a game whose repository has `assets/icon` (`icon_png.h`,
+  `icon.ico`, `icon.icns`, made by recomp-common's `tools/make_icons.sh`) gets it on its window and the launcher's,
+  beside the name in the launcher's top bar, at the left of the in-game menu's command row, on the Windows programs
+  (`ICON_DIR`, a resource) and in `make app`'s bundle. Without one, nothing changes.
+- **The in-game menu in tabs and the launcher with Tabs** (recomp-common d9df005, as cps2recomp has them). Back, Save
+  state, Load state, Slot, Reset game, Quit game and Resume stay in a row at the top; every option is under one of
+  nine tabs, the same in every game: Game, Display, Sound, Online, Training, Modes, Stage, Cheats and Capture (the
+  empty ones are hidden). LB/RB (or Q/E) change tab, X (or Delete) puts an option back as the Enhanced preset has
+  it, and the mouse reaches everything. The launcher shows only what is set before the game starts (the window's
+  size, besides its own switches); the rest is the in-game menu's. Its Tabs look has the games along the top and a
+  Settings tab, and a game's tile shows the picture it left on quitting (`picture.png`). `--menu` takes q, e and x
+  as well as u d l r a s b.
+- Touch controls layout editor (`port/touch.h`): Edit touch layout on the Controls page of the menu (shown on a phone,
+  or when the pad is) stops the game and lets a finger drag the stick and each button, two fingers or Size - and +
+  resize one, Opacity - and + fade the whole pad, Reset puts it back, Done (or Esc, a phone's Back) keeps it. Saved
+  per device in `touch_layout.ini` beside `settings.ini` (positions as fractions of the window, per way the phone is
+  held); no file, or a bad one, is the layout as before. `SATRECOMP_TOUCH_MOUSE=1` makes the mouse a finger to try
+  it on a computer (docs/FEATURES.md test aids: DOWN, DRAG, UP, TOUCHSHOT, EDITTOUCH).
+- The Controllers page's Menu button names what applies on a phone (recomp-common android-controls-text-aac).
+- Which controller is which player: the launcher's Controllers page gives each connected gamepad Automatic,
+  Player 1, Player 2 or Not used (recomp-common aac17cc, settings.ini's `[controllers]`), and the game hands its
+  gamepads to the players with `recomp::AssignPads`, again whenever one is connected or let go. A Steam Deck's own
+  controls can be Not used, so two gamepads plugged into it play each other. Nothing chosen: as before, in the
+  order they were connected. Start and Back together open the menu from a player's gamepad only.
+- The launcher's link to where the players talk: game.cfg's `community_url`, `community_title`, `community_detail`
+  and `community_button` (a Discord invite, say) give a card on the Game page under Play (recomp-common a3983c5,
+  `Description::community_url`; its words in Spanish and Portuguese too). The recomp-common copy also brings Reset
+  all options asking "Are you sure?" first, a smaller font for readouts, and Windows requests made with WinHTTP.
+- The in-game menu as the other ports have it (recomp-common 989f983, `menu_layout.h` and `menu_sdl.h`): the
+  standard first page (Display, Game; Alternative modes; the save states; the reset point's rows; Reset all
+  options, Reset game, Quit game, Resume), Speed and Mute on the Game page, Cheats and Sound under it. Reset all
+  options (`ResetFeatures`): every feature as the Enhanced preset has it, and full speed. The speeds are the other
+  ports' (1/8 to 8x, faster than the Saturn too). Controls: a gamepad's Guide opens and closes the menu too, and Back
+  alone no longer does (Start and Back together still do); held arrows repeat; the mouse works the menu. Hotkeys: P
+  pauses (F4 still does), O steps a frame (F8 still does; O is the free camera's while that is on: `Game::lookOn`),
+  F12 saves a screenshot. The shader choices are named "Scanlines: light" and so on.
+- `.chd` disc images (MAME's compressed format: every track, the music's too, in one file), read with libchdr
+  (`port/libchdr.cmake`, downloaded at its pinned commit and hash), by the game, the launcher's disc check, the
+  custom soundtrack's other discs and the Android app. An `.iso` holds only the data track, so a game whose music is
+  CD audio played none from one; a `.chd` keeps it in a single file.
+- The launcher's Custom soundtrack row only for a game that has the feature: game.cfg's `custom_soundtrack = yes`
+  (a game whose sources name its songs, `Game::songs`). Fighting Vipers, which has none, showed the row for nothing.
+- A custom soundtrack (`port/soundtrack.h`, feature `custom_soundtrack`): the player's own music, or tracks of
+  another disc image they have, played in place of the disc's audio tracks, through the sound chip's CD audio
+  input. Files named after the game's songs (`Game::songs`, `songs.txt`, `--list-songs`) as Ogg Vorbis, FLAC,
+  MP3 or WAV (single-file decoders in `port/decoders/`), `soundtrack.ini` for other names, loops, volumes and
+  discs. `Game::songDiscs` maps another game's disc onto the songs it has: its disc image put in the folder is
+  found by its product number or title and used as it is. `songs.txt` says what plays for each song. The
+  launcher's Sound card has the folder, naming game.cfg's `soundtrack_discs`. The game's memory is the same with it as without. Save states are version 9 (the music's place).
+- `SATRECOMP_LOG_MUSIC=1`: every track a game asks the CD library for, and from where, for naming its songs.
+- The GPU renderer draws VDP1 double interlace (FBCR's DIE, on a double-density picture) at its height: the
+  game's coordinates are in the picture's 448 lines, and every polygon is halved down into the framebuffer's
+  224, as the hardware writes each field's lines at y / 2. Drawn unhalved, the picture came out twice as tall
+  from its top (Fighters Megamix's winner close-up: the head at the bottom of the screen). The software
+  renderer already did this.
+- `shared::MusicCarriesOn()`: a game's option "Music carries on between rounds". With it on, the CD library's
+  CdPlay asked for the tracks already playing lets them play on instead of starting them again (Sega AM2's
+  fighting games ask for the stage's track at every round). Off by default, on in the Enhanced preset.
 - Save unlocks (`Game::saveUnlocks`, for a game's "unlock everything" cheat): the native backup library gives
   the game its save file with fields of it raised (bits set, a count at least so much), and takes out what it
   added when the game writes the file, so that the file kept is the player's own and a count goes on from
@@ -86,6 +207,12 @@
   `launcher.ini` follows it (`kFeatureFirstPage`), and the window takes the picture's shape.
 - Fixed: the launcher took `.chd`, `.ccd` and `.mds` images, which the port cannot read (it reads a
   `.cue` with its `.bin` files, or an `.iso`); it now says so and asks for one of those.
+
+### Fixed
+
+- **A black window with a shader on, once the picture or the menu grew past a size**, on PCs whose graphics driver
+  forces antialiasing (an override in the NVIDIA control panel): the picture is now drawn to the window, never copied,
+  which such a window refuses at any size but its own.
 
 ## 0.2.0 (2026-10-13)
 

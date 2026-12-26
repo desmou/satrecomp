@@ -91,6 +91,23 @@ public:
     void SetWideSplits(std::vector<WideSplit> splits) {
         m_wideSplits = std::move(splits);
     }
+    // Whether the splits apply to the frame about to be drawn (the game says, frame by frame: Game::wideSplitsOn)
+    void SetWideSplitsOn(bool on) {
+        m_wideSplitsOn = on;
+    }
+    // Whether the frame about to be drawn keeps to the hardware's picture, black at the sides, though it has a
+    // 3D floor (the game says, frame by frame: Game::pillarbox): a screen laid out for 4:3 alone
+    void SetPillarbox(bool on) {
+        m_pillarbox = on;
+    }
+    // Online play's rollback (GPU only): a frame run again that is not shown, and that the frame shown next does not
+    // start from. Its VDP1 commands and lines are gone through as ever (what carries on from frame to frame and line
+    // to line: the drawing context, the scroll screens' line tables, the rotation screens' starting points), but no
+    // line's images are made and nothing is handed to the GPU backend: its frame, the VDP1's drawing and the video
+    // memory copied for them are left out
+    void SetSkipPicture(bool on) {
+        m_skipPicture = on && m_gpu;
+    }
     void SetGpuFloor(bool on) {
         m_gpuFloor = on;
     }
@@ -122,6 +139,14 @@ public:
     // The VDP2: the picture's size, the field of an interlaced picture, the display mode taking effect at
     // the start of a frame, the frame's lines
     void SetResolution(uint32 h, uint32 v, bool exclusive);
+    // The picture's size as last set: 320 or 352 columns (640 or 704 at high resolution), 224 or 240 lines (448 or 480
+    // interlaced, or in the exclusive modes)
+    uint32 PictureWidth() const {
+        return m_width;
+    }
+    uint32 PictureHeight() const {
+        return m_height;
+    }
     void SetField(bool odd);
     void LatchDisplayMode();
     void BeginFrame();
@@ -220,6 +245,7 @@ private:
     void Vdp1EndDraw();
     void GpuLine(uint32 y);
     void GpuRow(uint32 row, uint32 y, bool otherField);
+    bool m_skipPicture = false;         // (SetSkipPicture)
     bool m_gpuFloor = true;            // the backend draws the rotation screen itself where it can
     std::vector<float> m_floorLines;   // 8 floats a line (FloorLine), by line of a field
     std::vector<uint8> m_vram2Image;   // VDP2 video memory as it was at the end of the frame
@@ -279,9 +305,12 @@ private:
         return m_width + 2 * WideDots();
     }
     std::vector<WideSplit> m_wideSplits;
+    bool m_wideSplitsOn = true;
+    bool m_pillarbox = false;
     void SplitLine(uint32 layer, uint32 row, uint32 *line) const;
     void WidenWindow(std::vector<uint8> &line) const;
     void WidenQuad(Quad &quad) const;
+    void DoubleInterlaceQuad(Quad &quad) const;
     uint32 m_width = 320, m_height = 224;
     uint32 m_backColor = 0;
     uint64_t m_layerPixelsDifferent[6] = {}, m_layerLinesLeftToReference[6] = {}, m_layerLines[6] = {};

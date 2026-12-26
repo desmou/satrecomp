@@ -38,7 +38,7 @@ YMIR := $(SR)/third_party/Ymir
 PORT := $(B)/$(GAME)
 export GAME B B_REF SR
 
-DISC ?= $(firstword $(wildcard disc/*.cue disc/*.iso))
+DISC ?= $(firstword $(wildcard disc/*.cue disc/*.chd disc/*.iso))
 # No BIOS image is needed: the game is started by satrecomp's own code (runtime/hle_bios.h). The reference
 # build can start through an image instead (BIOS=path; needed for 'make verify KIND=exact').
 BIOS ?=
@@ -47,7 +47,7 @@ RUN_ARGS = --disc "$(DISC)" --backup $(WORK)/backup.bin
 # Blocks to translate: the game's (work RAM above the BIOS's area); with a BIOS image, everything recorded
 GEN_REGIONS = --region 00200000-00300000 --region 06002000-08000000
 
-.PHONY: all setup configure port gen run record check check-rewrites check-common check-toolkit ref gen-ref record-ref verify launcher app clean
+.PHONY: check-online all setup configure port gen run record check check-rewrites check-common check-toolkit ref gen-ref record-ref verify launcher app clean
 all: port
 
 # Neither Ymir nor the patch that makes it the reference machine is part of this repository (a patch quotes the
@@ -93,6 +93,10 @@ record: port
 
 check: port check-common check-toolkit
 	@$(SR)/tools/check.sh $(FRAMES) "$(MOVIE)"
+
+# Online play's rollback (tools/check_online.sh): a movie gone back over every few frames against it run straight
+check-online: port check-common check-toolkit
+	@$(SR)/tools/check_online.sh $(FRAMES) "$(MOVIE)" $(BACK)
 
 # The code shared with the other recomp ports (recomp-common/: the in-game menu) is a copy of recomp-common's, made
 # by tools/sync-common.sh and never changed here; this fails if it was

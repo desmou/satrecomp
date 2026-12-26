@@ -7,6 +7,11 @@
 #include "launcher.h"
 
 #include "../../port/bindings.h"
+#include "../../port/disc_image.h"
+#include "../../port/netplay.h"
+#ifdef SATRECOMP_ICON
+#include "icon_png.h" // (the game's icon: its repository's assets/icon)
+#endif
 
 #include <algorithm>
 #include <cctype>
@@ -16,6 +21,7 @@
 #include <filesystem>
 #include <fstream>
 #include <system_error>
+#include <vector>
 
 namespace {
 
@@ -48,27 +54,74 @@ std::string first_track_of(const std::string& cue) {
     return {};
 }
 
-// The Saturn disc header (the first 256 bytes of the first sector): at the start of a 2048-byte
-// sector image, or after the 16-byte sync and header of a raw 2352-byte sector.
-bool read_disc_header(const std::string& file, char header[256]) {
-    std::FILE* f = std::fopen(file.c_str(), "rb");  // read only, always
-    if (!f) {
-        return false;
-    }
-    char sector[16 + 256];
-    size_t got = std::fread(sector, 1, sizeof sector, f);
-    std::fclose(f);
-    static const char kMagic[] = "SEGA SEGASATURN ";
-    for (size_t offset : {size_t{0}, size_t{16}}) {
-        if (got >= offset + 256 && std::memcmp(sector + offset, kMagic, 16) == 0) {
-            std::memcpy(header, sector + offset, 256);
-            return true;
-        }
-    }
-    return false;
+bool is_disc_image(const std::string& ext) {
+    return ext == ".cue" || ext == ".iso" || ext == ".chd";
 }
 
-// A disc image: .cue (with its .bin files) or .iso, the two the port reads (port/disc_image.cpp). Reads the
+// The Saturn disc header (the first 256 bytes of the first sector), read as the game reads the disc
+// (port/disc_image.cpp: a .cue and its .bin files, an .iso or a .chd)
+bool read_disc_header(const std::string& image, char header[256], bool* has_audio = nullptr) {
+    port::DiscImage disc;  // read only, always
+    uint8_t sector[2048];
+    if (!disc.Open(image) || !disc.ReadUserData(150, sector) || std::memcmp(sector, "SEGA SEGASATURN ", 16) != 0) {
+        return false;
+    }
+    if (has_audio) {
+        *has_audio = false;
+        for (const port::DiscImage::Track& t : disc.Tracks()) {
+            if (t.audio) {
+                *has_audio = true;
+                break;
+            }
+        }
+    }
+    std::memcpy(header, sector, 256);
+    return true;
+}
+
+// The product number in a disc image's header, or "" if it is not a readable Saturn disc
+std::string disc_product(const std::filesystem::path& image) {
+    char header[256];
+    if (!is_disc_image(lower_extension(image.string())) || !read_disc_header(image.string(), header)) {
+        return {};
+    }
+    return trimmed(header + 0x20, 10);
+}
+
+// A second disc of the game (game.cfg's extra_disc_product: one the game takes some files from, as Fighting
+// Vipers takes a character from its Japanese release), looked for beside the player's disc: in its folder and
+// the folders in that. "" if the game has none or it is not there. Only read, as the player's.
+std::string find_extra_disc(const std::string& disc) {
+    if (std::strlen(LAUNCHER_EXTRA_DISC_PRODUCT) == 0 || disc.empty()) {
+        return {};
+    }
+    std::error_code error;
+    const std::filesystem::path folder = std::filesystem::path(disc).parent_path();
+    std::vector<std::filesystem::path> folders = {folder};
+    for (const auto& entry : std::filesystem::directory_iterator(folder, error)) {
+        if (entry.is_directory(error)) {
+            folders.push_back(entry.path());
+        }
+    }
+    for (const std::filesystem::path& where : folders) {
+        std::vector<std::filesystem::path> images;
+        for (const auto& entry : std::filesystem::directory_iterator(where, error)) {
+            const std::string ext = lower_extension(entry.path().string());
+            if (entry.is_regular_file(error) && is_disc_image(ext)) {
+                images.push_back(entry.path());
+            }
+        }
+        std::sort(images.begin(), images.end());
+        for (const std::filesystem::path& image : images) {
+            if (disc_product(image) == LAUNCHER_EXTRA_DISC_PRODUCT) {
+                return image.string();
+            }
+        }
+    }
+    return {};
+}
+
+// A disc image: .cue (with its .bin files), .iso or .chd, the ones the port reads (port/disc_image.cpp). Reads the
 // disc's header to tell which game and release it is. The launcher only ever reads it: never copies, moves or
 // changes it.
 launcher::FileCheck check_disc(const std::string& path) {
@@ -80,34 +133,36 @@ launcher::FileCheck check_disc(const std::string& path) {
         return check;
     }
     std::string ext = lower_extension(path);
-    std::string data;
     if (ext == ".cue") {
-        data = first_track_of(path);
+        const std::string data = first_track_of(path);
         if (data.empty() || !std::filesystem::is_regular_file(data, error)) {
             check.result = Result::NotUsable;
             check.message = "The .cue file's tracks (.bin files) aren't next to it.";
             return check;
         }
-    } else if (ext == ".iso") {
-        data = path;
-    } else if (ext == ".chd" || ext == ".ccd" || ext == ".mds") {
+    } else if (ext == ".ccd" || ext == ".mds") {
         check.result = Result::NotUsable;
-        check.message = "This kind of disc image can't be read yet. Use a .cue file with its .bin files, or an .iso.";
+        check.message = "This kind of disc image can't be read yet. Use a .chd, a .cue file with its .bin files, or an .iso.";
         return check;
-    } else {
+    } else if (!is_disc_image(ext)) {
         check.result = Result::NotUsable;
-        check.message = "This isn't a disc image. Choose the .cue file (or an .iso).";
+        check.message = "This isn't a disc image. Choose the .chd or .cue file (or an .iso).";
         return check;
     }
     char header[256];
-    if (!read_disc_header(data, header)) {
+    bool has_audio = false;
+    if (!read_disc_header(path, header, &has_audio)) {
         check.result = Result::NotUsable;
         check.message = "This isn't a Sega Saturn disc.";
         return check;
     }
     std::string product = trimmed(header + 0x20, 10);
     std::string version = trimmed(header + 0x2A, 6);
-    if (product != LAUNCHER_DISC_PRODUCT) {
+    if (product != LAUNCHER_DISC_PRODUCT && std::strlen(LAUNCHER_EXTRA_DISC_PRODUCT) > 0 && product == LAUNCHER_EXTRA_DISC_PRODUCT) {
+        check.result = Result::NotUsable;
+        check.message = "This is " LAUNCHER_EXTRA_DISC_NAME ". Choose " LAUNCHER_DISC_NAME " here, and keep this one in the same "
+                        "folder (or a folder in it): the game takes what it needs from it.";
+    } else if (product != LAUNCHER_DISC_PRODUCT) {
         check.result = Result::NotUsable;
         check.message = "This disc is a different game (" + trimmed(header + 0x60, 112) + "), not " LAUNCHER_GAME_NAME ".";
     } else if (version != LAUNCHER_DISC_VERSION) {
@@ -117,6 +172,14 @@ launcher::FileCheck check_disc(const std::string& path) {
         check.result = Result::Good;
         check.message = LAUNCHER_DISC_NAME ", verified.";
     }
+    if (check.result != Result::NotUsable && !has_audio) {
+        check.message += " (No audio tracks in this disc image: there will be no CD music.)";
+    }
+    if (check.result != Result::NotUsable && std::strlen(LAUNCHER_EXTRA_DISC_PRODUCT) > 0) {
+        check.message += find_extra_disc(path).empty()
+            ? " (" LAUNCHER_EXTRA_DISC_NAME " isn't beside it: what the game takes from that disc is left out.)"
+            : " " LAUNCHER_EXTRA_DISC_NAME " found beside it.";
+    }
     return check;
 }
 
@@ -124,6 +187,10 @@ launcher::FileCheck check_disc(const std::string& path) {
 std::vector<std::string> arguments(const launcher::Launch& launch) {
     std::vector<std::string> args = {"--disc", launch.file, "--backup", (launch.folder / "saves" / "backup.bin").string(),
                                      "--settings", (launch.folder / "settings.ini").string()};
+    if (const std::string extra = find_extra_disc(launch.file); !extra.empty()) {
+        args.push_back("--extra-disc");
+        args.push_back(extra);
+    }
     if (launch.on("fullscreen")) {
         args.push_back("--fullscreen");
     }
@@ -154,23 +221,87 @@ const launcher::Description& launcher::describe() {
         Description d;
         d.original = "on the Saturn";
         d.file_heading = "GAME DISC";
-        d.file_intro = "Choose your own copy of the game (a disc image). It stays where it is: the launcher only reads it.";
-        d.file_empty = "No game disc chosen. Drop its .cue file on this window or choose it.";
+        // (the launcher shows only what is set before a game starts: port/main.cpp's LauncherFeatureList marks them;
+        // everything else is the in-game menu's)
+        d.launcher_features_only = true;
+        d.features_name = "Settings";
+        d.layout = launcher::Description::Layout::Tabs;  // (the in-game menu's look: tabs along the top)
+#ifdef SATRECOMP_ICON
+        d.icon_png = kIconPng; // (the window's, and beside the name in the top bar)
+        d.icon_png_size = kIconPngSize;
+#endif
+#ifdef __ANDROID__
+        // (Android: the system's picker gives the files, which are copied into the app's folder; the .chd or .cue among them
+        // is the disc: recomp-common's launcher, Description::file_many)
+        d.file_intro = "Choose your own copy of the game (a disc image): its .chd file, or its .cue file and all its .bin files "
+                       "together. They are copied into the app's folder.\n\nWhile playing, Back or the screen's Menu button, or Back (Select) on a "
+                       "gamepad, opens the in-game menu.";
+        d.file_empty = "No game disc chosen. Choose its .chd file, or its .cue file and all its .bin files.";
+        d.file_many = true;
+#else
+        d.file_intro = "Choose your own copy of the game (a disc image). It stays where it is: the launcher only reads it. Pictures you "
+                       "export from the in-game menu (Export pictures) go to the pictures folder of YOUR FILES, below.";
+        d.file_empty = "No game disc chosen. Drop its .chd or .cue file on this window or choose it.";
+#endif
         d.file_not_set_up = "The game isn't set up yet. Open the launcher (without --play) once to choose your game disc.";
-        d.file_filter = {"Saturn disc image", "cue;iso"};
+        d.file_filter = {"Saturn disc image", "chd;cue;iso"};
         d.file_key = "disc";
         d.check = check_disc;
         d.arguments = arguments;
         d.saves_folder = true;
+        // (a custom soundtrack's files and discs: port/soundtrack.h)
+        static const std::string soundtrack_detail =
+            std::string("Music in place of the disc's, while the Custom soundtrack feature is on. Put in this folder your own "
+                        "music files, named after the songs") +
+            (std::strlen(LAUNCHER_SOUNDTRACK_DISCS) > 0 ? std::string(", or the disc image of ") + LAUNCHER_SOUNDTRACK_DISCS + " (its .chd, or its .cue and .bin files)"
+                                                        : std::string()) +
+            ". The game writes songs.txt there: the songs' names, and what plays for each. None chosen: the soundtrack folder "
+            "in the game's own folder.";
+        if (LAUNCHER_CUSTOM_SOUNDTRACK) // (only a game that has one: game.cfg's custom_soundtrack)
+            d.folders = {{"soundtrack", "Custom soundtrack", soundtrack_detail.c_str(), "--soundtrack"}};
         d.display = {
             // (a window unless asked, as in the other ports; in SteamOS's Game Mode the other way round)
             {"fullscreen", "Full screen", "F11 switches while playing.", console_session(), nullptr},
             {"high_resolution", "High resolution", "Polygons drawn at the window's resolution. Off: the original's.", true, nullptr},
             {"widescreen", "Widescreen", "16:9: fights show more at the sides. Needs high resolution.", false, "high_resolution"},
         };
+        // (where the players talk, game.cfg's community_url and the rest: a card on the Game page under Play)
+        if (std::strlen(LAUNCHER_COMMUNITY_URL) > 0) {
+            d.community_url = LAUNCHER_COMMUNITY_URL;
+            d.community_title = LAUNCHER_COMMUNITY_TITLE;
+            d.community_detail = LAUNCHER_COMMUNITY_DETAIL;
+            if (std::strlen(LAUNCHER_COMMUNITY_BUTTON) > 0)
+                d.community_button = LAUNCHER_COMMUNITY_BUTTON;
+        }
         d.bindings = port::BindingTable();
         d.controls_heading = "WHILE PLAYING";
+#ifdef __ANDROID__
+        d.controls = {{"Touch", "The stick at the left, the buttons at the right; MENU opens the in-game menu, as Back does. They hide while a gamepad or keys are used, and come back at a touch."},
+                      {"Gamepad", "Back (Select), alone or with Start, or a stick's click opens and closes the menu. (A button given to the game above does only that.)"}};
+#else
         d.controls = {{"Keys", "Esc or F1: menu (save states, cheats, training aids, quit)   F11: full screen. On a gamepad: Back (Select), alone or with Start, or a stick's click opens and closes the menu. (A button given to the game above does only that.)"}};
+#endif
+#ifdef SATRECOMP_ONLINE_SERVICE
+        // Online play (port/netplay.h): hosting and joining, by a code or an address, the lobby and the waiting room, on a
+        // page of their own after Game (the game's own service: game.cfg's online_service)
+        d.online = {"--host", "--join", port::Netplay::kDefaultPort, true,
+                    "Two players, each on their own machine with the game, anywhere: one hosts and gives the other the code their game "
+                    "shows; the other joins with it. Both games start from the beginning with the host's saves and settings (the "
+                    "rounds, the modes' options, the unlocks); training aids are off. Rollback keeps it smooth."};
+        static const std::string lobby = std::string(port::Netplay::kService) + "/v1/lobby/" LAUNCHER_GAME_EXE "?protocol=" +
+                                         std::to_string(port::Netplay::kLobbyProtocol);
+        static const std::string room = std::string(port::Netplay::kService) + "/v1/room";
+        d.online.lobby = lobby.c_str();
+        d.online.list_argument = "--net-list";
+        d.online.delay_argument = "--net-delay"; // (the host's choice, 0-8: it reaches the other player in the welcome)
+        d.online.name_argument = "--net-name";
+        d.online.invite_argument = "--net-invite";
+        d.online.invite_name_argument = "--net-invite-name";
+        d.online.room = room.c_str();
+        d.online.room_protocol = port::Netplay::kLobbyProtocol;
+        d.online.game = LAUNCHER_GAME_EXE;
+        d.online_page = true;
+#endif
         return d;
     }();
     return about;

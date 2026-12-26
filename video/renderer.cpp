@@ -196,7 +196,7 @@ void Renderer::EndDrawing() {
     m_drawing = false;
     m_drawings++;
     m_lastCommands.swap(m_commands);
-    if (m_gpu) {
+    if (m_gpu && !m_skipPicture) {
         Vdp1EndDraw();
     } else if (m_check) {
         // The framebuffer drawn here against the reference's
@@ -240,7 +240,10 @@ void Renderer::RenderLine(uint32 y) {
     LayersBeforeLine();
     LayersPrepareLine(y);
     if (m_gpu) {
-        GpuLine(y);
+        // (a frame of a rollback's not shown: the line's state moved on, as above and below, its images not made)
+        if (!m_skipPicture) {
+            GpuLine(y);
+        }
     } else {
         ComposeLine(y);
     }
@@ -494,6 +497,13 @@ void Renderer::EndFrame() {
     }
     if (m_gpu) {
         m_frames++;
+        if (m_skipPicture) {
+            // (a frame of a rollback's that is not shown: nothing to the backend, the next starts afresh)
+            m_frame.events.clear();
+            m_frame.quads.clear();
+            m_frame.vram.clear();
+            return;
+        }
         GpuEndFrame();
         return;
     }
@@ -694,6 +704,9 @@ void Renderer::GpuRow(uint32 row, uint32 y, bool otherField) {
 // Widescreen: a line of a scroll screen whose left and right parts belong at the picture's edges
 void Renderer::SplitLine(uint32 layer, uint32 row, uint32 *line) const {
     const uint32 extra = WideDots(), width = LineWidth();
+    if (!m_wideSplitsOn) {
+        return;
+    }
     for (const WideSplit &split : m_wideSplits) {
         if (split.layer != layer || row < split.rowFrom || row >= split.rowTo) {
             continue;
@@ -724,8 +737,8 @@ void Renderer::GpuEndFrame() {
         frame.spriteWidth = (m_width >> (doubleWidth || exclusive ? 1 : 0)) + 2 * m_wideExtra;
         frame.spriteHeight = m_height >> (interlaced ? 1 : 0);
         frame.width = LineWidth();
-        // (only a scene with the 3D floor is shown beyond the hardware's picture)
-        frame.blankSides = m_regs2.layerEnabled[1] ? 0 : WideDots();
+        // (only a scene with the 3D floor is shown beyond the hardware's picture, and not one the game keeps to it)
+        frame.blankSides = m_regs2.layerEnabled[1] && !m_pillarbox ? 0 : WideDots();
         frame.height = m_height;
         frame.interlaced = interlaced;
         for (uint32 i = 0; i < 5; i++) {

@@ -17,6 +17,7 @@
 //   <id>-launcher --play ID                            (a collection's: straight into that game)
 //   <id>-launcher --play [ID] -- ARGS...               (and ARGS given to the game after the launcher's own)
 //   <id>-launcher --page ID                            (a collection's: opens on that game's page)
+//   <id>-launcher --big-picture                        (a collection's: opens in Big Picture, big_picture.cpp)
 // <ID>_HOME=folder (LAUNCHER_HOME_ENV) uses that folder instead of the player's (settings, launcher.ini; a
 // collection's games each in a folder named by its id in it).
 // portable.txt beside the launcher (on macOS beside the app) keeps the player's folders in user/ there (folders.h).
@@ -28,11 +29,14 @@
 #include <cfloat>
 #include <cmath>
 #include <cstdio>
+#include <cstdlib>
 #include <cstring>
+#include <functional>
 #include <string>
 #include <vector>
 
 #include "app.h"
+#include "proxy.h"  // (and on Windows, windows.h: AttachConsole below)
 #include "imgui_impl_sdl3.h"
 #include "imgui_impl_sdlrenderer3.h"
 #include "imgui_internal.h"
@@ -68,10 +72,53 @@ void back_is_escape(SDL_Event& event) {
     }
 }
 
+// The gamepads ImGui moves the ring with: all of them, but the one being tested on the Controllers page (App::testing_pad),
+// whose buttons only show in the test. (The list is made again when the test starts or stops, or a gamepad comes or goes.)
+void navigation_pads(SDL_JoystickID testing) {
+    static SDL_JoystickID was = 0;
+    static int was_count = -1;
+    int count = 0;
+    SDL_JoystickID* ids = SDL_GetGamepads(&count);
+    if (testing != was || (testing && count != was_count)) {
+        if (!testing) {
+            ImGui_ImplSDL3_SetGamepadMode(ImGui_ImplSDL3_GamepadMode_AutoAll);
+        } else {
+            std::vector<SDL_Gamepad*> others;
+            for (int i = 0; i < count; i++) {
+                if (ids[i] == testing) {
+                    continue;
+                }
+                SDL_Gamepad* pad = SDL_GetGamepadFromID(ids[i]);
+                pad = pad ? pad : SDL_OpenGamepad(ids[i]);  // (opened for good, as the Controllers page does)
+                if (pad) {
+                    others.push_back(pad);
+                }
+            }
+            ImGui_ImplSDL3_SetGamepadMode(ImGui_ImplSDL3_GamepadMode_Manual, others.data(), static_cast<int>(others.size()));
+        }
+        was = testing;
+        was_count = count;
+    }
+    SDL_free(ids);
+}
+
 // Dark unless the system says light: where it says nothing (Steam's Gaming Mode, which has no desktop to ask; a
 // desktop with no preference) the launcher matches Steam's own dark look
 bool system_dark() {
     return SDL_GetSystemTheme() != SDL_SYSTEM_THEME_LIGHT;
+}
+
+// The scale the player's display settings ask the UI to take (a Windows desktop at 150%: 1.5; macOS: 1, its window
+// coordinates already being points). SDL_GetWindowDisplayScale is the pixel density instead (2 on a Retina Mac),
+// which the renderer and ImGui's font rasterizer take into account themselves: scaling the style by it draws the
+// whole launcher twice as large, and pushes a row's control out of its card.
+float content_scale(SDL_Window* window) {
+    SDL_DisplayID display = window ? SDL_GetDisplayForWindow(window) : 0;
+    if (!display) {
+        display = SDL_GetPrimaryDisplay();
+    }
+    const float scale = SDL_GetDisplayContentScale(display);
+    return scale > 0.0f ? scale : 1.0f;
 }
 
 // --press: keys as the window would get them, and the buttons of a gamepad that exists only in the program.
@@ -80,7 +127,7 @@ struct Presser {
     SDL_Joystick* pad = nullptr;
 
     void start(const std::string& keys) {
-        if (keys.find_first_of("UDLRAB[]") == std::string::npos) {
+        if (keys.find_first_of("UDLRAB[]^v<>") == std::string::npos) {
             return;
         }
         // (a window that is not shown is never the one in front, and a gamepad is otherwise heard only there)
@@ -152,6 +199,11 @@ struct Presser {
                 event.key.mod = key == 'f' ? SDL_KMOD_LCTRL : SDL_KMOD_NONE;  // (f: Ctrl+F)
                 SDL_PushEvent(&event);
             }
+        }
+        // (^ v < >: the right stick)
+        const int stick = key == '^' || key == 'v' ? SDL_GAMEPAD_AXIS_RIGHTY : key == '<' || key == '>' ? SDL_GAMEPAD_AXIS_RIGHTX : -1;
+        if (stick >= 0 && pad) {
+            SDL_SetJoystickVirtualAxis(pad, stick, !down ? 0 : key == 'v' || key == '>' ? SDL_JOYSTICK_AXIS_MAX : SDL_JOYSTICK_AXIS_MIN);
         }
         for (const auto& known : kButtons) {
             if (known.key == key && pad) {
@@ -250,13 +302,22 @@ struct TouchScroll {
 }  // namespace
 
 int main(int argc, char** argv) {
+#ifdef _WIN32
+    // (a windowed program has no console: started from one, its output goes there, unless it was sent elsewhere)
+    if (!GetStdHandle(STD_ERROR_HANDLE) && AttachConsole(ATTACH_PARENT_PROCESS)) {
+        freopen("CONOUT$", "w", stdout);
+        freopen("CONOUT$", "w", stderr);
+    }
+#endif
     std::string screenshot_prefix;
     std::string press;
     bool pressing = false;
-    bool play = false;
+    bool play = false, setup = false;
     std::string play_id, page_id;
+    bool big_picture = false;
     std::vector<std::string> extra;  // (after --: the game's)
     int width = 980, height = 660;
+    bool sized = false;  // (--size: exactly that, as the pictures for a test are)
     for (int i = 1; i < argc; i++) {
         if (std::strcmp(argv[i], "--") == 0) {
             extra.assign(argv + i + 1, argv + argc);
@@ -267,18 +328,23 @@ int main(int argc, char** argv) {
             if (std::sscanf(argv[++i], "%dx%d", &width, &height) != 2 || width < 320 || height < 240) {
                 width = 980, height = 660;
             }
+            sized = true;
         } else if (std::strcmp(argv[i], "--press") == 0 && i + 1 < argc) {
             press = argv[++i];
             pressing = true;
-        } else if (std::strcmp(argv[i], "--play") == 0) {
+        } else if (std::strcmp(argv[i], "--play") == 0 || std::strcmp(argv[i], "--play-or-setup") == 0) {
+            setup = std::strcmp(argv[i], "--play-or-setup") == 0;
             play = true;
             if (i + 1 < argc && argv[i + 1][0] != '-') {
                 play_id = argv[++i];
             }
         } else if (std::strcmp(argv[i], "--page") == 0 && i + 1 < argc) {
             page_id = argv[++i];
+        } else if (std::strcmp(argv[i], "--big-picture") == 0) {
+            big_picture = true;
         }
     }
+    recomp::UseSystemProxy();  // (Windows' proxy, for the curl the launcher and the game start: proxy.h)
     SDL_SetAppMetadata(LAUNCHER_GAME_NAME, "0.1", LAUNCHER_APP_ID ".launcher");
     if (!prepare_folders(screenshot_prefix.empty())) {  // (portable mode's folder; pictures for a test ask nothing)
         SDL_Quit();
@@ -286,10 +352,23 @@ int main(int argc, char** argv) {
     }
     if (play) {
         // Straight into the game, e.g. from a Steam shortcut in Game Mode.
-        int code = play_directly(play_id, extra);
-        SDL_Quit();
-        return code;
+        bool needs_setup = false;
+        int code = play_directly(play_id, extra, setup ? &needs_setup : nullptr);
+        if (!needs_setup) {
+            SDL_Quit();
+            return code;
+        }
+        page_id = play_id;
     }
+#if defined(__linux__) && !defined(__ANDROID__)
+    // (started by Steam, as on a Steam Deck in Game Mode: the Deck's own controller through Steam Input's pad, not SDL's
+    // HIDAPI driver for it, which every 200 updates feeds the controller's watchdog with feature reports that wait on
+    // the device, about 8 ms on the main thread; spelunkomp#18. Set by hand, SDL_JOYSTICK_HIDAPI_STEAMDECK wins. A hint,
+    // not the environment: the game started from here decides for itself)
+    if ((std::getenv("SteamGameId") || std::getenv("SteamAppId")) && !std::getenv(SDL_HINT_JOYSTICK_HIDAPI_STEAMDECK)) {
+        SDL_SetHint(SDL_HINT_JOYSTICK_HIDAPI_STEAMDECK, "0");
+    }
+#endif
     if (!SDL_Init(SDL_INIT_VIDEO | SDL_INIT_GAMEPAD)) {
         SDL_ShowSimpleMessageBox(SDL_MESSAGEBOX_ERROR, LAUNCHER_GAME_NAME, SDL_GetError(), nullptr);
         return 1;
@@ -303,6 +382,15 @@ int main(int argc, char** argv) {
     int least_width = static_cast<int>(600 * scale), least_height = static_cast<int>(400 * scale);
     SDL_Rect usable;
     if (SDL_GetDisplayUsableBounds(SDL_GetPrimaryDisplay(), &usable)) {
+        // (opened by a player: three quarters of the screen where that is more, as on a large screen at its own resolution
+        // (a 4K one at 100%), where 980 x 660 is a small window in a corner of it; its shape kept)
+        if (!sized && screenshot_prefix.empty()) {
+            const float grow = std::min(usable.w * 0.75f / window_width, usable.h * 0.75f / window_height);
+            if (grow > 1.0f) {
+                window_width = static_cast<int>(window_width * grow);
+                window_height = static_cast<int>(window_height * grow);
+            }
+        }
         window_width = std::min(window_width, usable.w);
         window_height = std::min(window_height, usable.h);
         least_width = std::min(least_width, usable.w);
@@ -337,14 +425,55 @@ int main(int argc, char** argv) {
     ImGui_ImplSDL3_SetGamepadMode(ImGui_ImplSDL3_GamepadMode_AutoAll);
 
     ui::set_dark(system_dark());
-    ui::apply_style(SDL_GetWindowDisplayScale(window));
-    App app(window);
+    ui::apply_style(content_scale(window) * saved_ui_scale());
+    // The window shown before the games' programs are asked for their features (App::App), with "Loading games…"
+    // drawn while they answer: a collection's dozens of programs took half a minute on Windows, where each one's first
+    // start is scanned, and the window was not there until they were done. (Pictures: nothing shown, nothing drawn.)
+    bool closed_while_loading = false;
+    std::function<void()> waiting;
+    if (screenshot_prefix.empty()) {
+        SDL_ShowWindow(window);
+        Uint64 drawn = SDL_GetTicksNS();
+        bool drawn_once = false;
+        waiting = [&] {
+            SDL_Event event;
+            while (SDL_PollEvent(&event)) {
+                if (event.type == SDL_EVENT_QUIT || event.type == SDL_EVENT_WINDOW_CLOSE_REQUESTED) {
+                    closed_while_loading = true;
+                }
+                ImGui_ImplSDL3_ProcessEvent(&event);
+            }
+            if (SDL_GetWindowFlags(window) & SDL_WINDOW_MINIMIZED) {
+                SDL_Delay(50);  // (nothing to draw; VSync would not wait)
+                return;
+            }
+            // (about 30 a second, whatever the refresh: each picture waits for VSync, and the start's work between
+            // two calls is a few milliseconds a game)
+            const Uint64 now = SDL_GetTicksNS();
+            if (now - drawn < 33000000 && drawn_once) {
+                return;
+            }
+            drawn_once = true;
+            ui::begin_frame(static_cast<float>(now - drawn) / 1e9f);
+            drawn = now;
+            ImGui_ImplSDLRenderer3_NewFrame();
+            ImGui_ImplSDL3_NewFrame();
+            ImGui::NewFrame();
+            draw_loading_screen();
+            render(renderer);
+            SDL_RenderPresent(renderer);  // (VSync: one a refresh)
+        };
+    }
+    App app(window, waiting);
     if (!page_id.empty()) {
         app.set_page(page_id);
     }
     if (screenshot_prefix.empty()) {  // (pictures are taken with nothing put on the screen)
         SDL_ShowWindow(window);
         app.set_interactive();
+    }
+    if (big_picture) {
+        app.open_big_picture();
     }
     TouchScroll touch;
     touch.window = window;
@@ -358,9 +487,19 @@ int main(int argc, char** argv) {
     Uint64 previous = SDL_GetTicksNS();
     int shot_page = 0;
     int shot_frames = 0;
-    bool running = true;
+    bool running = !closed_while_loading;
     while (running) {
-        bool idle = screenshot_prefix.empty() && !ui::animating() && !app.busy();
+        // In front, the launcher draws every vsync, moving or not: on a variable refresh screen (VRR, FreeSync,
+        // G-Sync) a launcher that rested between events took the screen down to its lowest rate when the mouse
+        // stopped and back up to its highest when it moved, and the screen flickered with each change. It rests
+        // (a frame each event, or each quarter second) only when it is not in front: behind a game, covered,
+        // hidden. On Android it always rests: a phone's screen changes rate without flicker, and the battery counts.
+        const SDL_WindowFlags flags = SDL_GetWindowFlags(window);
+        bool in_front = (flags & SDL_WINDOW_INPUT_FOCUS) && !(flags & (SDL_WINDOW_OCCLUDED | SDL_WINDOW_HIDDEN));
+#ifdef __ANDROID__
+        in_front = false;
+#endif
+        bool idle = screenshot_prefix.empty() && !in_front && !ui::animating() && !app.busy();
         SDL_Event event;
         if (idle && SDL_WaitEventTimeout(&event, 250)) {
             back_is_escape(event);
@@ -380,16 +519,27 @@ int main(int argc, char** argv) {
             }
             if (event.type == SDL_EVENT_SYSTEM_THEME_CHANGED) {
                 ui::set_dark(system_dark());
-                ui::apply_style(ui::scale());
+                ui::apply_style(content_scale(window) * app.ui_scale());
             }
             ui::request_frames(3);
         }
         if (SDL_GetWindowFlags(window) & SDL_WINDOW_MINIMIZED) {
+            app.minimized();
             SDL_Delay(50);
             continue;
         }
+        // (display scale or the player's Text and UI scale setting changed: re-apply before ImGui::NewFrame so it takes effect immediately)
+        {
+            const float asked = content_scale(window) * app.ui_scale();
+            if (std::fabs(asked - ui::scale()) > 0.001f) {
+                ui::apply_style(asked);
+                ui::load_fonts();
+                ui::request_frames(3);
+            }
+        }
         // (while a key or a button is being chosen for an action, it is not also a press of what the ring is on)
         io.ConfigFlags = app.navigation_paused() ? io.ConfigFlags & ~navigation : io.ConfigFlags | navigation;
+        navigation_pads(app.testing_pad());
         Uint64 now = SDL_GetTicksNS();
         ui::begin_frame(static_cast<float>(now - previous) / 1e9f);
         previous = now;

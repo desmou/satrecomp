@@ -17,8 +17,15 @@ namespace satrecomp::video {
 // Where in a `width` x `height` window a picture `columns` x `lines` goes (the Display page, Gpu::SetFit):
 // `aspect` its own shape (4:3, or wider in widescreen); `scaling` 0 as large as fits, 1 as tall as a whole
 // number of its lines (a field's, for an interlaced picture), 2 as 0; `shape` 0 its own, 1 square pixels, 2 the
-// whole window
+// whole window; kShapeCrt, on a CRT in its own mode (port/frontend_sdl.cpp): the screen filled, but a picture of fewer
+// lines than the mode's in its middle, its lines (a field's, for an interlaced picture) one for one
 SDL_FRect FitPicture(int width, int height, float columns, float lines, float aspect, int scaling, int shape);
+constexpr int kShapeCrt = 3;
+
+// The GPU device (Vulkan or Metal), without the optional features SDL asks for unless told not to, none of which the
+// renderer uses: many phones' GPUs lack one (Mali: drawIndirectFirstInstance), and SDL then gives no device at all,
+// which leaves the game drawing in software (no high resolution, no widescreen)
+SDL_GPUDevice *CreateDevice(bool debug);
 
 class Gpu {
 public:
@@ -62,7 +69,8 @@ public:
     // How Present fits the picture to the window (the Display page, port/present.h): `scaling` 0 sharp (as large
     // as fits, drawn at that size), 1 whole pixels (as tall as a whole number of the picture's lines fits), 2
     // smooth (with a fixed resolution: drawn at it and softened up to the size); `shape` 0 the picture's own
-    // (4:3, or wider in widescreen), 1 square pixels, 2 the whole window
+    // (4:3, or wider in widescreen), 1 square pixels, 2 the whole window, kShapeCrt a CRT's mode (with it, a picture
+    // shown in place of the drawn one, SetOverlay, is placed by its own lines)
     void SetFit(int scaling, int shape) {
         m_scaling = scaling;
         m_shape = shape;
@@ -100,8 +108,32 @@ public:
         m_hudShown = false;
     }
     bool ReadShown(std::vector<uint32_t> &pixels);
+    // ReadShown in two halves, so that the wait for the GPU need not hold up the game (a shader's picture drawn on
+    // another thread: port/frontend_sdl.cpp): StartRead asks for the picture as it is now, with the readout, and
+    // returns at once; FinishRead, on any thread, waits for it and gives its pixels. Two reads may be under way at
+    // once (one finishing while the next starts), each finished once.
+    struct Reading {
+        SDL_GPUFence *fence = nullptr;
+        int slot = 0;
+        uint32_t width = 0, height = 0;
+    };
+    bool StartRead(Reading &reading);
+    bool FinishRead(Reading &reading, std::vector<uint32_t> &pixels);
+    // What is drawn over the whole window after the picture (a touch screen's controls, port/touch.h): 32-bit
+    // pixels, red in the low byte, their alpha premultiplied, stretched to the window; nullptr: nothing
+    void SetWindowLayer(const uint32_t *pixels, uint32_t width, uint32_t height);
 
 private:
+    // (the window's layer: its texture, and the pipeline that blends it over the swapchain, made for the
+    // swapchain's format the first time it is drawn)
+    SDL_GPUTexture *m_windowLayer = nullptr;
+    uint32_t m_windowLayerWidth = 0, m_windowLayerHeight = 0;
+    bool m_windowLayerShown = false;
+    SDL_GPUGraphicsPipeline *m_windowLayerPipeline = nullptr;
+    SDL_GPUTextureFormat m_windowLayerFormat = SDL_GPU_TEXTUREFORMAT_INVALID;
+    void DrawWindowLayer(SDL_GPUCommandBuffer *cmd, SDL_Window *window, SDL_GPUTexture *swapchain);
+    // Puts pixels into a texture (made again at that size if it is not)
+    bool Upload(SDL_GPUTexture *&texture, uint32_t &textureWidth, uint32_t &textureHeight, const uint32_t *pixels, uint32_t width, uint32_t height);
     void ApplyHud();
     SDL_GPUGraphicsPipeline *m_hudPipeline = nullptr;
     SDL_GPUSampler *m_linear = nullptr;
@@ -128,6 +160,10 @@ private:
     SDL_GPUBuffer *m_vertices = nullptr;
     SDL_GPUTransferBuffer *m_transfer = nullptr, *m_download = nullptr;
     uint32_t m_vertexCapacity = 0, m_transferCapacity = 0, m_downloadCapacity = 0;
+    // (StartRead's: a buffer for each of the two reads that may be under way, and the next to use)
+    SDL_GPUTransferBuffer *m_readings[2] = {};
+    uint32_t m_readingCapacity[2] = {};
+    int m_nextReading = 0;
     uint32_t m_spriteWidth = 0, m_spriteHeight = 0, m_scale = 0, m_fixedScale = 0;
     uint32_t m_layerWidth = 0, m_layerHeight = 0;
     uint32_t m_outputWidth = 0, m_outputHeight = 0, m_wantedWidth = 640, m_wantedHeight = 480;

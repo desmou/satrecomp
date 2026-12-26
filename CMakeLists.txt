@@ -19,6 +19,31 @@ if (EXISTS "${GAME_DIR}/game.cfg")
     file(STRINGS "${GAME_DIR}/game.cfg" GAME_COMBOS REGEX "^combos[ \t]*=")
     string(REGEX REPLACE "^combos[ \t]*=[ \t]*" "" GAME_COMBOS "${GAME_COMBOS}")
 endif ()
+# The game's buttons on a touch screen (game.cfg's `touch_buttons`, named as `combos` names them: port/touch.h);
+# without, the Saturn's own
+set(GAME_TOUCH "")
+if (EXISTS "${GAME_DIR}/game.cfg")
+    file(STRINGS "${GAME_DIR}/game.cfg" GAME_TOUCH REGEX "^touch_buttons[ \t]*=")
+    string(REGEX REPLACE "^touch_buttons[ \t]*=[ \t]*" "" GAME_TOUCH "${GAME_TOUCH}")
+endif ()
+
+# Online play (port/netplay.h): the game's own introduction service, game.cfg's `online_service` (the worker's name,
+# deployed from the game repository's online/: <name>.tmcleroy.workers.dev); none: no online play. Two copies must
+# have the same version to play (the game repository's VERSION)
+set(GAME_ONLINE_SERVICE "")
+if (EXISTS "${GAME_DIR}/game.cfg")
+    file(STRINGS "${GAME_DIR}/game.cfg" GAME_ONLINE_SERVICE REGEX "^online_service[ \t]*=")
+    string(REGEX REPLACE "^online_service[ \t]*=[ \t]*" "" GAME_ONLINE_SERVICE "${GAME_ONLINE_SERVICE}")
+endif ()
+set(GAME_VERSION "0")
+if (EXISTS "${GAME_DIR}/../../VERSION")
+    file(STRINGS "${GAME_DIR}/../../VERSION" GAME_VERSION LIMIT_COUNT 1)
+endif ()
+set(NET_DEFINITIONS "SATRECOMP_VERSION=\"${GAME_VERSION}\"")
+if (GAME_ONLINE_SERVICE)
+    list(APPEND NET_DEFINITIONS "SATRECOMP_ONLINE_SERVICE=\"${GAME_ONLINE_SERVICE}\"")
+endif ()
+set(NET_SOURCES port/netplay.cpp port/online.cpp recomp-common/launcher/src/online.cpp recomp-common/launcher/src/run_program.cpp)
 
 find_package(SDL3 REQUIRED CONFIG)
 find_package(ZLIB REQUIRED)
@@ -40,11 +65,21 @@ if (NOT GAME_SOURCES)
 endif ()
 
 # The game, on satrecomp's own machine (machine/). No emulator is compiled or linked into it.
-add_executable(${GAME}
+# (Android: a library, which the game's activity loads and calls the main of: android/, port/android.cpp)
+set(PLATFORM_SOURCES "")
+if (ANDROID)
+    add_library(${GAME} SHARED)
+    set(PLATFORM_SOURCES port/android.cpp)
+else ()
+    add_executable(${GAME})
+endif ()
+target_sources(${GAME} PRIVATE
     ${GAME_SOURCES}
-    port/main.cpp
-    port/disc_files.cpp port/disc_image.cpp
-    port/frontend_sdl.cpp port/shading.cpp port/menu.cpp port/hud.cpp recomp-common/menu.cpp recomp-common/settings.cpp
+    ${PLATFORM_SOURCES}
+    port/main.cpp port/touch.cpp
+    port/disc_files.cpp port/disc_image.cpp port/soundtrack.cpp port/decoders.cpp port/content.cpp
+    port/frontend_sdl.cpp port/shading.cpp port/menu.cpp port/pictures.cpp port/hud.cpp recomp-common/menu.cpp recomp-common/settings.cpp
+    recomp-common/arcade_screen.cpp ${NET_SOURCES}
     video/renderer.cpp video/regs.cpp video/layers.cpp video/vdp1.cpp video/raster.cpp video/gpu.cpp
     sound/chip.cpp sound/m68k.cpp sound/state.cpp
     machine/sh2.cpp machine/machine.cpp machine/vdp.cpp machine/cd.cpp machine/state.cpp
@@ -53,10 +88,34 @@ add_executable(${GAME}
     runtime/hle_bios.cpp
     ${GEN_SOURCES}
 )
-target_compile_definitions(${GAME} PRIVATE SATRECOMP_OWN_MACHINE "SATRECOMP_COMBOS=\"${GAME_COMBOS}\"")
+target_compile_definitions(${GAME} PRIVATE SATRECOMP_OWN_MACHINE "SATRECOMP_COMBOS=\"${GAME_COMBOS}\"" "SATRECOMP_TOUCH=\"${GAME_TOUCH}\"" ${NET_DEFINITIONS})
+if (WIN32)
+    target_link_libraries(${GAME} PRIVATE iphlpapi ws2_32)
+endif ()
 target_include_directories(${GAME} PRIVATE runtime port "${WORK_DIR}/gen")
 target_link_libraries(${GAME} PRIVATE SDL3::SDL3 ZLIB::ZLIB)
+if (ANDROID)
+    # (the system's log; and calls of the library's own functions kept inside it, not through the PLT: as
+    # Soulcalibur II's Android build found, that is several per cent of a frame)
+    target_link_libraries(${GAME} PRIVATE log android)
+    target_compile_options(${GAME} PRIVATE -fno-semantic-interposition)
+    target_link_options(${GAME} PRIVATE -Wl,-Bsymbolic)
+endif ()
 target_compile_options(${GAME} PRIVATE -Wno-unused-parameter)
+# The game's icon (its repository's assets/icon, drawn as recomp-common's docs/ICONS.md says: icon_png.h, the window's
+# and the in-game menu's; icon.ico, the Windows program's). A game without one has none.
+set(ICON_DIR "${CMAKE_SOURCE_DIR}/../assets/icon" CACHE PATH "The game's icon (icon_png.h, icon.ico)")
+if (EXISTS "${ICON_DIR}/icon_png.h")
+    target_compile_definitions(${GAME} PRIVATE SATRECOMP_ICON=1)
+    target_include_directories(${GAME} PRIVATE "${ICON_DIR}")
+    if (WIN32 AND EXISTS "${ICON_DIR}/icon.ico")
+        enable_language(RC)
+        # (a target of its own: windres would be handed the program's definitions, whose | it runs as commands)
+        file(WRITE "${CMAKE_BINARY_DIR}/${GAME}_icon.rc" "1 ICON \"${ICON_DIR}/icon.ico\"\n")
+        add_library(${GAME}_icon OBJECT "${CMAKE_BINARY_DIR}/${GAME}_icon.rc")
+        target_sources(${GAME} PRIVATE $<TARGET_OBJECTS:${GAME}_icon>)
+    endif ()
+endif ()
 
 # The reference build (-DSATRECOMP_REFERENCE=ON, 'make ref'): the same game code on the Ymir hardware model,
 # a development tool to compare with. It has Ymir's interpreters and renderers, which the checks of the
@@ -101,10 +160,11 @@ add_subdirectory("${YMIR_DIR}/libs/ymir-core" ymir-core EXCLUDE_FROM_ALL)
     endif ()
     add_executable(${GAME}-ref
         ${GAME_SOURCES}
-        port/main.cpp
-        port/disc_files.cpp port/disc_image.cpp
+        port/main.cpp port/touch.cpp
+        port/disc_files.cpp port/disc_image.cpp port/soundtrack.cpp port/decoders.cpp port/content.cpp
         port/video_stats.cpp
-        port/frontend_sdl.cpp port/shading.cpp port/menu.cpp port/hud.cpp recomp-common/menu.cpp recomp-common/settings.cpp
+        port/frontend_sdl.cpp port/shading.cpp port/menu.cpp port/pictures.cpp port/hud.cpp recomp-common/menu.cpp recomp-common/settings.cpp
+        recomp-common/arcade_screen.cpp ${NET_SOURCES}
         video/renderer.cpp video/regs.cpp video/ymir_adapter.cpp video/layers.cpp video/vdp1.cpp video/raster.cpp video/gpu.cpp
         sound/generator.cpp sound/chip.cpp sound/m68k.cpp sound/state.cpp
         runtime/music.cpp runtime/shared_lifts.cpp runtime/game.cpp
@@ -116,5 +176,24 @@ add_subdirectory("${YMIR_DIR}/libs/ymir-core" ymir-core EXCLUDE_FROM_ALL)
     )
     target_include_directories(${GAME}-ref PRIVATE runtime port "${WORK_DIR}/gen-ref" third_party/Ymir/libs/ymir-core/src)
     target_link_libraries(${GAME}-ref PRIVATE ymir::ymir-core SDL3::SDL3 ZLIB::ZLIB)
+    target_compile_definitions(${GAME}-ref PRIVATE "SATRECOMP_VERSION=\"${GAME_VERSION}\"") # (no online play: no save states)
     target_compile_options(${GAME}-ref PRIVATE -Wno-unused-parameter)
+endif ()
+
+# Switchres (GPL-2.0-or-later, Antonio Giner and others), the CRT's modes made at the Saturn's exact rate
+# (recomp-common/arcade_screen.h, port/frontend_sdl.cpp): downloaded and linked in statically on Windows by
+# recomp-common's switchres.cmake; nothing elsewhere
+include(recomp-common/switchres.cmake)
+recomp_switchres(${GAME})
+if (TARGET ${GAME}-ref)
+    recomp_switchres(${GAME}-ref)
+endif ()
+
+# .chd disc images (port/disc_image.cpp): libchdr, with the system's zlib, which the game links already. (Added
+# after the reference build's emulator, which may bring its own copy: then that one is used.)
+set(CHDR_USE_SYSTEM_ZLIB ON)
+include(port/libchdr.cmake)
+target_link_libraries(${GAME} PRIVATE chdr-static)
+if (TARGET ${GAME}-ref)
+    target_link_libraries(${GAME}-ref PRIVATE chdr-static)
 endif ()

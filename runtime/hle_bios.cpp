@@ -44,6 +44,12 @@ namespace hle {
     void OpenBackup(const std::string &path) {
         g_backup.Open(path);
     }
+    const std::vector<uint8_t> &BackupImage() {
+        return g_backup.Image();
+    }
+    void SetBackupImage(const std::vector<uint8_t> &image, bool write) {
+        g_backup.SetImage(image, write);
+    }
 } // namespace hle
 #else
 namespace bupns = ymir::bup;
@@ -573,6 +579,10 @@ namespace {
             return;
         }
         for (const SaveField &f : u.fields) {
+            if (f.needs && !FeatureOn(f.needs)) {
+                g.saveAdded.push_back(0);
+                continue;
+            }
             const uint32_t was = FieldGet(data, f);
             const uint32_t now = f.kind == SaveField::kBits ? was | f.value : std::max(was, f.value);
             g.saveAdded.push_back(f.kind == SaveField::kBits ? now & ~was : now - was);
