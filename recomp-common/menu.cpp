@@ -1266,7 +1266,7 @@ void Menu::ColourButtons(const Row &row, unsigned pressed) {
     } else if (row.kind == kRowExport) {
         const size_t at = theme::PlaceOf(theme::Current().id);
         const std::string file = theme::TheFiles().write(at < theme::Themes().size() ? theme::Themes()[at].name : "My theme", ColoursNow());
-        m_note = file.empty() ? std::string(Tr("The file could not be written.")) : i18n::TrFormat("Written: menu_themes/{}", {file});
+        m_note = file.empty() ? std::string(Tr("The file could not be written.")) : i18n::TrFormat("Written to menu_themes: {}", {file});
         theme::Scan();
     } else if (row.kind == kRowThemesFolder) {
         if (!theme::TheFiles().open()) {

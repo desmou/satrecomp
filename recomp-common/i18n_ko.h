@@ -756,7 +756,7 @@ inline constexpr Entry kKorean[] = {
     {"Open themes folder", "테마 폴더 열기"},
     {"To import a theme, put its JSON file in this folder (or drop it on the menu): it is then in the list of themes.", "테마를 가져오려면 JSON 파일을 이 폴더에 넣거나 메뉴 위에 놓으세요. 테마 목록에 나타납니다."},
     {"The file could not be written.", "파일을 저장할 수 없습니다."},
-    {"Written: menu_themes/{}", "저장됨: menu_themes/{}"},
+    {"Written to menu_themes: {}", "menu_themes에 저장됨: {}"},
     {"The folder could not be opened.", "폴더를 열 수 없습니다."},
     {"That file is not a menu theme.", "메뉴 테마 파일이 아닙니다."},
     {"{}: next", "{}: 다음"},

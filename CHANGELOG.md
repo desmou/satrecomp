@@ -5,6 +5,7 @@
 - **The in-game menu in your own colours**: a cog beside Resume opens eight themes and every colour of the menu, each set on
   a colour wheel or typed as red, green and blue or hex. **Export theme** writes them to a JSON file, which works in any of
   these ports; to import one, put it in the `menu_themes` folder or drop it on the open menu.
+- **Android TV**: the app is listed among a TV's apps, with a picture of its own.
 - **Mono sound** (Sound): left and right played together, the same in both ears, so that with one earbud in nothing is
   missed. Recordings stay stereo.
 - Opening a game executable without arguments uses the launcher’s saved disc path and settings. If the disc is missing, the launcher opens that game’s setup page.

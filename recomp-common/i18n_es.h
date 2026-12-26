@@ -763,7 +763,7 @@ inline constexpr Entry kSpanish[] = {
     {"Open themes folder", "Abrir carpeta de temas"},
     {"To import a theme, put its JSON file in this folder (or drop it on the menu): it is then in the list of themes.", "Para importar un tema, pon su archivo JSON en esta carpeta (o suéltalo sobre el menú): aparecerá en la lista de temas."},
     {"The file could not be written.", "No se pudo guardar el archivo."},
-    {"Written: menu_themes/{}", "Guardado: menu_themes/{}"},
+    {"Written to menu_themes: {}", "Guardado en menu_themes: {}"},
     {"The folder could not be opened.", "No se pudo abrir la carpeta."},
     {"That file is not a menu theme.", "Ese archivo no es un tema de menú."},
     {"{}: next", "{}: siguiente"},
