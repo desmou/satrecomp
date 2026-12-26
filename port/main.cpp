@@ -2,6 +2,7 @@
 // Copyright (C) 2026 Tommy McLeroy. Part of satrecomp: https://github.com/tmcleroy/satrecomp
 // satrecomp port entry point: sets up the Saturn hardware, attaches the recompiled game code and runs it,
 // either in a window (frontend_sdl.cpp) or headless for tests and tools.
+#include "../recomp-common/start_launcher.h"
 #include "hud.h"
 #include "online.h"
 #include "pictures.h"
@@ -129,6 +130,11 @@ static void RegisterPortFeatures() {
                              "4:3: as a television showed it (16:9 in widescreen). Square pixels: each pixel as wide as it "
                              "is tall, a little wider. Fill: the whole window or screen, stretched to it.",
                              0, {"4:3", "Square pixels", "Fill"}});
+    game.features.push_back({"frame_time_graph", "Display", "Frame time graph",
+                             "In the top right corner: how long this machine works on each frame, in milliseconds, as bars against "
+                             "the time the Saturn's screen gives one (the line): green with time to spare, yellow, then red where "
+                             "frames begin to drop. It is the processor's time: where the graphics chip is what falls behind, the "
+                             "late frame is marked red over the line."});
     // (display_shader: Port::ShaderPreset, shading.h; the presets are in shaders/ beside the program, kShaderPresets,
     // made with librashader by tools/librashader.sh)
     game.features.push_back({"display_shader", "Display", "Shader",
@@ -140,6 +146,10 @@ static void RegisterPortFeatures() {
                              "the shaders folder beside the game's settings. The picture's shape stays as set.",
                              0, {"Off", "CRT Geom", "CRT Lottes", "CRT Royale", "CRT Guest", "CRT Light", "Scanlines: light",
                                  "Scanlines: strong", "Scanlines: OSSC", "Scanlines: dark", "xBRZ", "ScaleFX", "Your own"}});
+    // (mono_sound: mono_sound.h, in the frontend; only what is heard, so it is each player's own online)
+    game.features.push_back({"mono_sound", "Sound", "Mono sound",
+                             "Left and right played together, the same in both ears, so that with one earbud in you hear everything (many "
+                             "games send some sounds to one side only). Off: stereo, as the Saturn plays it."});
     // (custom_soundtrack: soundtrack.h; for a game whose sources name its music)
     if (!game.songs.empty()) {
         game.features.push_back({"custom_soundtrack", "Sound", "Custom soundtrack",
@@ -147,6 +157,10 @@ static void RegisterPortFeatures() {
                                  "folder lists them) in the folder chosen on the launcher's game page, or tracks of another "
                                  "disc named in its soundtrack.ini. The game's volume and fades apply to it.",
                                  satrecomp::kFeatureEnhanced});
+        game.features.push_back({"custom_soundtrack_volume", "Sound", "Custom music volume",
+                                 "How loud your own music plays beside the game's sound effects and voices, on top of any volume in "
+                                 "soundtrack.ini.",
+                                 recomp::kFeatureSlider, {"100%", "90%", "80%", "70%", "60%", "50%", "40%", "30%", "20%", "10%", "Off"}});
     }
     // (touch_controls: touch.h; the on-screen pad of a phone or a touch screen)
     game.features.push_back({"touch_controls", "Controls", "Touch controls",
@@ -206,6 +220,11 @@ static void RegisterPortFeatures() {
 // The Display page's Shader's presets, in the order of its choices after Off (the folders and files of RetroArch's
 // slang-shaders, copied to shaders/ beside the program by tools/shaders.py), and after them Your own
 namespace {
+// The custom soundtrack as the Sound page has it: its switch, and its volume in percent
+void FollowSoundtrack(Soundtrack &soundtrack) {
+    soundtrack.on = satrecomp::FeatureOn("custom_soundtrack");
+    soundtrack.percent = 100 - 10 * std::clamp(satrecomp::FeatureValue("custom_soundtrack_volume"), 0, 10);
+}
     const char *const kShaderPresets[] = {
         "crt/crt-geom-mini.slangp", "crt/crt-lottes.slangp", "crt/crt-royale.slangp", "crt/crt-guest-advanced-fast.slangp",
         "crt/zfast-crt.slangp", "scanlines/scanline-fract.slangp", "pixel-art-scaling/sharp-bilinear-scanlines.slangp",
@@ -927,7 +946,7 @@ void Port::RunFrame() {
     }
 #endif
     SetWideSplitsOn();
-    soundtrack.on = satrecomp::FeatureOn("custom_soundtrack"); // (switched in the menu: from this frame on)
+    FollowSoundtrack(soundtrack); // (switched in the menu: from this frame on)
     saturn->RunFrame();
     frame++;
     if (satrecomp::TheGame().frame) {
@@ -994,6 +1013,14 @@ void Port::MenuAct(Menu::Action action) {
             crtPictureAsked = true;
         } else {
             menu.Note("Only with the CRT output on, in full screen on the CRT, on Windows.");
+        }
+        return;
+    }
+    if (action == Menu::Action::ButtonSetup) {
+        if (online) {
+            menu.Note("Not during an online match.");
+        } else {
+            buttonSetupAsked = true; // (over the menu, which stays open: back to it after)
         }
         return;
     }
@@ -1083,7 +1110,7 @@ void Port::OpenSoundtrack() {
     if (const int found = soundtrack.Open(folder)) {
         fprintf(stderr, "soundtrack: %d %s from %s\n", found, found == 1 ? "song" : "songs", folder.c_str());
     }
-    soundtrack.on = satrecomp::FeatureOn("custom_soundtrack");
+    FollowSoundtrack(soundtrack);
     satrecomp::music::SetReplacement({[this](int track) { return soundtrack.Has(track); },
                                       [this](int track, uint64_t n, bool repeat, int16_t &left, int16_t &right) {
                                           return soundtrack.Sample(track, n, repeat, left, right);
@@ -1096,7 +1123,7 @@ std::string Port::StatePath(int slot) const {
 
 #ifdef SATRECOMP_OWN_MACHINE
 namespace {
-    constexpr uint32_t kStateMagic = 0x53525354, kStateVersion = 9; // (9: the CD music's place for a custom soundtrack)
+    constexpr uint32_t kStateMagic = 0x53525354, kStateVersion = 10; // (10: the CD drive's filters and directories, and the SH-2 watchdog timer)
 
     // Everything a later moment depends on, in one order for writing and reading
     void StateOf(Port &port, satrecomp::Archive &ar) {
@@ -1297,7 +1324,7 @@ void Port::NetStep(const uint16_t players[2], bool drawing, bool picture) {
         videoRenderer->SetSkipPicture(!picture);
     }
     SetWideSplitsOn();
-    soundtrack.on = satrecomp::FeatureOn("custom_soundtrack");
+    FollowSoundtrack(soundtrack);
     saturn->RunFrame();
     frame++;
     if (satrecomp::TheGame().frame) {
@@ -1797,6 +1824,9 @@ namespace {
 } // namespace
 
 int main(int argc, char **argv) {
+    if (recomp::StartLauncher(argc, GAME_ID)) {
+        return 0;
+    }
 #ifdef __ANDROID__
     port::StartOnAndroid();
 #endif

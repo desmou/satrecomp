@@ -79,6 +79,91 @@ inline std::string FolderName(const std::string &name, bool windows = kWindowsNa
     return folder.empty() ? "_" : folder;
 }
 
+// `folder` with no slash at its end (SDL_GetPrefPath's has one), so that parent_path() is the folder it is in: "a/b/"'s is "a/b"
+inline std::filesystem::path NoEndSlash(const std::filesystem::path &folder) {
+    return !folder.has_filename() && folder.has_relative_path() ? folder.parent_path() : folder;
+}
+
+constexpr const char *kEarlierFolder = "earlier";
+
+namespace detail {
+    // (UTF-8 text as a path, in C++17 and in C++20, which has u8path no more)
+    inline std::filesystem::path Utf8Path(const std::string &text) {
+#ifdef __cpp_char8_t
+        return std::filesystem::path(std::u8string(text.begin(), text.end()));
+#else
+        return std::filesystem::u8path(text);
+#endif
+    }
+    // What is in `from` put into `to`, but nothing over what is there: that stays in `from`
+    inline void MoveMissing(const std::filesystem::path &from, const std::filesystem::path &to) {
+        namespace fs = std::filesystem;
+        std::error_code error;
+        std::vector<fs::path> names;
+        for (fs::directory_iterator it(from, error), end; !error && it != end; it.increment(error)) {
+            names.push_back(it->path().filename());
+        }
+        for (const fs::path &name : names) {
+            std::error_code ignored;
+            if (!fs::exists(fs::symlink_status(to / name, ignored))) {
+                fs::rename(from / name, to / name, ignored);
+            } else if (fs::is_directory(fs::symlink_status(from / name, ignored)) && fs::is_directory(to / name, ignored)) {
+                MoveMissing(from / name, to / name);
+            }
+        }
+        fs::remove(from, error);  // (only when it is empty)
+    }
+}  // namespace detail
+
+// A collection's game's folder, `<collection>/Games/<name>`: so the system's folder holds one folder for the whole
+// collection and not one for each of its games. Nothing makes it until the game is played or set up. A game's folder
+// beside the collection's (`<name>` there: where the launchers before kept it) is moved in, once; if it can't be, it is
+// used where it is.
+// Where both are there (launchers of December 2026 did not find the one beside, and began anew), they are made one, and
+// nothing is lost or written over: a game not played since (no saves, no logs) has its earlier folder back, else the
+// earlier folder's saves, states, videos and the rest that the new one has not got are put into it. Of a file both
+// have, the one not used is kept in `earlier/` in the game's folder.
+inline std::filesystem::path CollectionGameFolder(const std::filesystem::path &collection_folder, const std::string &name) {
+    namespace fs = std::filesystem;
+    const fs::path collection = NoEndSlash(collection_folder), leaf = detail::Utf8Path(FolderName(name));
+    const fs::path folder = collection / "Games" / leaf, before = collection.parent_path() / leaf;
+    std::error_code error;
+    if (before == collection || !fs::is_directory(before, error)) {
+        return folder;
+    }
+    if (!fs::exists(folder, error)) {
+        fs::create_directories(folder.parent_path(), error);
+        fs::rename(before, folder, error);
+        return error ? before : folder;
+    }
+    if (fs::exists(folder / kEarlierFolder, error)) {
+        return folder;  // (made one already: this one is not the launcher's)
+    }
+    if (!fs::exists(folder / "saves", error) && !fs::exists(folder / "logs", error)) {
+        // (only set up: the two change places, so that what stays is the earlier one's)
+        const fs::path aside = collection / "Games" / detail::Utf8Path(FolderName(name) + ".new");
+        fs::rename(folder, aside, error);
+        if (error) {
+            return folder;
+        }
+        fs::rename(before, folder, error);
+        if (error) {
+            fs::rename(aside, folder, error);
+            return folder;
+        }
+        detail::MoveMissing(aside, folder);
+        if (fs::exists(aside, error)) {
+            fs::rename(aside, folder / kEarlierFolder, error);
+        }
+        return folder;
+    }
+    detail::MoveMissing(before, folder);
+    if (fs::exists(before, error)) {
+        fs::rename(before, folder / kEarlierFolder, error);
+    }
+    return folder;
+}
+
 // A folder the player chose to look in for their files (a collection's ROM sets, say), with the folders in it: the
 // folder first, then the folders in it, a level at a time, each level by name (CPS2, CPS2 HACKS, then what is in
 // those), down to `depth` levels below it and no more than `limit` folders in all (one chosen too high up, a whole

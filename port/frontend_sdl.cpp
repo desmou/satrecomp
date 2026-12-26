@@ -4,6 +4,7 @@
 #include "bindings.h"
 #include "game.h"
 #include "hud.h"
+#include "mono_sound.h"
 #include "online.h"
 #include "png_write.h"
 #include "port.h"
@@ -12,8 +13,10 @@
 
 #include "../recomp-common/arcade_screen.h"
 #include "../recomp-common/borderless.h"
+#include "../recomp-common/button_panel.h"
 #include "../recomp-common/idle_cursor.h"
 #include "../recomp-common/crt_picture.h"
+#include "../recomp-common/gamepads.h"
 #include "../recomp-common/menu_sdl.h"
 #ifdef SATRECOMP_ICON
 #include "../recomp-common/icon.h"
@@ -57,6 +60,27 @@ namespace {
         return PadInputBound(g_bindings, {button, -1});
     }
 
+    // The menu's Set up buttons (recomp-common's button_panel.h): the Saturn pad's four directions, its two rows of
+    // four buttons (X Y Z L over A B C R) and Start
+    std::vector<recomp::sdl::ButtonStep> ButtonSetupSteps() {
+        using recomp::sdl::PanelPlace;
+        return {
+            {0, "Up", "", PanelPlace::Up, 0},
+            {1, "Down", "", PanelPlace::Down, 0},
+            {2, "Left", "", PanelPlace::Left, 0},
+            {3, "Right", "", PanelPlace::Right, 0},
+            {8, "X", "X", PanelPlace::Button, 0},
+            {9, "Y", "Y", PanelPlace::Button, 1},
+            {10, "Z", "Z", PanelPlace::Button, 2},
+            {11, "L", "L", PanelPlace::Button, 3},
+            {5, "A", "A", PanelPlace::Button, 4},
+            {6, "B", "B", PanelPlace::Button, 5},
+            {7, "C", "C", PanelPlace::Button, 6},
+            {12, "R", "R", PanelPlace::Button, 7},
+            {4, "Start", "START", PanelPlace::Start, 0},
+        };
+    }
+
     // Some player has this key bound
     bool KeyBound(SDL_Scancode code) {
         for (int player = 0; player < kBoundPlayers; player++) {
@@ -81,21 +105,19 @@ namespace {
     }
 
     uint16_t ReadGamepad(SDL_Gamepad *gp, int player) {
-        const int kDead = 16000; // how far a stick or a trigger must go to count
         uint16_t pad = 0;
         for (int action = 0; action < ActionCount(); action++) {
             const PadInput input = g_bindings.pad[player][action];
-            if ((input.button >= 0 && SDL_GetGamepadButton(gp, static_cast<SDL_GamepadButton>(input.button))) ||
-                (input.axis >= 0 && SDL_GetGamepadAxis(gp, static_cast<SDL_GamepadAxis>(input.axis)) > kDead)) {
+            if (recomp::PadInputHeld(gp, input)) {
                 pad |= ActionBits(action);
             }
         }
-        const int x = SDL_GetGamepadAxis(gp, SDL_GAMEPAD_AXIS_LEFTX);
-        const int y = SDL_GetGamepadAxis(gp, SDL_GAMEPAD_AXIS_LEFTY);
-        if (x < -kDead) pad |= kPadLeft;
-        if (x > kDead) pad |= kPadRight;
-        if (y < -kDead) pad |= kPadUp;
-        if (y > kDead) pad |= kPadDown;
+        // (the left stick, but for a way of it given to something: recomp-common's bindings.h)
+        const recomp::StickHeld stick = recomp::LeftStickHeld(gp, g_bindings, BindingTable(), player);
+        if (stick.left) pad |= kPadLeft;
+        if (stick.right) pad |= kPadRight;
+        if (stick.up) pad |= kPadUp;
+        if (stick.down) pad |= kPadDown;
         return pad;
     }
 
@@ -291,6 +313,10 @@ int RunWindowed(Port &port) {
         return 1;
     }
     g_bindings = LoadBindings(port.opt.settingsPath);
+    // (the controllers as the launcher has them: a layout set there with Set up buttons, and a generic one for what SDL
+    // knows only as a joystick; recomp-common's gamepads.h)
+    recomp::AddGamepadMappings(recomp::GamepadMappingFolders(port.opt.settingsPath));
+    recomp::MapUnknownJoysticks();
     // (the Display page's Window size, in times 240 lines, unless --scale says)
     static const int kWindowTimes[] = {3, 2, 4, 5, 6};
     const int scale = port.opt.scale > 0 ? port.opt.scale : kWindowTimes[std::clamp(satrecomp::FeatureValue("window_size"), 0, 4)];
@@ -795,10 +821,43 @@ int RunWindowed(Port &port) {
 #endif
     uint64_t speedFrom = SDL_GetTicksNS(), speedPass = speedFrom, speedLongest = 0, speedFrame = 0;
     uint64_t nextFrame = SDL_GetTicksNS();
+    recomp::FrameTimeGraph frameTime; // (the Frame time graph: recomp-common/frame_time.h)
+    uint64_t frameTimeAt = 0;         // (when the last frame counted was done)
     bool running = true;
     // The CRT picture (the menu's command: recomp-common's crt_picture.h): a test grid in place of the game, which
     // doesn't run meanwhile; the player's presses its own
     recomp::sdl::CrtPictureAdjust crtPicture;
+    // The menu's Set up buttons (recomp-common's button_panel.h): over the menu, which stays open, every key and
+    // gamepad event its until it closes; what it sets goes into the bindings at once and into settings.ini
+    recomp::sdl::ButtonSetup buttonSetup;
+    auto buttonSetupEvent = [&](const SDL_Event &ev) {
+        switch (ev.type) {
+        case SDL_EVENT_KEY_DOWN: case SDL_EVENT_KEY_UP: case SDL_EVENT_TEXT_INPUT:
+        case SDL_EVENT_GAMEPAD_BUTTON_DOWN: case SDL_EVENT_GAMEPAD_BUTTON_UP: case SDL_EVENT_GAMEPAD_AXIS_MOTION:
+        case SDL_EVENT_MOUSE_MOTION: case SDL_EVENT_MOUSE_BUTTON_DOWN: case SDL_EVENT_MOUSE_BUTTON_UP: case SDL_EVENT_MOUSE_WHEEL:
+            break;
+        default:
+            return false; // (a window's, a gamepad coming or going, quitting: as always)
+        }
+        const recomp::sdl::MenuPlace place = menuPlace();
+        const recomp::sdl::ButtonSetup::Result result = buttonSetup.Event(ev, window, &place);
+        menuDirty = true;
+        if (result == recomp::sdl::ButtonSetup::Result::Done) {
+            const bool gamepad = buttonSetup.Gamepad();
+            const auto changed = recomp::sdl::ApplyButtonSetup(g_bindings, BindingTable(), buttonSetup.Player(), gamepad, buttonSetup.Given());
+            if (!changed.empty() && !port.opt.settingsPath.empty()) {
+                recomp::Ini file(port.opt.settingsPath);
+                file.load();
+                for (const auto &[player, action] : changed) {
+                    file.set(recomp::BindingSection(gamepad, player), BindingTable().actions[action].name,
+                             gamepad ? recomp::PadText(g_bindings.pad[player][action]) : recomp::KeyText(g_bindings.key[player][action]));
+                }
+                file.save();
+            }
+            port.menu.Note(recomp::i18n::Tr(changed.empty() ? "Your buttons are as they were." : "Your buttons are set."));
+        }
+        return true;
+    };
     std::vector<uint32_t> crtGrid;
     auto crtPress = [&](recomp::sdl::CrtAction action) {
         using Result = recomp::sdl::CrtPictureAdjust::Result;
@@ -870,7 +929,7 @@ int RunWindowed(Port &port) {
     while (running && !port.quit && (port.opt.frames == 0 || port.frame < port.opt.frames)) {
         SDL_Event ev;
         pass++;
-        idleMouse.Frame(port.menu.IsOpen() || crtPicture.IsOpen());
+        idleMouse.Frame(port.menu.IsOpen() || crtPicture.IsOpen() || buttonSetup.IsOpen());
         // The Display page as it is now (the menu may change it): the shader, for which the window is made again when it
         // goes from none to one or back (an OpenGL window, or the GPU's); the picture's fit, below
         if (const int shader = satrecomp::FeatureValue("display_shader"); shader != shownShader) {
@@ -1085,6 +1144,9 @@ int RunWindowed(Port &port) {
             if (crtPicture.IsOpen() && crtEvent(ev)) {
                 continue;
             }
+            if (buttonSetup.IsOpen() && buttonSetupEvent(ev)) {
+                continue;
+            }
             if (touch.Event(ev) || ((!port.menu.IsOpen() || touch.Editing()) && touch.MouseEvent(ev, window))) {
                 continue; // (a finger's: the touch controls')
             }
@@ -1187,12 +1249,19 @@ int RunWindowed(Port &port) {
                     resetPoint(port.resetPoint.empty()); // (the first click sets it)
                 }
                 break;
-            case SDL_EVENT_GAMEPAD_ADDED:
-                if (SDL_Gamepad *gp = SDL_OpenGamepad(ev.gdevice.which)) {
+            case SDL_EVENT_JOYSTICK_ADDED:
+            case SDL_EVENT_GAMEPAD_ADDED: {
+                // (a joystick SDL has no mapping for is given a generic one: a gamepad from now on, and maybe told of twice)
+                const SDL_JoystickID id = ev.type == SDL_EVENT_GAMEPAD_ADDED ? ev.gdevice.which : ev.jdevice.which;
+                if ((ev.type == SDL_EVENT_JOYSTICK_ADDED && !recomp::MapUnknownJoystick(id) && !SDL_IsGamepad(id)) || SDL_GetGamepadFromID(id)) {
+                    break;
+                }
+                if (SDL_Gamepad *gp = SDL_OpenGamepad(id)) {
                     gamepads.push_back(gp);
                     padsDirty = true;
                 }
                 break;
+            }
             case SDL_EVENT_GAMEPAD_REMOVED:
                 for (auto it = gamepads.begin(); it != gamepads.end(); ++it) {
                     if (SDL_GetGamepadID(*it) == ev.gdevice.which) {
@@ -1239,7 +1308,7 @@ int RunWindowed(Port &port) {
             previousPad = pads[0];
             // Quit to launcher, a key or button of the Controllers page's (nothing until chosen): quits as the
             // menu's Quit game does
-            if (quitPress.Step(recomp::QuitHeld(g_bindings, BindingTable(), keys, SDL_SCANCODE_COUNT, playerPads))) {
+            if (!buttonSetup.IsOpen() && quitPress.Step(recomp::QuitHeld(g_bindings, BindingTable(), keys, SDL_SCANCODE_COUNT, playerPads))) {
                 port.KeepPicture(); // (the launcher's tile of the game: its last picture)
                 port.quit = true;
             }
@@ -1252,7 +1321,7 @@ int RunWindowed(Port &port) {
             // Start and Back (Select) held together, on a player's gamepad, whatever they do in the game: the menu.
             // The second of the two to go down is not also a press in the menu (Start chooses a row there), and
             // neither reaches the game until let go.
-            if (chord.Step(playerPads, kPlayers)) {
+            if (!buttonSetup.IsOpen() && chord.Step(playerPads, kPlayers)) {
                 toggleMenu();
                 pressed = 0;
                 heldAtClose = previousPad;
@@ -1267,7 +1336,7 @@ int RunWindowed(Port &port) {
             menuHeld |= (previousPad & kPadRight) ? recomp::kMenuRight : 0;
             menuHeld |= touch.Menu(); // (the touch screen's)
             unsigned menuPressed = 0;
-            if (port.menu.IsOpen()) {
+            if (port.menu.IsOpen() && !buttonSetup.IsOpen()) {
                 menuPressed = menuRepeat.Step(menuHeld);
             } else {
                 // (what is held as it opens is not a press)
@@ -1278,12 +1347,14 @@ int RunWindowed(Port &port) {
                 menuPressed = 0;
             }
             if (port.menu.IsOpen()) {
-                if (menuPressed) {
-                    port.MenuAct(port.menu.Press(menuPressed));
-                    menuDirty = true;
-                } else if (pressed) {
-                    port.menu.Note(""); // (a press of something else still takes the note away)
-                    menuDirty = true;
+                if (!buttonSetup.IsOpen()) {
+                    if (menuPressed) {
+                        port.MenuAct(port.menu.Press(menuPressed));
+                        menuDirty = true;
+                    } else if (pressed) {
+                        port.menu.Note(""); // (a press of something else still takes the note away)
+                        menuDirty = true;
+                    }
                 }
                 if (!port.menu.IsOpen()) {
                     heldAtClose = pads[0];
@@ -1330,6 +1401,38 @@ int RunWindowed(Port &port) {
                 port.menu.Close();
             }
             crtPicture.Start(arcade.Geometry());
+        }
+        // Set up buttons asked for in the menu: over it, the menu open beneath (the game stands still)
+        if (port.buttonSetupAsked) {
+            port.buttonSetupAsked = false;
+            if (!port.online) {
+                if (!port.menu.IsOpen()) {
+                    toggleMenu();
+                }
+                if (padsDirty) {
+                    recomp::AssignPads(padChoices, gamepads.data(), static_cast<int>(gamepads.size()), kPlayers, playerPads);
+                    padsDirty = false;
+                }
+                auto playerOf = [&](SDL_JoystickID id) {
+                    for (int p = 0; p < kPlayers; p++) {
+                        if (playerPads[p] && SDL_GetGamepadID(playerPads[p]) == id) {
+                            return p;
+                        }
+                    }
+                    return -1;
+                };
+                buttonSetup.Start(
+                    ButtonSetupSteps(), kPlayers, playerOf,
+                    [&](int player, bool gamepad, int action) {
+                        return gamepad
+                                   ? recomp::sdl::PanelInput{g_bindings.pad[player][action].button, g_bindings.pad[player][action].axis, SDL_SCANCODE_UNKNOWN}
+                                   : recomp::sdl::PanelInput{-1, -1, g_bindings.key[player][action]};
+                    },
+                    recomp::sdl::PanelLayout{4, 2});
+            }
+        }
+        if (buttonSetup.IsOpen() && (!port.menu.IsOpen() || port.online)) {
+            buttonSetup = recomp::sdl::ButtonSetup();
         }
         // (a picture of the CPU's in place of the game's, whichever way the picture is shown: the menu's, the grid)
         auto showInstead = [&](const uint32_t *pixels, uint32_t width, uint32_t height) {
@@ -1473,8 +1576,14 @@ int RunWindowed(Port &port) {
             HudPanelChanged();
         }
         if (port.menu.IsOpen() && !port.menu.MatchOpen()) {
-            // The game's picture as it was, with the menu over it
-            if (menuDirty) {
+            // The game's picture as it was, with the menu (or Set up buttons) over it
+            if (buttonSetup.IsOpen()) {
+                // (drawn each frame: what is held lights up)
+                menuPicture = menuBase;
+                buttonSetup.Draw(menuPicture.data(), static_cast<int>(menuWidth), static_cast<int>(menuHeight), SDL_GetTicks(), port.menu.Compact());
+                showInstead(menuPicture.data(), menuWidth, menuHeight);
+                menuDirty = true; // (the menu again once it closes)
+            } else if (menuDirty) {
                 menuDirty = false;
                 menuPicture = menuBase;
                 port.menu.Draw(menuPicture.data(), static_cast<int>(menuWidth), static_cast<int>(menuHeight));
@@ -1522,6 +1631,8 @@ int RunWindowed(Port &port) {
                 runs++;
             }
         }
+        const bool atPace = runs == 1 && !paused && port.menu.FullSpeed() && !port.opt.unthrottled; // (a frame to count: Frame time graph)
+        const uint64_t workFrom = SDL_GetTicksNS();
         stepFrame = false;
         port.stepping = paused; // (a frame at a time: no run-ahead)
         if (port.online) {
@@ -1575,12 +1686,23 @@ int RunWindowed(Port &port) {
         if (audio.stream && !audio.pending.empty()) {
             // Drop audio rather than fall behind when running unthrottled
             if (!port.opt.unthrottled || SDL_GetAudioStreamQueued(audio.stream) < 44100 * 4 / 5) {
+                if (satrecomp::FeatureOn("mono_sound")) {
+                    MixToMono(audio.pending.data(), audio.pending.size() / 2);
+                }
                 SDL_PutAudioStreamData(audio.stream, audio.pending.data(),
                                        static_cast<int>(audio.pending.size() * sizeof(int16_t)));
             }
         }
         audio.pending.clear();
 
+        // (the Frame time graph: the frame's work, not the picture's showing, whose waits are the screen's)
+        {
+            const uint64_t now = SDL_GetTicksNS();
+            frameTime.Frame(atPace ? static_cast<double>(now - workFrom) / 1e6 : 0, static_cast<double>(frameNs) / 1e6,
+                            atPace && frameTimeAt ? static_cast<double>(now - frameTimeAt) / 1e6 : 0);
+            frameTimeAt = atPace ? now : 0;
+            SetHudFrameTime(satrecomp::FeatureOn("frame_time_graph") ? &frameTime : nullptr);
+        }
         arcade.WorkDone(); // (the frame run; drawing it and showing it are below)
         if (port.gpu) {
             // (a window, not full screen or maximized, takes the picture's shape again when that changes:

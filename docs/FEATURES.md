@@ -239,6 +239,9 @@ discs were found, and what plays for each song; game.cfg's `soundtrack_discs` na
 row, which shows only for a game whose game.cfg says `custom_soundtrack = yes` (one with `Game::songs`). Fighters Megamix takes the Vipers' and Virtua Fighter 2's stage music, full length, from their discs this
 way.
 
+`custom_soundtrack_volume` (**Custom music volume**, a slider on the same page) turns the player's music down from 100% to off as
+the game plays, on top of the volumes in `soundtrack.ini`.
+
 The music goes where the disc's would, into the sound chip's CD audio input (`runtime/music.h`, `Replacement`),
 so the game's volume, fades and effects apply to it. The game sees its own track play as before (its length,
 where it is), and its memory stays the same as without it, so save states, run-ahead and the checks are not

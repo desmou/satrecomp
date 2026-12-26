@@ -91,11 +91,12 @@ struct Type {
         if (Width(s, dot) <= width) {
             return s;
         }
-        while (s.size() > 1 && Width(s + "..", dot) > width) {
-            s.pop_back();
-            while (s.size() > 1 && (static_cast<unsigned char>(s.back()) & 0xC0) == 0x80) {
-                s.pop_back();
+        while (!s.empty() && Width(s + "..", dot) > width) {
+            size_t end = s.size() - 1;
+            while (end && (static_cast<unsigned char>(s[end]) & 0xC0) == 0x80) {
+                --end;
             }
+            s.resize(end);
         }
         return s + "..";
     }

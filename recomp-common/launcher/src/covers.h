@@ -8,6 +8,7 @@
 // folder's downloaded/. Their own comes first. A game with neither shows its other picture, whole.
 
 #include <filesystem>
+#include <functional>
 #include <string>
 #include <vector>
 
@@ -29,15 +30,18 @@ std::vector<std::filesystem::path> game_covers(const std::filesystem::path& cove
 std::vector<std::string> cover_names(const std::string& list);
 // A cover's address: the place's, and the game's file name there with ".png", as a URL takes it ("Final%20Fight%20(World).png");
 // or, for a name that is a whole address (https://…/Named_Boxarts/Dolphin Blue), that one, its file's name encoded the same way
-// (a game whose cover is in another thumbnail repository than the rest of its collection's)
+// (a game whose cover is in another thumbnail repository than the rest of its collection's), a .jpg or .jpeg kept as it is
 std::string cover_url(const std::string& place, const std::string& name);
 // A name as a URL's path takes it
 std::string url_encoded(const std::string& text);
 
 // What downloading a game's cover came to
 enum class Downloaded { Got, NotFound, Failed };
-// Downloads a cover (a PNG) from `url` as `to` (blocks: for another thread). `error` says why, when it is not Got:
-// NotFound for that cover alone (not there, or not a PNG: a JPEG named .png, as some are), Failed when no answer came.
-Downloaded download_cover(const std::string& url, const std::filesystem::path& to, std::string& error);
+// A JPEG made the PNG `to` (jpeg_to_png.h), false with the error when it could not be
+using JpegToPng = std::function<bool(const std::filesystem::path& from, const std::filesystem::path& to, std::string& error)>;
+// Downloads a cover from `url` as the PNG `to` (blocks: for another thread): a PNG kept as it is, a JPEG (some are, even
+// named .png) made one by `to_png`. `error` says why, when it is not Got: NotFound for that cover alone (not there, not
+// a PNG or JPEG, or a JPEG with no `to_png`), Failed when no answer came.
+Downloaded download_cover(const std::string& url, const std::filesystem::path& to, std::string& error, const JpegToPng& to_png = nullptr);
 
 }  // namespace launcher

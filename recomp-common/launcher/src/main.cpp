@@ -17,6 +17,7 @@
 //   <id>-launcher --play ID                            (a collection's: straight into that game)
 //   <id>-launcher --play [ID] -- ARGS...               (and ARGS given to the game after the launcher's own)
 //   <id>-launcher --page ID                            (a collection's: opens on that game's page)
+//   <id>-launcher --big-picture                        (a collection's: opens in Big Picture, big_picture.cpp)
 // <ID>_HOME=folder (LAUNCHER_HOME_ENV) uses that folder instead of the player's (settings, launcher.ini; a
 // collection's games each in a folder named by its id in it).
 // portable.txt beside the launcher (on macOS beside the app) keeps the player's folders in user/ there (folders.h).
@@ -126,7 +127,7 @@ struct Presser {
     SDL_Joystick* pad = nullptr;
 
     void start(const std::string& keys) {
-        if (keys.find_first_of("UDLRAB[]") == std::string::npos) {
+        if (keys.find_first_of("UDLRAB[]^v<>") == std::string::npos) {
             return;
         }
         // (a window that is not shown is never the one in front, and a gamepad is otherwise heard only there)
@@ -198,6 +199,11 @@ struct Presser {
                 event.key.mod = key == 'f' ? SDL_KMOD_LCTRL : SDL_KMOD_NONE;  // (f: Ctrl+F)
                 SDL_PushEvent(&event);
             }
+        }
+        // (^ v < >: the right stick)
+        const int stick = key == '^' || key == 'v' ? SDL_GAMEPAD_AXIS_RIGHTY : key == '<' || key == '>' ? SDL_GAMEPAD_AXIS_RIGHTX : -1;
+        if (stick >= 0 && pad) {
+            SDL_SetJoystickVirtualAxis(pad, stick, !down ? 0 : key == 'v' || key == '>' ? SDL_JOYSTICK_AXIS_MAX : SDL_JOYSTICK_AXIS_MIN);
         }
         for (const auto& known : kButtons) {
             if (known.key == key && pad) {
@@ -306,8 +312,9 @@ int main(int argc, char** argv) {
     std::string screenshot_prefix;
     std::string press;
     bool pressing = false;
-    bool play = false;
+    bool play = false, setup = false;
     std::string play_id, page_id;
+    bool big_picture = false;
     std::vector<std::string> extra;  // (after --: the game's)
     int width = 980, height = 660;
     bool sized = false;  // (--size: exactly that, as the pictures for a test are)
@@ -325,13 +332,16 @@ int main(int argc, char** argv) {
         } else if (std::strcmp(argv[i], "--press") == 0 && i + 1 < argc) {
             press = argv[++i];
             pressing = true;
-        } else if (std::strcmp(argv[i], "--play") == 0) {
+        } else if (std::strcmp(argv[i], "--play") == 0 || std::strcmp(argv[i], "--play-or-setup") == 0) {
+            setup = std::strcmp(argv[i], "--play-or-setup") == 0;
             play = true;
             if (i + 1 < argc && argv[i + 1][0] != '-') {
                 play_id = argv[++i];
             }
         } else if (std::strcmp(argv[i], "--page") == 0 && i + 1 < argc) {
             page_id = argv[++i];
+        } else if (std::strcmp(argv[i], "--big-picture") == 0) {
+            big_picture = true;
         }
     }
     recomp::UseSystemProxy();  // (Windows' proxy, for the curl the launcher and the game start: proxy.h)
@@ -342,9 +352,13 @@ int main(int argc, char** argv) {
     }
     if (play) {
         // Straight into the game, e.g. from a Steam shortcut in Game Mode.
-        int code = play_directly(play_id, extra);
-        SDL_Quit();
-        return code;
+        bool needs_setup = false;
+        int code = play_directly(play_id, extra, setup ? &needs_setup : nullptr);
+        if (!needs_setup) {
+            SDL_Quit();
+            return code;
+        }
+        page_id = play_id;
     }
 #if defined(__linux__) && !defined(__ANDROID__)
     // (started by Steam, as on a Steam Deck in Game Mode: the Deck's own controller through Steam Input's pad, not SDL's
@@ -411,7 +425,7 @@ int main(int argc, char** argv) {
     ImGui_ImplSDL3_SetGamepadMode(ImGui_ImplSDL3_GamepadMode_AutoAll);
 
     ui::set_dark(system_dark());
-    ui::apply_style(content_scale(window));
+    ui::apply_style(content_scale(window) * saved_ui_scale());
     // The window shown before the games' programs are asked for their features (App::App), with "Loading games…"
     // drawn while they answer: a collection's dozens of programs took half a minute on Windows, where each one's first
     // start is scanned, and the window was not there until they were done. (Pictures: nothing shown, nothing drawn.)
@@ -458,6 +472,9 @@ int main(int argc, char** argv) {
         SDL_ShowWindow(window);
         app.set_interactive();
     }
+    if (big_picture) {
+        app.open_big_picture();
+    }
     TouchScroll touch;
     touch.window = window;
     touch.app = &app;
@@ -502,16 +519,7 @@ int main(int argc, char** argv) {
             }
             if (event.type == SDL_EVENT_SYSTEM_THEME_CHANGED) {
                 ui::set_dark(system_dark());
-                ui::apply_style(content_scale(window));
-            }
-            // (the launcher on another display, with another scale setting: drawn as that display asks)
-            if ((event.type == SDL_EVENT_WINDOW_DISPLAY_CHANGED || event.type == SDL_EVENT_WINDOW_PIXEL_SIZE_CHANGED) &&
-                event.window.windowID == SDL_GetWindowID(window)) {
-                const float asked = content_scale(window);
-                if (asked != ui::scale()) {
-                    ui::apply_style(asked);
-                    ui::load_fonts();
-                }
+                ui::apply_style(content_scale(window) * app.ui_scale());
             }
             ui::request_frames(3);
         }
@@ -519,6 +527,15 @@ int main(int argc, char** argv) {
             app.minimized();
             SDL_Delay(50);
             continue;
+        }
+        // (display scale or the player's Text and UI scale setting changed: re-apply before ImGui::NewFrame so it takes effect immediately)
+        {
+            const float asked = content_scale(window) * app.ui_scale();
+            if (std::fabs(asked - ui::scale()) > 0.001f) {
+                ui::apply_style(asked);
+                ui::load_fonts();
+                ui::request_frames(3);
+            }
         }
         // (while a key or a button is being chosen for an action, it is not also a press of what the ring is on)
         io.ConfigFlags = app.navigation_paused() ? io.ConfigFlags & ~navigation : io.ConfigFlags | navigation;

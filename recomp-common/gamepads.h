@@ -19,11 +19,13 @@
 // each one on the launcher's Controllers page (pad_setup.h).
 #pragma once
 
+#include <SDL3/SDL_filesystem.h>
 #include <SDL3/SDL_gamepad.h>
 #include <SDL3/SDL_joystick.h>
 #include <SDL3/SDL_log.h>
 #include <SDL3/SDL_platform.h>
 
+#include <cstdlib>
 #include <cstring>
 #include <filesystem>
 #include <string>
@@ -109,6 +111,47 @@ inline int AddGamepadMappings(const std::vector<std::filesystem::path> &folders)
         }
     }
     return added;
+}
+
+// The folders a game reads that file from, given its settings.ini: beside the program, the launcher's own folder, where
+// the Controllers page's Set up buttons keeps a layout, and the game's. The launcher tells the games it starts where
+// its launcher.ini is (RECOMP_LAUNCHER_INI); for a game started without it, the nearest folder above the game's that has
+// one. A game that doesn't read them has a controller set up there as SDL knows it, and not as the player set it.
+inline std::vector<std::filesystem::path> GamepadMappingFolders(const std::string &settingsPath) {
+    auto path = [](const std::string &utf8) { // (UTF-8: by its wide name on Windows)
+#ifdef __cpp_char8_t
+        return std::filesystem::path(std::u8string(utf8.begin(), utf8.end()));
+#else
+        return std::filesystem::u8path(utf8);
+#endif
+    };
+    std::vector<std::filesystem::path> folders;
+    if (const char *base = SDL_GetBasePath()) {
+        folders.push_back(path(base));
+#ifdef __APPLE__
+        folders.push_back(path(base) / ".." / "MacOS"); // (an app's: SDL's is its Resources, the launcher's its programs')
+#endif
+    }
+    const std::filesystem::path mine = settingsPath.empty() ? std::filesystem::path() : path(settingsPath).parent_path();
+    const char *told = std::getenv("RECOMP_LAUNCHER_INI");
+    if (told && *told) {
+        folders.push_back(path(told).parent_path());
+    } else {
+        std::error_code error;
+        std::filesystem::path at = mine;
+        for (int up = 0; up < 4 && !at.empty(); up++) {
+            if (std::filesystem::is_regular_file(at / "launcher.ini", error)) {
+                folders.push_back(at);
+                break;
+            }
+            if (at == at.parent_path()) {
+                break;
+            }
+            at = at.parent_path();
+        }
+    }
+    folders.push_back(mine);
+    return folders;
 }
 
 // The generic mapping for a joystick (empty for one without the buttons and directions a game needs: at least 4

@@ -8,18 +8,33 @@
 // keeps one, hands it every event (Event) and once a frame says whether the pointer must stay (Frame); it shows and
 // hides SDL's cursor only when that changes. A touch screen's taps (SDL_TOUCH_MOUSEID) never bring it back.
 //
+// The player can have it hidden all the time instead (the launcher's Controllers page, [launcher] hide_pointer = 1,
+// given to the games in RECOMP_HIDE_POINTER = 1, as on an arcade cabinet): then moving the mouse does not bring it
+// back, and it shows only while `keep` says (the in-game menu open).
+//
 // Header only.
 #pragma once
 
 #include <cstdint>
+#include <cstdlib>
+#include <cstring>
 
 namespace recomp {
+
+// Whether the player wants the pointer hidden in the game whatever the mouse does (RECOMP_HIDE_POINTER = "1")
+inline bool ParseHidePointer(const char *value) {
+    return value && std::strcmp(value, "1") == 0;
+}
+
+inline bool HidePointerFromEnvironment() {
+    return ParseHidePointer(std::getenv("RECOMP_HIDE_POINTER"));
+}
 
 class IdleCursor {
 public:
     static constexpr uint64_t kHideAfterMs = 2000;
 
-    explicit IdleCursor(uint64_t hide_after_ms = kHideAfterMs) : m_after(hide_after_ms) {}
+    explicit IdleCursor(uint64_t hide_after_ms = kHideAfterMs, bool always = false) : m_after(hide_after_ms), m_always(always) {}
 
     // The mouse moved, clicked or scrolled at `now_ms`
     void Woke(uint64_t now_ms) {
@@ -36,11 +51,15 @@ public:
             m_last = now_ms; // (the full time again once the menu closes)
             return true;
         }
-        return now_ms - m_last < m_after;
+        return !m_always && now_ms - m_last < m_after;
     }
+
+    // Hidden whatever the mouse does (but kept)
+    bool Always() const { return m_always; }
 
 private:
     uint64_t m_after;
+    bool m_always; // (hidden whatever the mouse does, unless kept)
     uint64_t m_last = 0;
     bool m_seen = false;
 };
@@ -59,7 +78,8 @@ namespace recomp::sdl {
 
 class IdleMouse {
 public:
-    explicit IdleMouse(uint64_t hide_after_ms = IdleCursor::kHideAfterMs) : m_rule(hide_after_ms) {}
+    explicit IdleMouse(uint64_t hide_after_ms = IdleCursor::kHideAfterMs, bool always = HidePointerFromEnvironment())
+        : m_rule(hide_after_ms, always) {}
 
     // Every SDL event; true for the mouse's own (moved, clicked, scrolled), which bring the pointer back
     bool Event(const SDL_Event &event) {
@@ -84,7 +104,9 @@ public:
             return false;
         }
         m_rule.Woke(SDL_GetTicks());
-        Apply(true);
+        if (!m_rule.Always()) {
+            Apply(true);
+        }
         return true;
     }
 

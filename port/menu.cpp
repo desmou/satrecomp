@@ -47,8 +47,8 @@ namespace {
     int MenuRank(const std::string &name) {
         static const char *const kOrder[] = {
             "run_ahead", "rewind", "music_carries_on", "quick_rounds",                                         // Game
-            "display_shader", "display_shape", "display_scaling", "widescreen", "free_camera",                // Display
-            "custom_soundtrack",                                                                              // Sound
+            "display_shader", "display_shape", "display_scaling", "widescreen", "free_camera", "frame_time_graph",              // Display
+            "custom_soundtrack", "custom_soundtrack_volume", "mono_sound",                                                  // Sound
             "touch_controls",
         };
         for (size_t i = 0; i < std::size(kOrder); i++) {
@@ -176,7 +176,8 @@ void Menu::Configure(bool withStates) {
     for (const size_t i : m_of) {
         const satrecomp::Feature &feature = all[i];
         m_ids.push_back(feature.name);
-        config.features.push_back({feature.category, feature.title, feature.description, {feature.choices.begin(), feature.choices.end()}});
+        config.features.push_back({feature.category, feature.title, feature.description, {feature.choices.begin(), feature.choices.end()},
+                                   false, (feature.flags & recomp::kFeatureSlider) != 0});
     }
     // (what the player chose: a training aid shows as chosen outside a training session too, where it does nothing)
     config.value = [this](size_t row) { return row < m_of.size() ? satrecomp::FeatureSetting(satrecomp::TheGame().features[m_of[row]].name) : 0; };
@@ -230,6 +231,12 @@ void Menu::Configure(bool withStates) {
         }
     }
     m_commands.clear();
+    // Set up buttons (frontend_sdl.cpp, recomp-common's button_panel.h)
+    config.commands.push_back({"Game", "Set up buttons",
+                               "A picture of a Saturn pad's buttons: press the button on your own stick or pad you want for "
+                               "each one as it lights up, so the buttons are set by where they are, whatever they are called "
+                               "or labelled. Then try them; Start keeps them. Kept as the launcher's Controllers page keeps them."});
+    m_commands.push_back(Action::ButtonSetup);
     if (touchEditable) {
         // The touch pad's layout editor, on the Controls page beside the Touch controls setting
         config.commands.push_back({"Controls", "Edit touch layout",

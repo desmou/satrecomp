@@ -108,3 +108,9 @@ who has the game, and is never part of this repository or of a game's.
 Code added later from another project must have a license compatible with the GPL-3.0 and be listed
 here, with its notice kept in the file. `tools/audit.sh` fails if a file marked as another
 project's is not one of those listed above, and on any patch file or emulator's source.
+
+### Korean fonts
+
+The launcher uses [Gowun Dodum](https://github.com/yangheeryu/Gowun-Dodum), copyright 2021 The Gowun Dodum Project Authors.
+The in-game menu uses the Hangul syllables from [Galmuri7](https://github.com/quiple/galmuri), copyright 2019–2025 Lee Minseo.
+Both fonts use the SIL Open Font License 1.1. See `recomp-common/launcher/GowunDodum-OFL.txt` and `recomp-common/Galmuri-OFL.txt`.

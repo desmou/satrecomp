@@ -7,8 +7,8 @@
 //
 //   [keyboard1]         a key by SDL's name for it ("Up", "A", "Return"), or "none"
 //   up = Up
-//   [gamepad1]          a button or a trigger by SDL's name ("a", "leftshoulder", "righttrigger"), or "none"
-//   lp = x
+//   [gamepad1]          a button or a trigger by SDL's name ("a", "leftshoulder", "righttrigger"), a stick's way
+//   lp = x              ("-righty" the right stick up, "+rightx" right: src/pad_input.h), or "none"
 //
 // (and [keyboard2], [gamepad2] for player 2, and so on for a port with more players). What is not in the file
 // is as the table's usual layout has it.
@@ -30,6 +30,13 @@
 
 #include <SDL3/SDL.h>
 
+// (beside launcher/ in a port's copy of recomp-common; in recomp-common itself, in src/)
+#if __has_include("../../pad_input.h")
+#include "../../pad_input.h"
+#else
+#include "../../src/pad_input.h"
+#endif
+
 #include <cstdlib>
 #include <cstring>
 #include <filesystem>
@@ -44,14 +51,10 @@ inline constexpr int kBindPlayers = 2;    // how many players a table has unless
 inline constexpr int kBindMaxPlayers = 4; // ... and the most it can say
 inline constexpr int kBindMaxActions = 32;
 
-// How far a trigger goes before it counts as pressed (of SDL's 0 to 32767): a game's, the launcher's choosing of one for
-// an action, and its Controllers test
-inline constexpr int kTriggerPressed = 16000;
-
-// A gamepad's button, or one of its triggers, or nothing
+// A gamepad's button, or one of its triggers, or one way of a stick, or nothing. Read with PadInputHeld.
 struct PadInput {
     int button = -1; // SDL_GamepadButton
-    int axis = -1;   // SDL_GamepadAxis (a trigger)
+    int axis = -1;   // SDL_GamepadAxis (a trigger), or a stick's way (pad_input.h's StickInput)
     bool operator==(const PadInput &other) const { return button == other.button && axis == other.axis; }
     bool operator!=(const PadInput &other) const { return !(*this == other); }
 };
@@ -100,20 +103,16 @@ inline SDL_Scancode KeyFromText(const std::string &text) {
     return text == "none" ? SDL_SCANCODE_UNKNOWN : SDL_GetScancodeFromName(text.c_str());
 }
 inline std::string PadText(PadInput input) {
-    const char *name = input.button >= 0 ? SDL_GetGamepadStringForButton(static_cast<SDL_GamepadButton>(input.button))
-                       : input.axis >= 0 ? SDL_GetGamepadStringForAxis(static_cast<SDL_GamepadAxis>(input.axis))
-                                         : nullptr;
-    return name && *name ? name : "none";
+    const char *button = input.button >= 0 ? SDL_GetGamepadStringForButton(static_cast<SDL_GamepadButton>(input.button)) : nullptr;
+    const std::string name = button ? button : input.button < 0 && input.axis >= 0 ? PadAxisText(input.axis) : "";
+    return name.empty() ? "none" : name;
 }
 inline PadInput PadFromText(const std::string &text) {
     PadInput input;
     if (text != "none") {
         input.button = SDL_GetGamepadButtonFromString(text.c_str());
         if (input.button < 0) {
-            input.axis = SDL_GetGamepadAxisFromString(text.c_str());
-            if (input.axis != SDL_GAMEPAD_AXIS_LEFT_TRIGGER && input.axis != SDL_GAMEPAD_AXIS_RIGHT_TRIGGER) {
-                input.axis = -1;
-            }
+            input.axis = PadAxisFromText(text);
         }
     }
     return input;
@@ -187,6 +186,60 @@ inline bool PadInputBound(const Bindings &b, const BindTable &table, PadInput in
     return false;
 }
 
+// This button, trigger or stick's way is held on this gamepad now (nullptr: no)
+inline bool PadInputHeld(SDL_Gamepad *pad, PadInput input) {
+    return pad && ((input.button >= 0 && SDL_GetGamepadButton(pad, static_cast<SDL_GamepadButton>(input.button))) ||
+                   PadAxisHeld(pad, input.axis));
+}
+
+// This player has this gamepad input bound
+inline bool PlayerHasInput(const Bindings &b, const BindTable &table, int player, PadInput input) {
+    for (int action = 0; player >= 0 && player < table.players && action < table.count; action++) {
+        if (b.pad[player][action] == input) {
+            return true;
+        }
+    }
+    return false;
+}
+
+// --- the left stick ---
+//
+// A game reads the left stick besides the bindings: it moves the player with nothing chosen (LeftStickHeld). A way of it
+// the player has given to an action does that alone; the others go on moving (so a stick turned a quarter, for a screen
+// held upright, is its four ways given to the four directions).
+//
+// Pushed the way a direction waiting for its button asks for, it is that direction already: the Controllers page and a
+// game's Set up buttons say so and leave the binding as it is, so that the d-pad goes on working beside it (an arcade
+// stick whose lever SDL reads as that stick has no d-pad button to give). Any other way is given as a button is. To make
+// such a lever the d-pad itself, everywhere, there is the Controllers page's Set up buttons (pad_setup.h).
+
+struct StickHeld {
+    bool up = false, down = false, left = false, right = false;
+};
+// The directions this player's left stick moves now: the ways pushed that are not bound to something
+inline StickHeld LeftStickHeld(SDL_Gamepad *pad, const Bindings &b, const BindTable &table, int player) {
+    auto held = [&](SDL_GamepadAxis axis, bool positive) {
+        const int way = StickInput(axis, positive);
+        return PadAxisHeld(pad, way) && !PlayerHasInput(b, table, player, {-1, way});
+    };
+    return {held(SDL_GAMEPAD_AXIS_LEFTY, false), held(SDL_GAMEPAD_AXIS_LEFTY, true), held(SDL_GAMEPAD_AXIS_LEFTX, false),
+            held(SDL_GAMEPAD_AXIS_LEFTX, true)};
+}
+
+// The stick's way `input` (StickInput) moves this player as the action at `action` says already: the left stick's own way
+// for that direction, not given to anything else
+inline bool StickMovesAlready(const Bindings &b, const BindTable &table, int player, int action, int input) {
+    if (action < 0 || action >= table.count || !IsStickInput(input) || PlayerHasInput(b, table, player, {-1, input})) {
+        return false;
+    }
+    const SDL_GamepadAxis axis = StickInputAxis(input);
+    const bool positive = StickInputPositive(input);
+    const char *way = axis == SDL_GAMEPAD_AXIS_LEFTX   ? (positive ? "right" : "left")
+                      : axis == SDL_GAMEPAD_AXIS_LEFTY ? (positive ? "down" : "up")
+                                                       : nullptr;
+    return way && std::strcmp(table.actions[action].name, way) == 0;
+}
+
 // --- quitting to the launcher ---
 //
 // Every port's table ends with this action: one key or button that quits the game, as the menu's Quit game does (so
@@ -217,7 +270,7 @@ inline int ActionNamed(const BindTable &table, const char *name) {
 }
 
 // Some player holds the action at `action` (a place in the table; -1: never) now: a key of theirs (`keys`:
-// SDL_GetKeyboardState's, `keyCount` long; nullptr: no keyboard), or a button or trigger of their own gamepad
+// SDL_GetKeyboardState's, `keyCount` long; nullptr: no keyboard), or a button, trigger or stick of their own gamepad
 // (`pads`: each player's, as AssignPads gives them; nullptr: none)
 inline bool ActionHeld(const Bindings &b, const BindTable &table, int action, const bool *keys, int keyCount, SDL_Gamepad *const *pads);
 
@@ -235,10 +288,7 @@ inline bool ActionHeld(const Bindings &b, const BindTable &table, int action, co
         if (keys && key != SDL_SCANCODE_UNKNOWN && key < keyCount && keys[key]) {
             return true;
         }
-        SDL_Gamepad *const pad = pads ? pads[player] : nullptr;
-        const PadInput input = b.pad[player][action];
-        if (pad && ((input.button >= 0 && SDL_GetGamepadButton(pad, static_cast<SDL_GamepadButton>(input.button))) ||
-                    (input.axis >= 0 && SDL_GetGamepadAxis(pad, static_cast<SDL_GamepadAxis>(input.axis)) > kTriggerPressed))) {
+        if (PadInputHeld(pads ? pads[player] : nullptr, b.pad[player][action])) {
             return true;
         }
     }
@@ -246,7 +296,7 @@ inline bool ActionHeld(const Bindings &b, const BindTable &table, int action, co
 }
 
 // Its press: true once, as it goes down. Held when the game starts (the button that started it, say) is no press
-// until let go.
+// until let go. (Open the menu's too.)
 struct QuitPress {
     bool held = true;
     bool Step(bool now) {
@@ -255,6 +305,21 @@ struct QuitPress {
         return pressed;
     }
 };
+
+// --- opening the in-game menu ---
+//
+// A key or button of the player's choosing that opens and closes the in-game menu, besides Esc, F1 and the gamepad's
+// (menu_buttons.h): one on an arcade cabinet's panel, say, whose encoder gives its buttons as keys or as a gamepad's.
+// A port's table has it before Quit to launcher; nothing has it until a player gives it one. It is the player's to
+// choose one the game does not use: the game still sees it too.
+//   [keyboard1]
+//   menu = 6
+inline constexpr BindAction kMenuAction = {"menu", "Open the menu", {}, {}};
+
+// Some player holds Open the menu now (as ActionHeld)
+inline bool MenuActionHeld(const Bindings &b, const BindTable &table, const bool *keys, int keyCount, SDL_Gamepad *const *pads) {
+    return ActionHeld(b, table, ActionNamed(table, kMenuAction.name), keys, keyCount, pads);
+}
 
 // --- save states without the menu ---
 //

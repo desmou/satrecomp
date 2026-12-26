@@ -2,6 +2,47 @@
 
 ## Unreleased
 
+- A third game, Saturn Bomberman, starts on the toolkit and plays (its licence screen, opening movie, title,
+  menus, Normal, Battle and Master games), with no routine of its replaced: it uses Sega's file library as it
+  is, through the CD drive. What it needed:
+  - The SH-2's watchdog timer: its counter and, in interval mode, the interrupt (the game serves its file
+    requests from it).
+  - The ROM routines a disc's own licence screen code calls (the pointers at 5E4, 5E8 and 5EC): the game runs
+    that code itself while it loads its main program. They do nothing here; the screen stays empty.
+  - The CD drive's file system commands: change directory (70), read directory (71), the entries held (72),
+    file information (73), read file (74), abort (75).
+  - The CD drive's selector: the filter the drive is connected to (30), a filter's range of frame addresses
+    (40), mode (44) and outputs (46), and the buffer's partitions each by itself (48, 51 to 54, 61 to 63).
+    Subheader conditions (42) are still not compared.
+  - Play by track (10 with a track and an index): audio tracks are played by the port's music player
+    (`runtime/music.h`) into the sound chip's CD input, and the drive reports where it is.
+  - Only the drive's own addresses answer (4 KiB of every 32 KiB of its megabyte, its registers repeated every
+    64 bytes). Every other address there was taken for the data port: the game looks for the modem that
+    shares the area all the while it runs, and each look took a word out of a sector being transferred.
+- **CD drive**: the sectors of an audio track are not put into the data buffer. A game that started music with a play
+  command and then emptied the buffer took them for a file (Bulk Slash stopped with an illegal instruction).
+- **Android TV**: the app is listed among a TV's apps, with a picture of its own.
+- **Mono sound** (Sound): left and right played together, the same in both ears, so that with one earbud in nothing is
+  missed. Recordings stay stereo.
+- Opening a game executable without arguments uses the launcher’s saved disc path and settings. If the disc is missing, the launcher opens that game’s setup page.
+
+- **The sticks can be given to any action**: each way of the right stick, and of the left one, in the launcher's
+  Controllers page and in the game's own Set up buttons. The right stick was not heard at all. A way of the left stick
+  given to something does that alone, so a stick can be turned a quarter for a screen held upright.
+- **A controller's layout set up in the launcher works in the game**: Set up buttons (Controllers) was kept for the
+  launcher alone, so the game played the controller as if it had not been set up. The layout keeps the right stick now
+  too (one saved before has none: Reset to default, or set it up again). An arcade stick the system knows only as a
+  joystick plays as well, as it did in the launcher.
+- **Frame time graph** (Display, off by default): how long this machine works on each frame, as bars against the
+  Saturn's own frame time, in the top right corner: green with time to spare, yellow, then red at the line where frames
+  begin to drop, so how close a game is to that shows while it still runs at full speed.
+- **A red close button in the launcher**, always at its top right: with a gamepad, Right along the tabs gets to it. It was
+  there only in full screen, and not in Steam's game mode, so a gamepad alone could not close the launcher.
+- **Custom music volume** (Sound): how loud a custom soundtrack plays beside the game's effects and voices, from 100% down to
+  off, changed as you play and kept for each game. It is on top of any `volume` in `soundtrack.ini`.
+- **Saves and settings from before are back**: a launcher update in December kept each game's things in a new folder and
+  began with an empty one, leaving the old folder unused. The old folder is now moved in, and where the game has been
+  played since, the two are joined: nothing is written over, and a file both have is kept in `earlier/`.
 - **Online play with rollback** (docs/FEATURES.md#online-play): two players, each on their own computer, host and join
   from the launcher's Online page (a match's code, the lobby, an invitation or an address), as in cps2recomp. Both
   games start from the beginning with the host's saves and match settings; the router is asked for a forward, and a

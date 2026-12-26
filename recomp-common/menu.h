@@ -89,6 +89,9 @@ struct MenuFeature {
     // choice shown as one, or not (any of them: a list of stages may have none that means off), and a row under it goes
     // through the favourites alone
     bool favourites = false;
+    // A choice drawn as a slider (settings.h's kFeatureSlider): the first choice at its right end, Left goes on to the
+    // later ones and Right back, stopping at the ends
+    bool slider = false;
 };
 
 // Something the game can do when asked: Chosen::Command with its place in MenuConfig::commands.
@@ -107,6 +110,8 @@ struct MenuPage {
     bool counts = true;      // its row says how many of its features are on
     // Speed and Mute rows at the top of this page, rather than on the first page (other kinds are left out here)
     std::vector<MenuRow::Kind> rows = {};
+    // Its commands first, above those rows (the Training mode page's Start, which a player comes to the page for)
+    bool commandsFirst = false;
 };
 
 // A tab of the tabbed menu (MenuConfig::tabs): the rows of its pages one after another (each page's under a heading of
