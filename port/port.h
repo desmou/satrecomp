@@ -90,6 +90,8 @@ struct Movie {
     bool Save(const std::string &path) const;
 };
 
+struct Online; // (online.h)
+
 struct Port {
     Options opt;
     std::unique_ptr<satrecomp::Machine> saturn;
@@ -137,6 +139,7 @@ struct Port {
     void MenuAct(Menu::Action action);
     bool editTouch = false; // the player chose the menu's Edit touch layout (the frontend starts it)
     bool crtPictureAsked = false; // the player chose the menu's CRT picture (the frontend shows its test grid)
+    bool buttonSetupAsked = false; // the player chose the menu's Set up buttons (the frontend opens it over the menu)
     // The picture as the Saturn sends it now, for the frames' pace and an arcade monitor (frontend_sdl.cpp): its
     // columns at low resolution (320 or 352: a high-resolution picture's halved), and the rate of its frames: with
     // `progressive`, of a frame of 263 lines (a CRT's mode is made at it, interlaced or not), else as they come now
@@ -163,6 +166,8 @@ struct Port {
     bool wideShown = false;
     void Shutdown();
     void SaveShot(const std::string &path);
+    // The picture as the window shows it (red in the low byte), for SaveShot and a state's picture; false: none yet
+    bool ShownPicture(std::vector<uint32_t> &pixels, uint32_t &width, uint32_t &height);
     // F12: the picture as the window shows it (but the menu) to screenshots/ beside settings.ini, named after the
     // game and the time; what to tell the player
     std::string Screenshot();
@@ -191,6 +196,17 @@ struct Port {
     // The Display page's Shader: the preset to draw through (a .slangp file), or "" for none (port/shading.h)
     std::string ShaderPreset() const;
     uint64_t StateHash();
+
+    // Online play (online.h): the match --host or --join asked for (nullptr: none), and what it needs of the game: the
+    // game kept and put back for rollback, a frame with both players' controls, a hash of the game the two sides
+    // compare, and the save memory the host sends and the joining side plays the match with
+    Online *online = nullptr;
+    void KeepGame(std::vector<uint8_t> &data);
+    void PutGameBack(const std::vector<uint8_t> &data);
+    void NetStep(const uint16_t players[2], bool drawing, bool picture);
+    uint32_t GameHash();
+    std::vector<uint8_t> SaveMemory();
+    bool TakeSaveMemory(const std::vector<uint8_t> &memory);
 };
 
 // Debugging aid (--video-stats): see video_stats.cpp

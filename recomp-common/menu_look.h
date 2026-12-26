@@ -91,13 +91,112 @@ struct Type {
         if (Width(s, dot) <= width) {
             return s;
         }
-        while (s.size() > 1 && Width(s + "..", dot) > width) {
-            s.pop_back();
-            while (s.size() > 1 && (static_cast<unsigned char>(s.back()) & 0xC0) == 0x80) {
-                s.pop_back();
+        while (!s.empty() && Width(s + "..", dot) > width) {
+            size_t end = s.size() - 1;
+            while (end && (static_cast<unsigned char>(s[end]) & 0xC0) == 0x80) {
+                --end;
             }
+            s.resize(end);
         }
         return s + "..";
+    }
+    // Alpha-blend a scratch buffer into `canvas` at (dstX, dstY), clipped to canvas bounds
+    void Composite(const std::vector<uint32_t> &buf, int bw, int bh, int dstX, int dstY) const {
+        const int x0 = std::max(0, -dstX), y0 = std::max(0, -dstY);
+        const int x1 = std::min(bw, canvas.width - dstX), y1 = std::min(bh, canvas.height - dstY);
+        for (int py = y0; py < y1; py++) {
+            uint32_t *dst = canvas.pixels + static_cast<size_t>(dstY + py) * canvas.width + dstX;
+            const uint32_t *src = buf.data() + static_cast<size_t>(py) * bw;
+            for (int px = x0; px < x1; px++) {
+                const uint32_t s = src[px];
+                const uint32_t a = s >> 24;
+                if (!a) {
+                    continue;
+                }
+                if (a == 255) {
+                    dst[px] = s;
+                    continue;
+                }
+                const uint32_t d = dst[px];
+                const uint32_t inv = 255 - a;
+                const uint32_t r = ((s & 0xFF) * a + (d & 0xFF) * inv) / 255;
+                const uint32_t g = (((s >> 8) & 0xFF) * a + ((d >> 8) & 0xFF) * inv) / 255;
+                const uint32_t b = (((s >> 16) & 0xFF) * a + ((d >> 16) & 0xFF) * inv) / 255;
+                dst[px] = 0xFF000000u | (b << 16) | (g << 8) | r;
+            }
+        }
+    }
+    // Single-line text clipped to [x, x + maxWidth], horizontally scrolled by `elapsed` seconds when wider than
+    // `maxWidth` (pauses at start and end so both ends are readable). Fits: drawn normally.
+    void DrawMarquee(float x, float y, float maxWidth, float dot, Color c, const std::string &s, double elapsed, float speedPx = 0) const {
+        if (maxWidth <= 0) {
+            return;
+        }
+        const float full = Width(s, dot);
+        if (full <= maxWidth) {
+            Draw(x, y, dot, c, s);
+            return;
+        }
+        const float overflow = full - maxWidth;
+        const float speed = speedPx > 0 ? speedPx : std::max(24.0f, 22.0f * dot);
+        constexpr double kPauseStart = 1.0, kPauseEnd = 1.0;
+        const double travel = overflow / speed;
+        const double cycle = kPauseStart + travel + kPauseEnd;
+        const double t = elapsed > 0 ? std::fmod(elapsed, cycle) : 0.0;
+        float offset = 0;
+        if (t > kPauseStart) {
+            offset = t < kPauseStart + travel ? static_cast<float>((t - kPauseStart) * speed) : overflow;
+        }
+        const int clipW = std::max(1, static_cast<int>(std::ceil(maxWidth)));
+        const int padTop = std::max(2, static_cast<int>(std::ceil(3 * dot)));
+        const int clipH = std::max(1, static_cast<int>(std::ceil(text::kLineHeight * dot)) + padTop + 2);
+        std::vector<uint32_t> buf(static_cast<size_t>(clipW) * clipH, 0u);
+        const Canvas sub{buf.data(), clipW, clipH};
+        const Type subType{sub, font};
+        subType.Draw(-offset, static_cast<float>(padTop), dot, c, s);
+        Composite(buf, clipW, clipH, static_cast<int>(std::round(x)), static_cast<int>(std::round(y)) - padTop);
+    }
+    // Multi-line text clipped vertically to [y, y + maxHeight], scrolling smoothly from top to bottom when taller
+    // than `maxHeight`. Returns true if the text overflowed (and therefore scrolls).
+    bool DrawScrolledLines(float x, float y, float maxWidth, float maxHeight, float dot, float lineStep, Color c,
+                           const std::vector<std::string> &lines, double elapsed, float speedPx = 0) const {
+        if (lines.empty() || maxWidth <= 0 || maxHeight <= 0) {
+            return false;
+        }
+        const float totalH = static_cast<float>(lines.size() - 1) * lineStep + text::kLineHeight * dot;
+        if (totalH <= maxHeight) {
+            float yy = y;
+            for (const std::string &line : lines) {
+                Draw(x, yy, dot, c, line);
+                yy += lineStep;
+            }
+            return false;
+        }
+        const float overflow = totalH - maxHeight;
+        const float speed = speedPx > 0 ? speedPx : std::max(14.0f, 10.0f * dot);
+        constexpr double kPauseStart = 2.0, kPauseEnd = 1.5;
+        const double travel = overflow / speed;
+        const double cycle = kPauseStart + travel + kPauseEnd;
+        const double t = elapsed > 0 ? std::fmod(elapsed, cycle) : 0.0;
+        float offset = 0;
+        if (t > kPauseStart) {
+            offset = t < kPauseStart + travel ? static_cast<float>((t - kPauseStart) * speed) : overflow;
+        }
+        const int padTop = std::max(2, static_cast<int>(std::ceil(3 * dot)));
+        const int clipW = std::max(1, static_cast<int>(std::ceil(maxWidth)));
+        const int clipH = std::max(1, static_cast<int>(std::ceil(maxHeight))) + padTop;
+        std::vector<uint32_t> buf(static_cast<size_t>(clipW) * clipH, 0u);
+        const Canvas sub{buf.data(), clipW, clipH};
+        const Type subType{sub, font};
+        float yy = static_cast<float>(padTop) - offset;
+        for (const std::string &line : lines) {
+            if (yy + lineStep >= 0 && yy <= static_cast<float>(clipH) + 4 * dot) {
+                subType.Draw(0, yy, dot, c, line);
+            }
+            yy += lineStep;
+        }
+        Composite(buf, clipW, clipH, static_cast<int>(std::round(x)), static_cast<int>(std::round(y)) - padTop);
+        return true;
     }
 };
 

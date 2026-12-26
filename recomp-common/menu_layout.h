@@ -77,12 +77,23 @@ inline void Place(MenuConfig &config, const std::string &name, const std::string
 // the features, commands and the port's own pages; config.groups is replaced.
 inline void Standard(MenuConfig &config, const Rows &rows) {
     Place(config, kGame, "", "", {MenuRow::Speed, MenuRow::Mute});
-    for (const char *under : {kBoard, kCheats, kSound}) {
+    for (const char *under : {kBoard, kSound}) {
         Place(config, under, kGame);
     }
+    Place(config, kCheats, kGame);
     Place(config, kModes, "", "Other ways to play: training, and the game's other modes.");
     Place(config, kTraining, kModes, "A fight or a stage to practise in, and the aids for it.");
     Place(config, kDummy, kTraining, "What player 2 does in a training session.");
+    // Put "Reset all" at the top of the Training and Cheats pages (preserving any rows the port already placed there,
+    // such as Speed on Training mode)
+    for (const char *resettable : {kTraining, kCheats}) {
+        for (MenuPage &page : config.pages) {
+            if (page.name == resettable &&
+                std::find(page.rows.begin(), page.rows.end(), MenuRow::ResetPage) == page.rows.end()) {
+                page.rows.insert(page.rows.begin(), MenuRow::ResetPage);
+            }
+        }
+    }
     config.groups.clear();
     std::vector<MenuRow> heads = {{MenuRow::Page, 0, kOnline}, {MenuRow::Page, 0, kDisplay}, {MenuRow::Page, 0, kGame}};
     for (const std::string &head : rows.heads) {

@@ -82,6 +82,15 @@ target_compile_definitions(launcher PRIVATE
     "LAUNCHER_EXTRA_DISC_PRODUCT=\"${GAME_EXTRA_DISC_PRODUCT}\"" "LAUNCHER_EXTRA_DISC_NAME=\"${GAME_EXTRA_DISC_NAME}\""
     "LAUNCHER_COMMUNITY_URL=\"${GAME_COMMUNITY_URL}\"" "LAUNCHER_COMMUNITY_TITLE=\"${GAME_COMMUNITY_TITLE}\""
     "LAUNCHER_COMMUNITY_DETAIL=\"${GAME_COMMUNITY_DETAIL}\"" "LAUNCHER_COMMUNITY_BUTTON=\"${GAME_COMMUNITY_BUTTON}\"")
+# (online play, game.cfg's `online_service`: the game's own introduction service, port/netplay.h; the Online page)
+set(GAME_ONLINE_SERVICE "")
+if (EXISTS "${GAME_CFG}")
+    file(STRINGS "${GAME_CFG}" GAME_ONLINE_SERVICE REGEX "^online_service[ \t]*=")
+    string(REGEX REPLACE "^online_service[ \t]*=[ \t]*" "" GAME_ONLINE_SERVICE "${GAME_ONLINE_SERVICE}")
+endif ()
+if (GAME_ONLINE_SERVICE)
+    target_compile_definitions(launcher PRIVATE "SATRECOMP_ONLINE_SERVICE=\"${GAME_ONLINE_SERVICE}\"")
+endif ()
 # (the disc check reads the disc image as the game does, .chd too: port/disc_image.cpp, with libchdr)
 target_sources(launcher PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/../port/disc_image.cpp)
 target_include_directories(launcher PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/../port)

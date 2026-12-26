@@ -2,10 +2,70 @@
 
 ## Unreleased
 
+- A third game, Saturn Bomberman, starts on the toolkit and plays (its licence screen, opening movie, title,
+  menus, Normal, Battle and Master games), with no routine of its replaced: it uses Sega's file library as it
+  is, through the CD drive. What it needed:
+  - The SH-2's watchdog timer: its counter and, in interval mode, the interrupt (the game serves its file
+    requests from it).
+  - The ROM routines a disc's own licence screen code calls (the pointers at 5E4, 5E8 and 5EC): the game runs
+    that code itself while it loads its main program. They do nothing here; the screen stays empty.
+  - The CD drive's file system commands: change directory (70), read directory (71), the entries held (72),
+    file information (73), read file (74), abort (75).
+  - The CD drive's selector: the filter the drive is connected to (30), a filter's range of frame addresses
+    (40), mode (44) and outputs (46), and the buffer's partitions each by itself (48, 51 to 54, 61 to 63).
+    Subheader conditions (42) are still not compared.
+  - Play by track (10 with a track and an index): audio tracks are played by the port's music player
+    (`runtime/music.h`) into the sound chip's CD input, and the drive reports where it is.
+  - Only the drive's own addresses answer (4 KiB of every 32 KiB of its megabyte, its registers repeated every
+    64 bytes). Every other address there was taken for the data port: the game looks for the modem that
+    shares the area all the while it runs, and each look took a word out of a sector being transferred.
+- **CD drive**: the sectors of an audio track are not put into the data buffer. A game that started music with a play
+  command and then emptied the buffer took them for a file (Bulk Slash stopped with an illegal instruction).
 - **Vertical cell scroll** (`video/layers.cpp`, `video/regs.cpp`; docs/VIDEO.md): NBG0 and NBG1 with a vertical
   position per cell (8 dots) along the line, from the table in VRAM, on cell and bitmap screens. Which of the table's
   entries are a screen's comes from the reads of the table in the VRAM access cycle. Mega Man 8's movies, which keep
   their picture sheared in VRAM and straighten it with this and line scroll, were drawn in stripes without it.
+- **Android TV**: the app is listed among a TV's apps, with a picture of its own.
+- **Mono sound** (Sound): left and right played together, the same in both ears, so that with one earbud in nothing is
+  missed. Recordings stay stereo.
+- Opening a game executable without arguments uses the launcher’s saved disc path and settings. If the disc is missing, the launcher opens that game’s setup page.
+
+- **The sticks can be given to any action**: each way of the right stick, and of the left one, in the launcher's
+  Controllers page and in the game's own Set up buttons. The right stick was not heard at all. A way of the left stick
+  given to something does that alone, so a stick can be turned a quarter for a screen held upright.
+- **A controller's layout set up in the launcher works in the game**: Set up buttons (Controllers) was kept for the
+  launcher alone, so the game played the controller as if it had not been set up. The layout keeps the right stick now
+  too (one saved before has none: Reset to default, or set it up again). An arcade stick the system knows only as a
+  joystick plays as well, as it did in the launcher.
+- **Frame time graph** (Display, off by default): how long this machine works on each frame, as bars against the
+  Saturn's own frame time, in the top right corner: green with time to spare, yellow, then red at the line where frames
+  begin to drop, so how close a game is to that shows while it still runs at full speed.
+- **A red close button in the launcher**, always at its top right: with a gamepad, Right along the tabs gets to it. It was
+  there only in full screen, and not in Steam's game mode, so a gamepad alone could not close the launcher.
+- **Custom music volume** (Sound): how loud a custom soundtrack plays beside the game's effects and voices, from 100% down to
+  off, changed as you play and kept for each game. It is on top of any `volume` in `soundtrack.ini`.
+- **Saves and settings from before are back**: a launcher update in December kept each game's things in a new folder and
+  began with an empty one, leaving the old folder unused. The old folder is now moved in, and where the game has been
+  played since, the two are joined: nothing is written over, and a file both have is kept in `earlier/`.
+- **Online play with rollback** (docs/FEATURES.md#online-play): two players, each on their own computer, host and join
+  from the launcher's Online page (a match's code, the lobby, an invitation or an address), as in cps2recomp. Both
+  games start from the beginning with the host's saves and match settings; the router is asked for a forward, and a
+  relay is the last resort. A game offers it by naming its own service in game.cfg (`online_service`).
+  `make check-online` checks the rollback against a straight run, also with every shared feature on and wrong guesses.
+  In a match, Esc opens a small match menu over the game, which goes on for both players: the picture, sound and
+  touch rows that are your own, Mute and Leave match. When the two copies have different discs (the Japanese disc
+  beside one only), the message says which.
+- **Save states from a gamepad button, and what each slot holds**: the launcher's Controllers page has rows for Save state,
+  Load state, the slot before and the slot after (empty until you give them keys or buttons; F5, F9, F6 and F7 still work).
+  Changing slot says what it holds ("Slot 3: Dec 15 20:41"); after a save the menu shows when and a small picture of the
+  screen with Save state, Load state and Slot. Also from recomp-common: the right face button confirms.
+- **Quit to launcher, one key or button**: the launcher's Controllers page has a new row for it, empty until you give it
+  one. Pressed, the game quits at once and the launcher is back, as the menu's Quit game does.
+- **The mouse pointer hides while it is still**: two seconds after it last moved, in the game; it comes back as soon as
+  the mouse moves, and stays while the menu or the CRT picture adjustment is open.
+- **Launcher: messages from the developer**: news about the port (online play being down, say) in a strip like the new
+  version's, with Dismiss until the launcher is next opened, or for good with "Do not show again". Read from GitHub when
+  the launcher opens, with the update check, and switched off with it.
 - **Full screen as** (the launcher's Display page, recomp-common's `borderless.h`): Full screen, or a Borderless window as
   large as the screen (for NVIDIA RTX HDR, overlays and recorders). The launcher's Full screen, F11 and Alt+Enter go to
   whichever is chosen; not with CRT output, which takes the screen over.
@@ -153,6 +213,12 @@
   `launcher.ini` follows it (`kFeatureFirstPage`), and the window takes the picture's shape.
 - Fixed: the launcher took `.chd`, `.ccd` and `.mds` images, which the port cannot read (it reads a
   `.cue` with its `.bin` files, or an `.iso`); it now says so and asks for one of those.
+
+### Fixed
+
+- **A black window with a shader on, once the picture or the menu grew past a size**, on PCs whose graphics driver
+  forces antialiasing (an override in the NVIDIA control panel): the picture is now drawn to the window, never copied,
+  which such a window refuses at any size but its own.
 
 ## 0.2.0 (2026-10-13)
 

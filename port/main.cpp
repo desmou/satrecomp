@@ -2,9 +2,12 @@
 // Copyright (C) 2026 Tommy McLeroy. Part of satrecomp: https://github.com/tmcleroy/satrecomp
 // satrecomp port entry point: sets up the Saturn hardware, attaches the recompiled game code and runs it,
 // either in a window (frontend_sdl.cpp) or headless for tests and tools.
+#include "../recomp-common/start_launcher.h"
 #include "hud.h"
+#include "online.h"
 #include "pictures.h"
 #include "port.h"
+#include "../recomp-common/state_slots.h"
 
 #include "png_write.h"
 #include "hle_bios.h"
@@ -127,6 +130,11 @@ static void RegisterPortFeatures() {
                              "4:3: as a television showed it (16:9 in widescreen). Square pixels: each pixel as wide as it "
                              "is tall, a little wider. Fill: the whole window or screen, stretched to it.",
                              0, {"4:3", "Square pixels", "Fill"}});
+    game.features.push_back({"frame_time_graph", "Display", "Frame time graph",
+                             "In the top right corner: how long this machine works on each frame, in milliseconds, as bars against "
+                             "the time the Saturn's screen gives one (the line): green with time to spare, yellow, then red where "
+                             "frames begin to drop. It is the processor's time: where the graphics chip is what falls behind, the "
+                             "late frame is marked red over the line."});
     // (display_shader: Port::ShaderPreset, shading.h; the presets are in shaders/ beside the program, kShaderPresets,
     // made with librashader by tools/librashader.sh)
     game.features.push_back({"display_shader", "Display", "Shader",
@@ -138,6 +146,10 @@ static void RegisterPortFeatures() {
                              "the shaders folder beside the game's settings. The picture's shape stays as set.",
                              0, {"Off", "CRT Geom", "CRT Lottes", "CRT Royale", "CRT Guest", "CRT Light", "Scanlines: light",
                                  "Scanlines: strong", "Scanlines: OSSC", "Scanlines: dark", "xBRZ", "ScaleFX", "Your own"}});
+    // (mono_sound: mono_sound.h, in the frontend; only what is heard, so it is each player's own online)
+    game.features.push_back({"mono_sound", "Sound", "Mono sound",
+                             "Left and right played together, the same in both ears, so that with one earbud in you hear everything (many "
+                             "games send some sounds to one side only). Off: stereo, as the Saturn plays it."});
     // (custom_soundtrack: soundtrack.h; for a game whose sources name its music)
     if (!game.songs.empty()) {
         game.features.push_back({"custom_soundtrack", "Sound", "Custom soundtrack",
@@ -145,6 +157,10 @@ static void RegisterPortFeatures() {
                                  "folder lists them) in the folder chosen on the launcher's game page, or tracks of another "
                                  "disc named in its soundtrack.ini. The game's volume and fades apply to it.",
                                  satrecomp::kFeatureEnhanced});
+        game.features.push_back({"custom_soundtrack_volume", "Sound", "Custom music volume",
+                                 "How loud your own music plays beside the game's sound effects and voices, on top of any volume in "
+                                 "soundtrack.ini.",
+                                 recomp::kFeatureSlider, {"100%", "90%", "80%", "70%", "60%", "50%", "40%", "30%", "20%", "10%", "Off"}});
     }
     // (touch_controls: touch.h; the on-screen pad of a phone or a touch screen)
     game.features.push_back({"touch_controls", "Controls", "Touch controls",
@@ -152,6 +168,28 @@ static void RegisterPortFeatures() {
                              "is used, and back when the screen is touched. On: always shown. Off: never; the screen's "
                              "touches are the mouse's, and a phone's Back key opens the menu.",
                              0, {"Automatic", "On", "Off"}});
+    // (online play, port/online.h: what a match shows over the picture, each player's own; and the set, the host's choice,
+    // for a game that says who won a match. Set on the launcher)
+    if (Netplay::kOffered) {
+        game.features.push_back({"online_ping", "Online", "Ping",
+                                 "In an online match, at the bottom of the picture: the time a packet takes to the other player's "
+                                 "machine and back.",
+                                 satrecomp::kFeatureEnhanced | recomp::kFeatureLauncher});
+        game.features.push_back({"online_delay", "Online", "Input delay",
+                                 "In an online match, at the bottom of the picture: how many frames each player's controls are held "
+                                 "back (the host's choice), which keeps the guesses rollback has to make few.",
+                                 recomp::kFeatureLauncher});
+        game.features.push_back({"online_hide_names", "Online", "Hide names",
+                                 "In an online match, the two players' names are not shown at the bottom of the picture.",
+                                 recomp::kFeatureLauncher});
+        if (game.matchResult && game.versus) {
+            game.features.push_back({"online_first_to", "Online", "Set format",
+                                     "The host chooses Casual, or a set of first to 3, 5 or 10 matches, before hosting. Both players "
+                                     "see the score at the top of the picture (in Casual, the matches each has won). Once both agree "
+                                     "on the winner of a set, it is shown a moment and the match is over.",
+                                     recomp::kFeatureLauncher, {"Casual", "FT3", "FT5", "FT10"}});
+        }
+    }
     game.features.push_back({"window_size", "Display", "Window size",
                              "How large the window opens, in times 240 lines (it can be made any size by dragging its "
                              "edges; full screen is on the launcher's first page and F11).",
@@ -182,6 +220,11 @@ static void RegisterPortFeatures() {
 // The Display page's Shader's presets, in the order of its choices after Off (the folders and files of RetroArch's
 // slang-shaders, copied to shaders/ beside the program by tools/shaders.py), and after them Your own
 namespace {
+// The custom soundtrack as the Sound page has it: its switch, and its volume in percent
+void FollowSoundtrack(Soundtrack &soundtrack) {
+    soundtrack.on = satrecomp::FeatureOn("custom_soundtrack");
+    soundtrack.percent = 100 - 10 * std::clamp(satrecomp::FeatureValue("custom_soundtrack_volume"), 0, 10);
+}
     const char *const kShaderPresets[] = {
         "crt/crt-geom-mini.slangp", "crt/crt-lottes.slangp", "crt/crt-royale.slangp", "crt/crt-guest-advanced-fast.slangp",
         "crt/zfast-crt.slangp", "scanlines/scanline-fract.slangp", "pixel-art-scaling/sharp-bilinear-scanlines.slangp",
@@ -571,6 +614,7 @@ bool Port::Init() {
     satrecomp::RegisterGame(); // (the game's own sources: lifted routines, features, widescreen layout)
     RegisterPortFeatures();
     menu.settingsPath = opt.settingsPath;
+    menu.statePath = [this](int slot) { return StatePath(slot); }; // (the menu says what each slot holds)
     // (widescreen as the launcher said, by --widescreen, whatever settings.ini has: launcher.ini keeps it)
     satrecomp::LoadFeatures(opt.settingsPath, opt.features + (opt.aspect > 1.34f ? ",widescreen" : ",-widescreen"));
 
@@ -902,7 +946,7 @@ void Port::RunFrame() {
     }
 #endif
     SetWideSplitsOn();
-    soundtrack.on = satrecomp::FeatureOn("custom_soundtrack"); // (switched in the menu: from this frame on)
+    FollowSoundtrack(soundtrack); // (switched in the menu: from this frame on)
     saturn->RunFrame();
     frame++;
     if (satrecomp::TheGame().frame) {
@@ -972,6 +1016,14 @@ void Port::MenuAct(Menu::Action action) {
         }
         return;
     }
+    if (action == Menu::Action::ButtonSetup) {
+        if (online) {
+            menu.Note("Not during an online match.");
+        } else {
+            buttonSetupAsked = true; // (over the menu, which stays open: back to it after)
+        }
+        return;
+    }
     if (action == Menu::Action::ResetOptions) {
         // (every feature as the launcher's Enhanced preset has it; the menu has put the speed back to full)
         satrecomp::ResetFeatures();
@@ -993,6 +1045,11 @@ void Port::MenuAct(Menu::Action action) {
         }
         const int written = ExportPictures(folder, error);
         menu.Note(written < 0 ? error : "Wrote " + std::to_string(written) + " pictures to " + folder);
+        return;
+    }
+    if (online && (action == Menu::Action::Save || action == Menu::Action::Load || action == Menu::Action::SetResetPoint ||
+                   action == Menu::Action::GoToResetPoint || action == Menu::Action::ResetGame)) {
+        menu.Note("Not during an online match.");
         return;
     }
     std::string error;
@@ -1053,7 +1110,7 @@ void Port::OpenSoundtrack() {
     if (const int found = soundtrack.Open(folder)) {
         fprintf(stderr, "soundtrack: %d %s from %s\n", found, found == 1 ? "song" : "songs", folder.c_str());
     }
-    soundtrack.on = satrecomp::FeatureOn("custom_soundtrack");
+    FollowSoundtrack(soundtrack);
     satrecomp::music::SetReplacement({[this](int track) { return soundtrack.Has(track); },
                                       [this](int track, uint64_t n, bool repeat, int16_t &left, int16_t &right) {
                                           return soundtrack.Sample(track, n, repeat, left, right);
@@ -1066,7 +1123,7 @@ std::string Port::StatePath(int slot) const {
 
 #ifdef SATRECOMP_OWN_MACHINE
 namespace {
-    constexpr uint32_t kStateMagic = 0x53525354, kStateVersion = 9; // (9: the CD music's place for a custom soundtrack)
+    constexpr uint32_t kStateMagic = 0x53525354, kStateVersion = 10; // (10: the CD drive's filters and directories, and the SH-2 watchdog timer)
 
     // Everything a later moment depends on, in one order for writing and reading
     void StateOf(Port &port, satrecomp::Archive &ar) {
@@ -1175,6 +1232,16 @@ bool Port::SaveState(const std::string &path, std::string &error) {
         error = "The state could not be written.";
         return false;
     }
+    // (beside it, what the menu says of the slot: when, and the picture as the player sees it; the game layer
+    // names no stage or score, so no "where")
+    std::vector<uint32_t> shown;
+    uint32_t width = 0, height = 0;
+    if (ShownPicture(shown, width, height)) {
+        recomp::slots::Write(path, "", shown.data(), static_cast<int>(width), static_cast<int>(height), static_cast<int>(width),
+                             recomp::slots::Pixels::Abgr);
+    } else {
+        recomp::slots::Write(path, "", nullptr, 0, 0, 0, recomp::slots::Pixels::Abgr);
+    }
     return true;
 }
 
@@ -1216,6 +1283,82 @@ bool Port::LoadStateData(const std::vector<uint8_t> &stored, std::string &error)
     satrecomp::StateLoaded();
     return true;
 }
+
+// Online play (online.h): the game as a save state has it, and the save memory, which a state leaves out (the game may
+// write it in a frame a rollback takes back)
+void Port::KeepGame(std::vector<uint8_t> &data) {
+    data.clear();
+    satrecomp::Archive ar(data, true);
+    StateOf(*this, ar);
+    static std::vector<uint8_t> backup;
+    backup = satrecomp::hle::BackupImage();
+    ar.Vec(backup);
+    ar.Pod(frame); // (the frame count goes back with it: Netplay counts by it)
+}
+
+void Port::PutGameBack(const std::vector<uint8_t> &data) {
+    // (rollback's own states, of this build and this game: they always read)
+    satrecomp::Archive ar(const_cast<std::vector<uint8_t> &>(data), false);
+    StateOf(*this, ar);
+    static std::vector<uint8_t> backup;
+    ar.Vec(backup);
+    ar.Pod(frame);
+    satrecomp::hle::SetBackupImage(backup, true);
+    satrecomp::StateLoaded();
+}
+
+void Port::NetStep(const uint16_t players[2], bool drawing, bool picture) {
+    // (the frame as offline, but for the controls, both players' from the match; a frame run again in a rollback is
+    // not heard, and is drawn only where the frame shown next starts from it)
+    pad[0] = players[0];
+    pad[1] = players[1];
+    // (widescreen as the match has it, the host's: the game's sources lay fights out by it, so both sides alike from
+    // the first frame; it can't change during the match, NetShared)
+    if (gpu && satrecomp::FeatureOn("widescreen") != wideShown) {
+        ApplyWidescreen(!wideShown);
+    }
+    if (!drawing) {
+        satrecomp::SetRunningAhead(true);
+    }
+    if (videoRenderer) {
+        videoRenderer->SetSkipPicture(!picture);
+    }
+    SetWideSplitsOn();
+    FollowSoundtrack(soundtrack);
+    saturn->RunFrame();
+    frame++;
+    if (satrecomp::TheGame().frame) {
+        satrecomp::TheGame().frame();
+    }
+    if (videoRenderer) {
+        videoRenderer->SetSkipPicture(false);
+    }
+    if (!drawing) {
+        satrecomp::SetRunningAhead(false);
+    } else {
+        UpdateHud();
+    }
+}
+
+std::vector<uint8_t> Port::SaveMemory() {
+    return satrecomp::hle::BackupImage();
+}
+
+bool Port::TakeSaveMemory(const std::vector<uint8_t> &memory) {
+    if (memory.size() != satrecomp::hle::BackupImage().size()) {
+        return false;
+    }
+    // (the host's, on a file of the match's own, thrown away at the end: the player's own saves stay as they are)
+    if (!temporaryBackup) {
+        opt.backupPath = (std::filesystem::temp_directory_path() /
+                          ("satrecomp-online-" + std::to_string(static_cast<long long>(getpid())) + ".bin"))
+                             .string();
+        temporaryBackup = true;
+    }
+    std::ofstream(opt.backupPath, std::ios::binary).write(reinterpret_cast<const char *>(memory.data()), static_cast<std::streamsize>(memory.size()));
+    satrecomp::hle::OpenBackup(opt.backupPath);
+    return satrecomp::hle::BackupImage() == memory;
+}
 #else
 void Port::RunAhead() {}
 void Port::ApplyWidescreen(bool on) {
@@ -1246,6 +1389,15 @@ bool Port::ResetGame(std::string &error) {
     error = "The reference build has no save states.";
     return false;
 }
+void Port::KeepGame(std::vector<uint8_t> &) {}
+void Port::PutGameBack(const std::vector<uint8_t> &) {}
+void Port::NetStep(const uint16_t[2], bool, bool) {}
+std::vector<uint8_t> Port::SaveMemory() {
+    return {};
+}
+bool Port::TakeSaveMemory(const std::vector<uint8_t> &) {
+    return false;
+}
 #endif
 
 void Port::UpdateHud() {
@@ -1272,20 +1424,31 @@ void Port::UpdateHud() {
     gpu->SetHudLayer(layer.data(), width, height);
 }
 
-void Port::SaveShot(const std::string &path) {
+bool Port::ShownPicture(std::vector<uint32_t> &pixels, uint32_t &width, uint32_t &height) {
     if (gpu) {
         // (as the window shows it: with the readout blended in by the GPU)
-        std::vector<uint32_t> shown;
-        if (gpu->ReadShown(shown)) {
-            WritePng(path.c_str(), shown.data(), gpu->OutputWidth(), gpu->OutputHeight());
-            return;
+        if (gpu->ReadShown(pixels)) {
+            width = gpu->OutputWidth();
+            height = gpu->OutputHeight();
+            return true;
         }
     }
     std::lock_guard lock(fbMutex);
     if (fbWidth && fbHeight) {
-        std::vector<uint32_t> shown = fb; // (with the readout, as the window shows it)
-        DrawHud(shown.data(), static_cast<int>(fbWidth), static_cast<int>(fbHeight));
-        WritePng(path.c_str(), shown.data(), fbWidth, fbHeight);
+        pixels = fb; // (with the readout, as the window shows it)
+        DrawHud(pixels.data(), static_cast<int>(fbWidth), static_cast<int>(fbHeight));
+        width = fbWidth;
+        height = fbHeight;
+        return true;
+    }
+    return false;
+}
+
+void Port::SaveShot(const std::string &path) {
+    std::vector<uint32_t> shown;
+    uint32_t width = 0, height = 0;
+    if (ShownPicture(shown, width, height)) {
+        WritePng(path.c_str(), shown.data(), width, height);
     }
 }
 
@@ -1338,6 +1501,23 @@ static uint64_t Fnv(uint64_t h, const void *data, size_t size) {
         h = (h ^ p[i]) * 0x100000001b3ull;
     }
     return h;
+}
+
+// Online play's hash of the game, which the two sides compare (Netplay's desync check): work RAM and the CPUs' registers,
+// not the picture or the sound (each side's own: widescreen, the soundtrack)
+uint32_t Port::GameHash() {
+    uint64_t h = 0xcbf29ce484222325ull;
+#ifdef SATRECOMP_OWN_MACHINE
+    auto &sat = *saturn;
+    h = Fnv(h, sat.ramHigh, satrecomp::Machine::kRamSize);
+    h = Fnv(h, sat.ramLow, satrecomp::Machine::kRamSize);
+    for (auto *cpu : {&sat.masterSH2, &sat.slaveSH2}) {
+        h = Fnv(h, cpu->R.data(), sizeof(uint32_t) * 16);
+        uint32_t regs[2] = {cpu->PC, cpu->PR};
+        h = Fnv(h, regs, sizeof(regs));
+    }
+#endif
+    return static_cast<uint32_t>(h ^ (h >> 32));
 }
 
 uint64_t Port::StateHash() {
@@ -1512,7 +1692,11 @@ static void Usage(const char *argv0) {
             "  --auto SEED[:FROM]     random input from frame FROM on (exploration)\n"
             "  --dump-ram PREFIX      write work RAM (PREFIXhigh.bin, PREFIXlow.bin), sound RAM (PREFIXsound.bin) and CPU registers at exit\n"
             "  --video-stats          print what the game asked of the video hardware, at exit\n"
-            "  --stats                print recompiled/interpreted statistics at exit\n",
+            "  --stats                print recompiled/interpreted statistics at exit\n"
+            "  --host [PORT]          online play (port/netplay.h): host a match (the code is shown), as player 1\n"
+            "  --join CODE|ADDRESS    ... join one, as player 2. --net-name NAME, --net-list (in the lobby), --net-delay N,\n"
+            "                         --net-service URL|off, --net-relay on|only|off, --net-forward on|off, --net-fake LAG:JITTER:LOSS\n"
+            "  --rollback-test E:B[:1] headless: every E frames put the game back B frames and run on (online play's rollback); :1 first runs them with made-up controls\n",
             argv0);
 }
 
@@ -1541,12 +1725,116 @@ extern "C" __attribute__((visibility("default"))) char *RecompListFeatures() {
 }
 #endif
 
+namespace {
+    // The movie's controls at a frame (the last change at or before it)
+    std::pair<uint16_t, uint16_t> MoviePads(const port::Movie &movie, uint64_t frame) {
+        auto it = movie.changes.upper_bound(frame);
+        return it == movie.changes.begin() ? std::pair<uint16_t, uint16_t>{0, 0} : std::prev(it)->second;
+    }
+
+    // --rollback-test EVERY:BACK (headless, with --movie and --hash-log): every EVERY frames the game is put back BACK
+    // frames and run on again to where it was, as a rollback of online play does (port/online.h: Port::KeepGame,
+    // PutGameBack, NetStep). The hash log has the game's hash (Port::GameHash) after each frame shown; with 0:0, none put
+    // back, it must be the same
+    void RollbackTest(port::Port &p, const std::string &spec) {
+        // (EVERY:BACK:GUESS, GUESS 1: the frames are first run with made-up controls, as a wrong guess of the other
+        // side's is, and the rollback runs them with the real ones; with EVERY at most BACK every frame is run again,
+        // and the hashes of the frames that are multiples of EVERY must be the same as without rollbacks)
+        uint64_t every = 0, back = 0, guess = 0;
+        sscanf(spec.c_str(), "%llu:%llu:%llu", reinterpret_cast<unsigned long long *>(&every), reinterpret_cast<unsigned long long *>(&back),
+               reinterpret_cast<unsigned long long *>(&guess));
+        uint32_t made = 0x12345678;
+        std::vector<std::vector<uint8_t>> kept(back + 1);
+        uint64_t rollbacks = 0;
+        while ((p.opt.frames == 0 || p.frame < p.opt.frames) && !p.quit) {
+            const auto pads = MoviePads(p.playMovie, p.frame);
+            uint16_t players[2] = {pads.first, pads.second};
+            if (guess && every && back) {
+                made ^= made << 13, made ^= made >> 17, made ^= made << 5;
+                players[0] = static_cast<uint16_t>(made), players[1] = static_cast<uint16_t>(made >> 16);
+            }
+            p.KeepGame(kept[p.frame % (back + 1)]);
+            p.NetStep(players, true, true);
+            // (--shot-every N: the picture of every frame after one that is a multiple of N, the first shown after a
+            // rollback when N is EVERY; the same frames without rollbacks must give the same pictures)
+            if (p.opt.shotEvery && p.frame % p.opt.shotEvery == 1) {
+                char path[1024];
+                snprintf(path, sizeof(path), "%s%06llu.png", p.opt.shotPrefix.c_str(), static_cast<unsigned long long>(p.frame));
+                p.SaveShot(path);
+            }
+            if (every && back && p.frame % every == 0 && p.frame > back) {
+                const uint64_t to = p.frame, from = to - back;
+                p.PutGameBack(kept[from % (back + 1)]);
+                for (uint64_t at = from; at < to; at++) {
+                    const auto again = MoviePads(p.playMovie, at);
+                    const uint16_t both[2] = {again.first, again.second};
+                    if (at != from) {
+                        p.KeepGame(kept[at % (back + 1)]);
+                    }
+                    p.NetStep(both, false, at + 1 == to);
+                }
+                rollbacks++;
+            }
+            if (p.hashFile) {
+                fprintf(p.hashFile, "%llu %08x\n", static_cast<unsigned long long>(p.frame), p.GameHash());
+            }
+        }
+        fprintf(stderr, "rollback test: %llu frames, %llu rollbacks of %llu frames\n", static_cast<unsigned long long>(p.frame),
+                static_cast<unsigned long long>(rollbacks), static_cast<unsigned long long>(back));
+    }
+
+    // An online match without a window (the checks: two copies, each its player's controls from the movie's column)
+    int HeadlessOnline(port::Port &p, port::Online &online) {
+        if (!online.Start()) {
+            fprintf(stderr, "online: %s\n", online.why.c_str());
+            return 1;
+        }
+        while (online.state == 0) {
+            online.Wait();
+            SDL_Delay(1);
+        }
+        if (online.state < 0) {
+            fprintf(stderr, "online: %s\n", online.why.c_str());
+            online.net->Leave();
+            return 1;
+        }
+        port::Netplay &net = *online.net;
+        online.game.hashFile = p.hashFile;
+        while ((p.opt.frames == 0 || p.frame < p.opt.frames) && net.ended.empty()) {
+            if (!net.Ready(p.frame)) {
+                SDL_Delay(1);
+                continue;
+            }
+            const auto pads = MoviePads(p.playMovie, p.frame);
+            net.Frame(online.game, net.Local() == 0 ? pads.first : pads.second);
+        }
+        // (the other side given time to have the last frames' controls, so both confirm as far)
+        for (int i = 0; i < 300 && net.ended.empty(); i++) {
+            net.Ready(p.frame);
+            SDL_Delay(1);
+        }
+        if (!net.ended.empty()) {
+            fprintf(stderr, "online: %s\n", net.ended.c_str());
+        }
+        net.Report(true);
+        net.Leave();
+        online.game.hashFile = nullptr;
+        return net.failed ? 1 : 0;
+    }
+} // namespace
+
 int main(int argc, char **argv) {
+    if (recomp::StartLauncher(argc, GAME_ID)) {
+        return 0;
+    }
 #ifdef __ANDROID__
     port::StartOnAndroid();
 #endif
     port::Port p;
     auto &o = p.opt;
+    auto online = std::make_unique<port::Online>(p);
+    bool wantOnline = false;
+    std::string rollbackTest;
     for (int i = 1; i < argc; i++) {
         std::string a = argv[i];
         auto next = [&]() -> std::string {
@@ -1646,10 +1934,28 @@ int main(int argc, char **argv) {
             o.videoStats = true;
         } else if (a == "--stats") {
             o.stats = true;
+        } else if (a == "--rollback-test") {
+            rollbackTest = next();
+        } else if (port::Netplay::Option(argc, argv, i, online->settings, wantOnline)) {
+            // (--host [PORT], --join ADDRESS|CODE, --net-*: online play, port/netplay.h)
         } else {
             Usage(argv[0]);
             return 2;
         }
+    }
+#ifndef SATRECOMP_OWN_MACHINE
+    if (wantOnline) {
+        fprintf(stderr, "The reference build has no online play.\n");
+        return 2;
+    }
+#endif
+    if (wantOnline && !port::Netplay::kOffered && online->settings.service != "off") {
+        fprintf(stderr, "This game has no online service (game.cfg's online_service): join by address with --net-service off.\n");
+        return 2;
+    }
+    if (wantOnline) {
+        p.online = online.get();
+        online->gameName = GAME_NAME;
     }
     if (o.discPath.empty()) {
         Usage(argv[0]);
@@ -1660,13 +1966,18 @@ int main(int argc, char **argv) {
     }
 
     int rc = 0;
-    if (o.headless) {
+    if (o.headless && wantOnline) {
+        rc = HeadlessOnline(p, *online);
+    } else if (o.headless && !rollbackTest.empty()) {
+        RollbackTest(p, rollbackTest);
+    } else if (o.headless) {
         for (uint64_t f = 0; (o.frames == 0 || f < o.frames) && !p.quit; f++) {
             p.RunFrame();
         }
     } else {
         rc = port::RunWindowed(p);
     }
+    p.online = nullptr;
     p.Shutdown();
     return rc;
 }

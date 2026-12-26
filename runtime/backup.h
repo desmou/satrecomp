@@ -41,6 +41,12 @@ public:
     size_t Size() const {
         return m_image.size();
     }
+    // The memory as it is (an online match's host sends it; rollback keeps it with the game: port/netplay.h), and put
+    // in its place (`write`: the image file too)
+    const std::vector<uint8_t> &Image() const {
+        return m_image;
+    }
+    void SetImage(const std::vector<uint8_t> &image, bool write);
     bool IsHeaderValid() const;
     void Format();
     uint32_t GetBlockSize() const {

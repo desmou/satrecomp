@@ -77,4 +77,17 @@ inline bool MenuTabButtonsFromEnvironment() {
     return ParseMenuTabButtons(std::getenv("RECOMP_MENU_TABS"));
 }
 
+// Which face button confirms in the menus (the launcher's and the games'): the bottom one (A on an Xbox pad, Cross on a
+// PlayStation's), the usual, or the right one, as Nintendo's games have it, for a player used to those. The other is
+// Back. The player's choice on the launcher's Controllers page ([launcher] menu_confirm = east), given to the games in
+// RECOMP_MENU_CONFIRM ("east": the right one; anything else: the bottom one). The game's own buttons are not this
+// choice's, nor the keyboard's.
+inline bool ParseMenuConfirmEast(const char *value) {
+    return value && std::strcmp(value, "east") == 0;
+}
+
+inline bool MenuConfirmEastFromEnvironment() {
+    return ParseMenuConfirmEast(std::getenv("RECOMP_MENU_CONFIRM"));
+}
+
 } // namespace recomp

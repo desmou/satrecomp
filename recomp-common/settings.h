@@ -19,6 +19,7 @@
 
 #include <filesystem>
 #include <string>
+#include <unordered_map>
 #include <vector>
 
 namespace recomp {
@@ -44,6 +45,7 @@ public:
 private:
     std::filesystem::path path_;
     std::vector<std::string> lines_;
+    std::unordered_map<std::string, std::unordered_map<std::string, std::string>> values_;
 };
 
 enum : unsigned {
@@ -59,6 +61,9 @@ enum : unsigned {
     // Description::launcher_features_only): the rest are the game's menu's alone. (A high bit: ports' own flags are
     // the low ones.)
     kFeatureLauncher = 1u << 20,
+    // A choice shown as a slider (the game's menu and the launcher): the first choice, the usual one, at its right
+    // end and the last at its left, so that a feature whose usual setting is the most (Volume, 100%) can be one
+    kFeatureSlider = 1u << 21,
 };
 
 struct FeatureInfo {

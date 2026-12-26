@@ -100,6 +100,14 @@ public:
     void SetPillarbox(bool on) {
         m_pillarbox = on;
     }
+    // Online play's rollback (GPU only): a frame run again that is not shown, and that the frame shown next does not
+    // start from. Its VDP1 commands and lines are gone through as ever (what carries on from frame to frame and line
+    // to line: the drawing context, the scroll screens' line tables, the rotation screens' starting points), but no
+    // line's images are made and nothing is handed to the GPU backend: its frame, the VDP1's drawing and the video
+    // memory copied for them are left out
+    void SetSkipPicture(bool on) {
+        m_skipPicture = on && m_gpu;
+    }
     void SetGpuFloor(bool on) {
         m_gpuFloor = on;
     }
@@ -237,6 +245,7 @@ private:
     void Vdp1EndDraw();
     void GpuLine(uint32 y);
     void GpuRow(uint32 row, uint32 y, bool otherField);
+    bool m_skipPicture = false;         // (SetSkipPicture)
     bool m_gpuFloor = true;            // the backend draws the rotation screen itself where it can
     std::vector<float> m_floorLines;   // 8 floats a line (FloorLine), by line of a field
     std::vector<uint8> m_vram2Image;   // VDP2 video memory as it was at the end of the frame

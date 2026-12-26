@@ -4,6 +4,8 @@
 // read is "the game". A real port checks the file against what it was made from, and only ever reads it.
 #include "launcher.h"
 
+#include <cstdlib>
+#include <string>
 #include <cstdio>
 
 namespace {
@@ -56,6 +58,7 @@ constexpr recomp::BindAction kActions[] = {
     {"jump", "Jump", {SDL_SCANCODE_Z, SDL_SCANCODE_UNKNOWN}, {{SDL_GAMEPAD_BUTTON_SOUTH, -1}, {SDL_GAMEPAD_BUTTON_SOUTH, -1}}},
     {"fire", "Fire", {SDL_SCANCODE_X, SDL_SCANCODE_UNKNOWN}, {{-1, SDL_GAMEPAD_AXIS_RIGHT_TRIGGER}, {-1, SDL_GAMEPAD_AXIS_RIGHT_TRIGGER}}},
     {"start", "Start", {SDL_SCANCODE_RETURN, SDL_SCANCODE_UNKNOWN}, {{SDL_GAMEPAD_BUTTON_START, -1}, {SDL_GAMEPAD_BUTTON_START, -1}}},
+    recomp::kQuitAction, // (last, bound to nothing until chosen)
 };
 
 } // namespace
@@ -84,6 +87,9 @@ const launcher::Description &launcher::describe() {
             {"widescreen", "Widescreen", "16:9. Needs high resolution.", false, "high_resolution"},
         };
         d.bindings = {kActions, static_cast<int>(sizeof kActions / sizeof kActions[0]), 2};
+        if (const char* layout = std::getenv("EXAMPLE_LAYOUT"); layout && std::string(layout) == "tabs") {
+            d.layout = launcher::Description::Layout::Tabs;  // (for the tests: the example's own is the Sidebar layout)
+        }
         d.controls = {{"Keys", "Esc or F1: menu (save states, cheats, quit)   F11: full screen"}};
         return d;
     }();

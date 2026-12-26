@@ -40,6 +40,10 @@ void Serialize(Archive &ar);
 #ifdef SATRECOMP_OWN_MACHINE
 // The save memory's image file (read now, written after every change)
 void OpenBackup(const std::string &path);
+// Its image as it is, and put in its place (`write`: the file too): online play (port/netplay.h) sends the host's, and
+// keeps it with the game for rollback (a save the game wrote in a frame taken back is taken back with it)
+const std::vector<uint8_t> &BackupImage();
+void SetBackupImage(const std::vector<uint8_t> &image, bool write);
 #endif
 
 // Runs the native routine at an address in the ROM area. Returns false if there is none.

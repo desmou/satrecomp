@@ -13,10 +13,10 @@
 //
 //   Pick     "Press any button on the controller to set up": the gamepad pressed is the player's whose gamepad it is
 //            (the port's playerOf); a keyboard's 1 to 4 sets up that player's keys
-//   Buttons  each of the port's steps in turn, its button lit on the panel; any button or trigger (a key) is taken for
+//   Buttons  each of the port's steps in turn, its button lit on the panel; any button, trigger or stick (a key) is taken for
 //            it. One already taken in this setup skips the step (it stays as it was, unless that was the button now
-//            taken). The directions first (a gamepad's d-pad or buttons; its left stick always moves, and pushed the way
-//            asked for keeps that direction as it was).
+//            taken). The directions first (a gamepad's d-pad, buttons or right stick; its left stick moves with
+//            nothing set, so pushed the way asked for it keeps that direction as it was).
 //   Test     the panel lights what is pressed, the lever too: Start keeps it all, Coin sets them up again
 //
 // Esc, a gamepad's Guide button, or its Start and Select together leave at any time with nothing changed, as does the
@@ -31,6 +31,7 @@
 #include "i18n.h"
 #include "menu_look.h"
 #include "menu_sdl.h"
+#include "pad_input.h"
 #include "text.h"
 
 #include <algorithm>
@@ -63,7 +64,7 @@ struct PanelLayout {
     int rows = 2;
 };
 
-// An input: a gamepad's button or trigger (button, axis as the port's PadInput) or a key
+// An input: a gamepad's button, trigger or stick (button, axis as the port's PadInput) or a key
 struct PanelInput {
     int button = -1;
     int axis = -1;
@@ -79,7 +80,7 @@ struct ButtonGiven {
     PanelInput input;
 };
 
-constexpr int kPanelTriggerPressed = 16000; // (bindings.h's kTriggerPressed: a trigger past halfway is pressed)
+constexpr int kPanelTriggerPressed = kTriggerPressed; // (a trigger past halfway is pressed)
 
 class ButtonSetup {
 public:
@@ -100,6 +101,7 @@ public:
         m_stage = Stage::Pick;
         m_note.clear();
         m_held = PanelInput();
+        m_sticks.Begin();
         m_pad = 0;
         m_player = 0;
         m_gamepad = false;
@@ -183,11 +185,12 @@ public:
             up = true;
             break;
         case SDL_EVENT_GAMEPAD_AXIS_MOTION:
-            if (ev.gaxis.axis == SDL_GAMEPAD_AXIS_LEFTX || ev.gaxis.axis == SDL_GAMEPAD_AXIS_LEFTY) {
-                return Stick(ev.gaxis.which, ev.gaxis.axis, ev.gaxis.value);
+            if (StickAxis(ev.gaxis.axis)) {
+                const int way = m_sticks.Event(ev.gaxis);
+                return way >= 0 ? Stick(ev.gaxis.which, way) : Result::Open;
             }
             if (ev.gaxis.axis != SDL_GAMEPAD_AXIS_LEFT_TRIGGER && ev.gaxis.axis != SDL_GAMEPAD_AXIS_RIGHT_TRIGGER) {
-                return Result::Open; // (the right stick: nothing of the game's)
+                return Result::Open;
             }
             input.axis = ev.gaxis.axis;
             from = ev.gaxis.which;
@@ -233,27 +236,40 @@ private:
     static bool Way(PanelPlace place) {
         return place == PanelPlace::Up || place == PanelPlace::Down || place == PanelPlace::Left || place == PanelPlace::Right;
     }
-    // The left stick: it always moves the character (bindings can't hold one of its ways), so pushed the way asked for
-    // it leaves that direction as it was and goes on
-    Result Stick(SDL_JoystickID from, int axis, int value) {
-        if (std::abs(value) < kPanelTriggerPressed / 2) {
-            m_stickHeld = false;
+    // A stick pushed one way (StickPushes: once a push). It picks its controller and is taken for a step as a button is,
+    // but for the left stick the way asked for: that moves it already (bindings.h), so the direction is left as it was
+    // and goes on. One of the left stick's ways given to something else is taken for it like any other.
+    Result Stick(SDL_JoystickID from, int way) {
+        PanelInput input;
+        input.axis = way;
+        if (m_stage == Stage::Pick) {
+            const Result result = Pick(input, from);
+            m_held = PanelInput(); // (StickPushes has it let go before it counts again)
+            return result;
+        }
+        if (m_stage == Stage::Test) {
+            return Try(input, from);
+        }
+        if (!Ours(input, from) || !Asked(m_step)) {
             return Result::Open;
         }
-        if (m_stage != Stage::Buttons || !m_gamepad || from != m_pad || m_stickHeld || std::abs(value) < kPanelTriggerPressed ||
-            !Asked(m_step)) {
-            return Result::Open;
-        }
-        const PanelPlace way = axis == SDL_GAMEPAD_AXIS_LEFTX ? (value < 0 ? PanelPlace::Left : PanelPlace::Right)
-                                                             : (value < 0 ? PanelPlace::Up : PanelPlace::Down);
         const ButtonStep &step = m_steps[static_cast<size_t>(m_step)];
-        if (step.place != way) {
+        if (step.place == LeftStickPlace(way) && std::find(m_now.begin(), m_now.end(), input) == m_now.end()) {
+            m_note = i18n::TrFormat("{}: the stick always moves it, so it is kept as it was.", {i18n::Tr(step.title)});
+            Next();
             return Result::Open;
         }
-        m_stickHeld = true;
-        m_note = i18n::TrFormat("{}: the stick always moves it, so it is kept as it was.", {i18n::Tr(step.title)});
-        Next();
-        return Result::Open;
+        const Result result = Press(input, from);
+        m_held = PanelInput();
+        return result;
+    }
+    // The direction the left stick pushed this way moves (Button: none, the right stick)
+    static PanelPlace LeftStickPlace(int way) {
+        return way == StickInput(SDL_GAMEPAD_AXIS_LEFTX, false)   ? PanelPlace::Left
+               : way == StickInput(SDL_GAMEPAD_AXIS_LEFTX, true)  ? PanelPlace::Right
+               : way == StickInput(SDL_GAMEPAD_AXIS_LEFTY, false) ? PanelPlace::Up
+               : way == StickInput(SDL_GAMEPAD_AXIS_LEFTY, true)  ? PanelPlace::Down
+                                                                  : PanelPlace::Button;
     }
     // The mouse: a left click on Back (or off the card) leaves, on Keep or Again does what Start or Coin does, on a key
     // sets that one alone; a right click leaves
@@ -428,7 +444,7 @@ private:
     PanelInput m_held; // (pressed last, until let go: a press, not a hold, is taken)
     std::string m_note; // (translated)
     bool m_single = false;    // (a key clicked: only it is asked for)
-    bool m_stickHeld = false; // (the stick pushed, until it is back)
+    StickPushes m_sticks; // (a stick's push, once until it is back)
     // What the mouse can click, as last drawn (in the picture's pixels), and where it is
     enum class HitKind { Back, Keep, Again, Key };
     struct Hit {
@@ -566,9 +582,7 @@ inline bool ButtonSetup::Held(size_t step) const {
         if (!pad) {
             return false;
         }
-        return input.button >= 0 ? SDL_GetGamepadButton(pad, static_cast<SDL_GamepadButton>(input.button))
-               : input.axis >= 0 ? SDL_GetGamepadAxis(pad, static_cast<SDL_GamepadAxis>(input.axis)) >= kPanelTriggerPressed
-                                 : false;
+        return input.button >= 0 ? SDL_GetGamepadButton(pad, static_cast<SDL_GamepadButton>(input.button)) : PadAxisHeld(pad, input.axis);
     }
     int count = 0;
     const bool *keys = SDL_GetKeyboardState(&count);
@@ -588,15 +602,15 @@ inline bool ButtonSetup::LeverHeld(PanelPlace way) const {
     if (!pad) {
         return false;
     }
-    const int x = SDL_GetGamepadAxis(pad, SDL_GAMEPAD_AXIS_LEFTX), y = SDL_GetGamepadAxis(pad, SDL_GAMEPAD_AXIS_LEFTY);
-    constexpr int kStick = 16000;
-    switch (way) {
-    case PanelPlace::Up: return y < -kStick;
-    case PanelPlace::Down: return y > kStick;
-    case PanelPlace::Left: return x < -kStick;
-    case PanelPlace::Right: return x > kStick;
-    default: return false;
+    // (the left stick, but for a way of it given to a step)
+    for (int input = StickInput(SDL_GAMEPAD_AXIS_LEFTX, false); input <= StickInput(SDL_GAMEPAD_AXIS_LEFTY, true); input++) {
+        PanelInput given;
+        given.axis = input;
+        if (LeftStickPlace(input) == way && std::find(m_now.begin(), m_now.end(), given) == m_now.end() && PadAxisHeld(pad, input)) {
+            return true;
+        }
     }
+    return false;
 }
 
 inline void ButtonSetup::Draw(uint32_t *pixels, int width, int height, uint64_t ticks, bool crt, const MenuFont *font) const {

@@ -91,6 +91,56 @@ the picture shown after frame N with run-ahead on is, byte for byte, that of fra
 off. Speed on an Apple silicon Mac, no window, picture not read back, 1920 x 1080 widescreen: 250 frames a
 second off, 100 with 1 frame, 74 with 2. (On the Steam Deck, which does 71 to 95 off, it would not keep up.)
 
+## Online play
+
+Two players, each on their own computer with the game, play each other over the internet with rollback
+(`port/online.h`, `port/netplay.h`: cps2recomp's netplay, by way of naomicomp). The launcher's Online page hosts and
+joins: by a match's code, from the lobby, by an invitation, or at an address. A game offers it when its `game.cfg`
+names its own introduction service (`online_service = <name>`: `https://<name>.tmcleroy.workers.dev`, deployed from
+the game repository's `online/`); with none, nothing about it is shown. Each game has its own service, never another's.
+
+- **Both games start from the beginning** on the host's save memory (sent in the welcome: the unlocks, the options)
+  and the host's settings for what the match shares: the Game, Modes and Cheats pages, the set's length and
+  widescreen (the games' sources lay a fight out wider in it, so both sides follow the host's from the first frame; a
+  joining player whose software video has no widescreen is told so and the host keeps waiting). Training aids,
+  run-ahead and the free camera (it moves the game's own camera) are off. What stays each player's own is a list
+  (`NetShared`): the picture's scaling, shape and shader, the window, full screen and CRT rows, touch controls, the
+  custom soundtrack and the Online page's readout rows, each checked to leave the game's memory alone.
+- **The match's menu**: Esc, F1 or the gamepad's menu button opens a small menu over the match, which goes on for both
+  players while it is open (your own controls are let go): those own rows, Mute and Leave match. Save states, the
+  reset point, pausing, frame steps and the speed keys are off.
+- **Both sides must have the same discs**: the Japanese disc beside the game's adds to it (Pepsiman, the clothes), so
+  the two copies are only the same build when both have it or neither; the host's message says which disc differs.
+- **Rollback**: each side runs its own player's controls at once, with a frame or two of delay, and guesses the
+  other's. When the other's real controls differ, the game goes back to the last frame both knew (a save state
+  kept with the save memory and the frame count, `Port::KeepGame`) and runs the frames again on the right controls:
+  unheard, and with no picture made but the last's (`Renderer::SetSkipPicture`: each line's state is moved on, as the
+  next frames read it, but no line or sprite is drawn and nothing goes to the GPU). A state is kept only on frames
+  run on a guess.
+- **Connecting** as cps2recomp does: the address the internet sees (STUN), a forward asked of the router (UPnP or
+  NAT-PMP), then a relay (TURN) when the routers stop a direct connection.
+- **Both sides stay the same**: a hash of the game's memory and both processors (`Port::GameHash`) is compared every
+  few seconds; a difference ends the match with a message. The Saturn here has no host clock, no threads and no
+  floating point, so a machine's run on one computer is the same on another. A game's feature code must keep nothing
+  outside the game's memory that changes what it writes there: a rollback puts only the memory back (Honey's clothes
+  once kept the picture names it had replaced, and a rollback in arcade mode then split the two games).
+
+Checks:
+- `make check-online [FRAMES=… MOVIE=… BACK=EVERY:BACK]` (`tools/check_online.sh`): a movie run straight and again
+  going back BACK frames every EVERY frames must give the same game every frame. Then with every feature the host
+  shares on (a choice at its last, the Japanese disc given where `disc/jp/` has it), the frames first run with made-up
+  controls, as a wrong guess runs them, and run again with the real ones (`--rollback-test 4:8:1`): every fourth frame
+  the same as straight. Fighters Megamix, 8,000 frames
+  (title, character select, two rounds, attract) going back 4 every 5: the same game, and the picture of each frame
+  shown after a rollback the same byte for byte as the straight run's; Fighting Vipers, 6,000 frames, 5 every 7: the same.
+- Two copies on one computer, `--host PORT --net-service off` and `--join 127.0.0.1:PORT --net-service off` with
+  `--net-fake LAG:JITTER:LOSS` and the same movie (each plays its own player's column) and `--hash-log`: both sides'
+  logs the same. 4,000 frames at 40 ms with 15 ms of jitter and 5% lost, 640 rollbacks: the same, and the same as the
+  movie run alone. Through the service by a match's code: the same.
+
+Cost: a frame run again takes about a third of a frame shown (Fighters Megamix on the GPU: 1.3 ms against 4 ms on an
+Apple silicon Mac), with about 3 ms more for each rollback (the state put back, and the frames kept).
+
 ## For practice: the reset point, pausing, speed
 
 - **The reset point** is a state kept in memory (not a slot's file) to go back to at a press: F2 sets it, F3
@@ -188,6 +238,9 @@ or a folder with it) is found and used with nothing more. `songs.txt`, written a
 discs were found, and what plays for each song; game.cfg's `soundtrack_discs` names the discs on the launcher's
 row, which shows only for a game whose game.cfg says `custom_soundtrack = yes` (one with `Game::songs`). Fighters Megamix takes the Vipers' and Virtua Fighter 2's stage music, full length, from their discs this
 way.
+
+`custom_soundtrack_volume` (**Custom music volume**, a slider on the same page) turns the player's music down from 100% to off as
+the game plays, on top of the volumes in `soundtrack.ini`.
 
 The music goes where the disc's would, into the sound chip's CD audio input (`runtime/music.h`, `Replacement`),
 so the game's volume, fades and effects apply to it. The game sees its own track play as before (its length,

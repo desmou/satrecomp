@@ -196,7 +196,7 @@ void Renderer::EndDrawing() {
     m_drawing = false;
     m_drawings++;
     m_lastCommands.swap(m_commands);
-    if (m_gpu) {
+    if (m_gpu && !m_skipPicture) {
         Vdp1EndDraw();
     } else if (m_check) {
         // The framebuffer drawn here against the reference's
@@ -240,7 +240,10 @@ void Renderer::RenderLine(uint32 y) {
     LayersBeforeLine();
     LayersPrepareLine(y);
     if (m_gpu) {
-        GpuLine(y);
+        // (a frame of a rollback's not shown: the line's state moved on, as above and below, its images not made)
+        if (!m_skipPicture) {
+            GpuLine(y);
+        }
     } else {
         ComposeLine(y);
     }
@@ -494,6 +497,13 @@ void Renderer::EndFrame() {
     }
     if (m_gpu) {
         m_frames++;
+        if (m_skipPicture) {
+            // (a frame of a rollback's that is not shown: nothing to the backend, the next starts afresh)
+            m_frame.events.clear();
+            m_frame.quads.clear();
+            m_frame.vram.clear();
+            return;
+        }
         GpuEndFrame();
         return;
     }

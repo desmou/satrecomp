@@ -16,11 +16,13 @@ endfunction()
 
 embed(font_regular "${REGULAR}" regular)
 embed(font_semibold "${SEMIBOLD}" semibold)
+embed(font_korean "${KOREAN}" korean)
 embed(flags "${FLAGS}" flags)
-file(WRITE "${OUT}" "#include <cstddef>\n#include <cstring>\n#include <string_view>\n\nnamespace {\n${regular}${semibold}${flags}}\n\n"
+file(WRITE "${OUT}" "#include <cstddef>\n#include <cstring>\n#include <string_view>\n\nnamespace {\n${regular}${semibold}${korean}${flags}}\n\n"
 "const char* source_revision() { return \"\"; }\n\n"
 "std::string_view blob(const char* name) {\n"
 "    if (std::strcmp(name, \"font_regular\") == 0) return {reinterpret_cast<const char*>(k_font_regular), k_font_regular_size};\n"
+"    if (std::strcmp(name, \"font_korean\") == 0) return {reinterpret_cast<const char*>(k_font_korean), k_font_korean_size};\n"
 "    if (std::strcmp(name, \"font_semibold\") == 0) return {reinterpret_cast<const char*>(k_font_semibold), k_font_semibold_size};\n"
 "    if (std::strcmp(name, \"flags\") == 0) return {reinterpret_cast<const char*>(k_flags), k_flags_size};\n"
 "    return {};\n"

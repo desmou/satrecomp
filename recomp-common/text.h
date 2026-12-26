@@ -2,7 +2,7 @@
 // Copyright (C) 2026 Tommy McLeroy. Part of recomp-common: https://github.com/tmcleroy/recomp-common
 // Text for what a port draws itself (the in-game menu, a readout over the picture): a 5x7 dot matrix font on
 // a canvas of 32-bit pixels (red in the low byte). UTF-8, with the accented letters of Latin-1 (á, ç, ñ...). No
-// dependencies.
+// dependencies. Hangul uses the 7x7 Galmuri7 syllables (Galmuri-OFL.txt).
 #pragma once
 
 #include <algorithm>
@@ -81,6 +81,19 @@ inline size_t Bytes(const char *s, size_t n, size_t chars) {
         Decode(s + at, n - at, bytes);
     }
     return at;
+}
+
+inline bool Hangul(uint32_t c) {
+    return c >= 0xAC00 && c <= 0xD7A3;
+}
+
+// Width in dots, including the space after each letter.
+inline size_t Dots(const char *s, size_t n, size_t latin) {
+    size_t width = 0;
+    for (size_t at = 0, bytes = 0; at < n; at += bytes) {
+        width += Hangul(Decode(s + at, n - at, bytes)) ? 8 : latin;
+    }
+    return width;
 }
 
 // A character's dots: the 5 columns of its cell (rows 0-7, bit 0 on top) and two rows over it (bit 0 the upper),
@@ -207,7 +220,7 @@ inline const uint8_t *SmallGlyphOf(uint32_t c) {
 }
 
 inline float SmallTextWidth(const char *s, float dot) {
-    return Count(s, strlen(s)) * kSmallCharWidth * dot;
+    return Dots(s, strlen(s), kSmallCharWidth) * dot;
 }
 
 struct Color {
@@ -232,10 +245,30 @@ struct Canvas {
             }
         }
     }
+    void Syllable(float x, float y, float dot, uint32_t code, Color c) const {
+        static constexpr uint64_t rows[] = {
+#include "hangul.inc"
+        };
+        static_assert(sizeof(rows) / sizeof(rows[0]) == 11172);
+        const uint64_t bits = rows[code - 0xAC00];
+        for (int row = 0; row < 7; ++row) {
+            for (int col = 0; col < 7; ++col) {
+                if ((bits >> (55 - 8 * row - col)) & 1) {
+                    Fill(x + col * dot, y + row * dot, dot, dot, c);
+                }
+            }
+        }
+    }
     // The first n bytes of s (UTF-8)
     void Chars(float x, float y, float dot, const char *s, size_t n, Color c) const {
         for (size_t at = 0, bytes = 0; at < n; at += bytes, x += kCharWidth * dot) {
-            const Glyph glyph = GlyphOf(Decode(s + at, n - at, bytes));
+            const uint32_t code = Decode(s + at, n - at, bytes);
+            if (Hangul(code)) {
+                Syllable(x, y, dot, code, c);
+                x += (8 - kCharWidth) * dot;
+                continue;
+            }
+            const Glyph glyph = GlyphOf(code);
             for (int col = 0; col < 5; col++) {
                 for (int row = 0; row < 8; row++) {
                     if (glyph.columns[col] & (1 << row)) {
@@ -254,7 +287,13 @@ struct Canvas {
     void SmallText(float x, float y, float dot, Color c, const char *s) const {
         const size_t n = strlen(s);
         for (size_t at = 0, bytes = 0; at < n; at += bytes, x += kSmallCharWidth * dot) {
-            const uint8_t *glyph = SmallGlyphOf(Decode(s + at, n - at, bytes));
+            const uint32_t code = Decode(s + at, n - at, bytes);
+            if (Hangul(code)) {
+                Syllable(x, y - dot, dot, code, c);
+                x += (8 - kSmallCharWidth) * dot;
+                continue;
+            }
+            const uint8_t *glyph = SmallGlyphOf(code);
             for (int row = 0; row < 5; row++) {
                 for (int col = 0; col < 3; col++) {
                     if (glyph[row] & (4 >> col)) {
@@ -268,10 +307,18 @@ struct Canvas {
     int Text(float x, float y, float dot, float maxWidth, Color c, const char *s) const;
 };
 
-// The bytes of the next line of s, of at most perLine characters, broken at a space; and where the line after begins
+// The bytes of the next line of s, of at most perLine dots, broken at a space; and where the line after begins
 inline size_t NextLine(const char *s, size_t perLine, size_t &next) {
     const size_t length = strlen(s);
-    size_t n = Bytes(s, length, perLine);
+    size_t n = 0, width = 0;
+    while (n < length) {
+        size_t bytes = 0;
+        width += Hangul(Decode(s + n, length - n, bytes)) ? 8 : kCharWidth;
+        if (n && width > perLine) {
+            break;
+        }
+        n += bytes;
+    }
     if (n < length) {
         size_t cut = n;
         while (cut > 0 && s[cut] != ' ') {
@@ -289,7 +336,7 @@ inline size_t NextLine(const char *s, size_t perLine, size_t &next) {
 }
 
 inline size_t PerLine(const char *s, float dot, float maxWidth) {
-    const size_t perLine = maxWidth > 0 ? static_cast<size_t>(maxWidth / (kCharWidth * dot)) : Count(s, strlen(s));
+    const size_t perLine = maxWidth > 0 ? static_cast<size_t>(maxWidth / dot) : Dots(s, strlen(s), kCharWidth);
     return std::max<size_t>(perLine, 1);
 }
 
@@ -307,7 +354,7 @@ inline int Canvas::Text(float x, float y, float dot, float maxWidth, Color c, co
 }
 
 inline float TextWidth(const char *s, float dot) {
-    return Count(s, strlen(s)) * kCharWidth * dot;
+    return Dots(s, strlen(s), kCharWidth) * dot;
 }
 
 // The lines Canvas::Text would draw the text in

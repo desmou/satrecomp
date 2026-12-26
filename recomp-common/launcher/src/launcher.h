@@ -18,6 +18,7 @@
 #include <vector>
 
 #include "bindings.h"
+#include "pad_setup.h"
 #include "settings.h"
 
 namespace launcher {
@@ -83,6 +84,16 @@ struct FolderChoice {
     const char *title;
     const char *detail;   // what it is for (shown while none is chosen)
     const char *argument; // "--soundtrack"
+    // Optional: a button that makes the folder from a file of the player's (a soundtrack from the game's CD, say). It
+    // asks for the file (`make_filter`), then starts the game unseen as Play does with `make_argument FILE FOLDER` after
+    // its arguments, FOLDER being `make_folder` in the game's folder; the row shows each line the game writes as it
+    // works, and once it ends with 0 the folder is the row's choice (else the row says its last line: why not). Its
+    // output is kept in the game's logs/make.log. Not on Android. nullptr: no button.
+    const char *make_button = nullptr;   // "From a Neo Geo CD…"
+    const char *make_argument = nullptr; // "--soundtrack-from-disc"
+    const char *make_folder = nullptr;   // "Neo Geo CD soundtrack"
+    SDL_DialogFileFilter make_filter = {"File", "*"};
+    const char *make_detail = nullptr;   // what it makes it from (the row's words while no folder is chosen, after `detail`)
 };
 
 // Online play: two players, each on their own machine, one hosting and the other joining it. The game page gets an
@@ -234,6 +245,11 @@ struct Description {
     const char *board_category = nullptr;
     // ... and these features, by name, on the Controllers page ("keyboard_only")
     std::vector<const char *> controller_features;
+    // The Controllers page's "Set up buttons" asks for these buttons, by these names, right after the directions: the
+    // hardware's own (a Neo Geo's A B C D), each with the gamepad button the port's usual layout gives it ({"x", "A"}
+    // when A is on West), so a stick's unlabelled buttons are set up as the board names them. The steps not named here
+    // follow by their usual names (South button...). Keys: pad_setup.h's kPadSteps'. Empty: the usual order and names.
+    std::vector<recomp::PadStep> pad_setup_buttons;
 
     // Where the original ran, as the Features page says it: "in the arcade", "on the console"
     const char *original = "";
@@ -242,6 +258,10 @@ struct Description {
     const char *file_heading = "GAME FILE";   // over its card
     const char *file_intro = "";              // the Game page's first lines
     const char *file_empty = "";              // in the card while none is chosen
+    // Optional descriptions assembled from names and paths. Resolve them when shown, after any language change.
+    std::function<std::string()> file_intro_text, file_empty_text;
+    std::string fileIntro() const { return file_intro_text ? file_intro_text() : file_intro; }
+    std::string fileEmpty() const { return file_empty_text ? file_empty_text() : file_empty; }
     const char *file_not_set_up = "";         // what --play says when none is chosen
     SDL_DialogFileFilter file_filter = {"Game file", "*"};
     const char *file_key = "file";            // its key in launcher.ini, under [game]
@@ -323,7 +343,8 @@ const Description &describe();
 struct CollectionGame {
     const char *id;          // short name: --play ID, --page ID, and its sections of the launcher.ini
     const char *name;        // as the player reads it; its folder too, unless `folder` says (as LAUNCHER_GAME_NAME is a port's)
-    const char *exe;         // its program, beside the launcher (as LAUNCHER_GAME_EXE)
+    const char *exe;         // its program, beside the launcher (as LAUNCHER_GAME_EXE); two games may share one, started
+                             // differently: one with no file of its own is given the other's, if its check takes it
     const char *home_env;    // a variable naming a folder to use instead of its own, for tests (LAUNCHER_HOME_ENV)
     Description description; // what a launcher of its own is told (its pages, if any, are not shown)
     // The series it is one of, as the player reads it ("Street Fighter Alpha"), or nullptr. Two or more games of a series
@@ -335,6 +356,9 @@ struct CollectionGame {
     const char *folder = nullptr;
     // When it came out, as "YYYY-MM-DD" (or "YYYY-MM", "YYYY"), for sorting the games by it; nullptr: not known (last)
     const char *released = nullptr;
+    // When it was added to the collection, as "YYYY-MM-DD" (the day its game first went into the port's main branch),
+    // for sorting the games by it ("Date added": the newest first); nullptr: not known (last)
+    const char *added = nullptr;
     // The hardware it ran on, as the player reads it ("CV1000"), or nullptr. When the games name two or more, the
     // Games page has a choice of which to list (all, or one of them), and the sidebar follows it.
     const char *hardware = nullptr;
@@ -359,6 +383,10 @@ struct CollectionGame {
     // is downloaded for it. Several, apart by "||", are each downloaded, for the player to choose from in the game's pane
     // (the first is shown until they do). A mod or a version shows its game's cover.
     const char *cover_name = nullptr;
+    // How its monitor stood, as the player reads it: "Tate" (turned on its side, taller than wide) or "Yoko" (as a TV
+    // stands), or nullptr: not said. When the games name both, the Games page and the Library's Filter & Sort have a
+    // choice of which to list, as for the hardware. (Last, as genre: `c.games.back().orientation = "Tate"`.)
+    const char *orientation = nullptr;
 };
 
 // A choice of a multi-game mode's: a row of its card on the Multi game page, kept in launcher.ini under
@@ -431,8 +459,8 @@ struct Collection {
     // has Pictures, Last screen or Title screen, and with Title screen a game's tile shows it where it is there (whole,
     // its pixels' shape from the side-art.txt beside it). nullptr: no such choice.
     const char *title_picture = nullptr;
-    // The Pictures choice when launcher.ini has no [games] pictures key at all ("cover", "title"); a player who chose
-    // Last screen has the key set to empty and keeps it. nullptr: Last screen, as always.
+    // The Pictures choice when launcher.ini has no [games] pictures key at all ("cover", "title", ""); a player who
+    // chose another option has the key saved and keeps it. nullptr: "cover".
     const char *default_pictures = nullptr;
     // Covers (covers.h): where the games' covers are downloaded from for the player, a game's CollectionGame::cover_name
     // and ".png" after it ("https://raw.githubusercontent.com/libretro-thumbnails/MAME/master/Named_Boxarts/"), and what
@@ -481,6 +509,12 @@ struct Collection {
     // The program prints "export: FRAME/FRAMES" lines as it goes, for the button to show how far it is, and leaves no
     // file unless the video was all made. nullptr: no such button.
     const char *export_argument = nullptr; // "--export-video"
+    // The argument that starts a game's program unseen and unheard in its attract show, its frames sent down its output
+    // (preview_frames.h): Big Picture's live picture of the game chosen. nullptr: Big Picture shows still pictures.
+    const char *preview_argument = nullptr; // "--preview"
+    // ... and the one that runs it the same way as fast as the machine goes: the Tools tab's Videos for Big Picture, a
+    // few seconds of each game's show kept to play at once (clips.h). nullptr: no such row.
+    const char *clip_argument = nullptr; // "--preview-video"
     const char *replays_hint = "";
     // The category of the features the Online page shows too, as the Features page does (what a match shows: the
     // ping...), or nullptr

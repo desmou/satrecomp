@@ -133,6 +133,12 @@ struct Game {
     // Not to run ahead now (the port's run-ahead): a moment whose workings a save state does not wholly
     // hold, so that frames run and taken back would change it. Not given: run-ahead whenever it is on.
     bool (*noRunAhead)() = nullptr;
+    // Online sets (port/first_to.h: first to 3, 5 or 10 matches), read as each frame ends: the match's result, -1 no
+    // fight between the two sides now (the attract show, a menu, the select), 0 a match being fought, 1 or 2 the side
+    // (player 1's, player 2's) that has won the match, 3 a draw; and whether both sides are played by people (not the
+    // computer). Not given: online play has Casual only, with no score
+    int (*matchResult)() = nullptr;
+    bool (*versus)() = nullptr;
     // The game's free camera is on now and takes the look keys (Look): O is then its key, not the frame step's.
     // Not given: never.
     bool (*lookOn)() = nullptr;
@@ -156,6 +162,8 @@ void SetFeatureValue(const char *name, int value);
 // What the player has chosen for a feature, whether it works now or not (the menu shows this; FeatureValue
 // gives 0 for a training aid outside a training session)
 int FeatureSetting(const char *name);
+// For this run only, settings.ini left as it is (an online match's: the host's choices, training off: port/netplay.h)
+void SetFeatureForNow(const char *name, int value);
 // Every feature back as the launcher's default preset (Enhanced) has it, and settings.ini so (the menu's Reset all
 // options)
 void ResetFeatures();

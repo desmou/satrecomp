@@ -163,6 +163,7 @@ namespace {
         void(GL_CALL *UseProgram)(GLuint);
         GLint(GL_CALL *GetUniformLocation)(GLuint, const char *);
         void(GL_CALL *Uniform1i)(GLint, GLint);
+        void(GL_CALL *Uniform4f)(GLint, float, float, float, float);
         void(GL_CALL *GenVertexArrays)(GLsizei, GLuint *);
         void(GL_CALL *DeleteVertexArrays)(GLsizei, const GLuint *);
         void(GL_CALL *BindVertexArray)(GLuint);
@@ -204,6 +205,7 @@ namespace {
             take(UseProgram, "glUseProgram");
             take(GetUniformLocation, "glGetUniformLocation");
             take(Uniform1i, "glUniform1i");
+            take(Uniform4f, "glUniform4f");
             take(GenVertexArrays, "glGenVertexArrays");
             take(DeleteVertexArrays, "glDeleteVertexArrays");
             take(BindVertexArray, "glBindVertexArray");
@@ -328,6 +330,10 @@ void Shading::Close() {
         if (m_chain) {
             TheLibrary(error)->chain_free(Chain(m_chain));
         }
+        if (m_copyProgram) {
+            gl.DeleteProgram(m_copyProgram);
+            gl.DeleteVertexArrays(1, &m_copyArray);
+        }
         if (m_overlayProgram) {
             gl.DeleteProgram(m_overlayProgram);
             gl.DeleteVertexArrays(1, &m_overlayArray);
@@ -350,6 +356,7 @@ void Shading::Close() {
     m_preset.clear();
     m_picture = m_drawn = m_readout = m_pictureFrame = m_drawnFrame = m_readoutFrame = 0;
     m_overlay = m_overlayProgram = m_overlayArray = 0;
+    m_copyProgram = m_copyArray = 0;
     m_overlayWidth = m_overlayHeight = 0;
     m_width = m_height = m_drawnWidth = m_drawnHeight = 0;
 }
@@ -458,10 +465,9 @@ void Shading::Show(const uint32_t *pixels, int width, int height, const SDL_FRec
         gl.Disable(GL_SCISSOR_TEST);
         gl.BindFramebuffer(GL_DRAW_FRAMEBUFFER, 0);
         if (failed.empty()) {
-            gl.BindFramebuffer(GL_READ_FRAMEBUFFER, m_drawnFrame);
             // (librashader's picture has its first row at the texture's start too, as it was given it)
             if (!zoomed) {
-                gl.BlitFramebuffer(0, 0, drawnWidth, drawnHeight, left, top, right, foot, GL_COLOR_BUFFER_BIT, GL_NEAREST);
+                Copy(m_drawn, drawnWidth, drawnHeight, 0, 0, drawnWidth, drawnHeight, left, top, right, foot, false);
             } else {
                 // Of what the preset drew, the part `view` (only what is on the picture: past its edges is black),
                 // enlarged to fill `where`
@@ -471,29 +477,27 @@ void Shading::Show(const uint32_t *pixels, int width, int height, const SDL_FRec
                 if (x1 > x0 && y1 > y0) {
                     const float acrossFrom = static_cast<float>(drawnWidth) / width, downFrom = static_cast<float>(drawnHeight) / height;
                     const float across = where.w / view.w, down = where.h / view.h;
-                    gl.BlitFramebuffer(static_cast<int>(std::lround(x0 * acrossFrom)), static_cast<int>(std::lround(y0 * downFrom)),
+                    Copy(m_drawn, drawnWidth, drawnHeight, static_cast<int>(std::lround(x0 * acrossFrom)), static_cast<int>(std::lround(y0 * downFrom)),
                                        static_cast<int>(std::lround(x1 * acrossFrom)), static_cast<int>(std::lround(y1 * downFrom)),
                                        static_cast<int>(std::lround(where.x + (x0 - view.x) * across)),
                                        windowHeight - static_cast<int>(std::lround(where.y + (y0 - view.y) * down)),
                                        static_cast<int>(std::lround(where.x + (x1 - view.x) * across)),
-                                       windowHeight - static_cast<int>(std::lround(where.y + (y1 - view.y) * down)), GL_COLOR_BUFFER_BIT, GL_LINEAR);
+                                       windowHeight - static_cast<int>(std::lround(where.y + (y1 - view.y) * down)), true);
                 }
                 // (the readout's panels where they are and at their size, not through the preset)
-                gl.BindFramebuffer(GL_READ_FRAMEBUFFER, m_readoutFrame);
                 const float across = where.w / width, down = where.h / height;
                 for (const SDL_Rect &keep : zoomed->keep) {
-                    gl.BlitFramebuffer(keep.x, keep.y, keep.x + keep.w, keep.y + keep.h, static_cast<int>(std::lround(where.x + keep.x * across)),
+                    Copy(m_readout, width, height, keep.x, keep.y, keep.x + keep.w, keep.y + keep.h, static_cast<int>(std::lround(where.x + keep.x * across)),
                                        windowHeight - static_cast<int>(std::lround(where.y + keep.y * down)),
                                        static_cast<int>(std::lround(where.x + (keep.x + keep.w) * across)),
-                                       windowHeight - static_cast<int>(std::lround(where.y + (keep.y + keep.h) * down)), GL_COLOR_BUFFER_BIT, GL_NEAREST);
+                                       windowHeight - static_cast<int>(std::lround(where.y + (keep.y + keep.h) * down)), false);
                 }
             }
         } else if (m_frame == 1) {
             fprintf(stderr, "shader: %s\n", failed.c_str());
         }
     } else {
-        gl.BindFramebuffer(GL_READ_FRAMEBUFFER, m_pictureFrame);
-        gl.BlitFramebuffer(0, 0, width, height, left, top, right, foot, GL_COLOR_BUFFER_BIT, GL_LINEAR);
+        Copy(m_picture, width, height, 0, 0, width, height, left, top, right, foot, true);
     }
     gl.BindFramebuffer(GL_READ_FRAMEBUFFER, 0);
     DrawOverlay(windowWidth, windowHeight);
@@ -610,6 +614,78 @@ bool Shading::ReadBack(std::vector<uint32_t> &pixels, int &width, int &height) {
     width = m_lastWidth;
     height = m_lastHeight;
     return !m_last.empty();
+}
+
+// What glBlitFramebuffer did, drawn: of `texture` (w x h, its first row at its start), the part (sx0, sy0) to (sx1, sy1)
+// into the window's rectangle (dx0, dy0) to (dx1, dy1), counted from the window's foot, a corner to its corner (so the
+// rows are turned over as the blit turned them); nearest or blended between the four nearest texels (`linear`), as the
+// blit's filter; not blended with what is there. Never a blit to the window: one the graphics driver gives samples of its
+// own (an antialiasing override in the NVIDIA control panel) takes no blit of another size (GL_INVALID_OPERATION), and
+// the window stayed black. Texels are read whole, so no texture's own filtering is changed
+void Shading::Copy(uint32_t texture, int w, int h, float sx0, float sy0, float sx1, float sy1, float dx0, float dy0, float dx1, float dy1, bool linear) {
+    if (!m_copyProgram) {
+#ifdef __ANDROID__
+        const char *version = "#version 300 es\nprecision highp float;\nprecision highp int;\n";
+#else
+        const char *version = "#version 330 core\n";
+#endif
+        const char *vertex = "void main() {\n"
+                             "    vec2 at = vec2(float((gl_VertexID << 1) & 2), float(gl_VertexID & 2));\n"
+                             "    gl_Position = vec4(at * 2.0 - 1.0, 0.0, 1.0);\n"
+                             "}\n";
+        const char *fragment = "uniform sampler2D picture;\nuniform vec4 from;\nuniform vec4 to;\nuniform int linear;\nout vec4 colour;\n"
+                               "vec4 at(ivec2 p, ivec2 size) { return texelFetch(picture, clamp(p, ivec2(0), size - 1), 0); }\n"
+                               "void main() {\n"
+                               "    ivec2 size = textureSize(picture, 0);\n"
+                               "    vec2 f = (gl_FragCoord.xy - to.xy) / (to.zw - to.xy);\n"
+                               "    vec2 p = mix(from.xy, from.zw, f);\n"
+                               "    if (linear == 0) { colour = at(ivec2(floor(p)), size); return; }\n"
+                               "    p -= 0.5;\n"
+                               "    ivec2 i = ivec2(floor(p));\n"
+                               "    vec2 t = p - floor(p);\n"
+                               "    colour = mix(mix(at(i, size), at(i + ivec2(1, 0), size), t.x),\n"
+                               "                 mix(at(i + ivec2(0, 1), size), at(i + ivec2(1, 1), size), t.x), t.y);\n"
+                               "}\n";
+        auto compile = [&](GLenum kind, const char *body) {
+            const GLuint shader = gl.CreateShader(kind);
+            const char *parts[] = {version, body};
+            gl.ShaderSource(shader, 2, parts, nullptr);
+            gl.CompileShader(shader);
+            return shader;
+        };
+        const GLuint v = compile(GL_VERTEX_SHADER, vertex), f = compile(GL_FRAGMENT_SHADER, fragment);
+        m_copyProgram = gl.CreateProgram();
+        gl.AttachShader(m_copyProgram, v);
+        gl.AttachShader(m_copyProgram, f);
+        gl.LinkProgram(m_copyProgram);
+        gl.DeleteShader(v);
+        gl.DeleteShader(f);
+        gl.GenVertexArrays(1, &m_copyArray);
+    }
+    (void)w;
+    (void)h;
+    const int x0 = static_cast<int>(std::lround(std::min(dx0, dx1))), x1 = static_cast<int>(std::lround(std::max(dx0, dx1)));
+    const int y0 = static_cast<int>(std::lround(std::min(dy0, dy1))), y1 = static_cast<int>(std::lround(std::max(dy0, dy1)));
+    if (x1 <= x0 || y1 <= y0) {
+        return;
+    }
+    gl.BindFramebuffer(GL_FRAMEBUFFER, 0);
+    gl.Viewport(x0, y0, x1 - x0, y1 - y0);
+    gl.Disable(GL_BLEND);
+    gl.UseProgram(m_copyProgram);
+    gl.BindVertexArray(m_copyArray);
+    gl.ActiveTexture(GL_TEXTURE0);
+    gl.BindTexture(GL_TEXTURE_2D, texture);
+    gl.Uniform1i(gl.GetUniformLocation(m_copyProgram, "picture"), 0);
+    // (nothing enlarged or made smaller: each texel whole, as a blit's blending then gives too)
+    const bool same = std::fabs(std::fabs(sx1 - sx0) - (x1 - x0)) < 0.01f && std::fabs(std::fabs(sy1 - sy0) - (y1 - y0)) < 0.01f;
+    gl.Uniform1i(gl.GetUniformLocation(m_copyProgram, "linear"), linear && !same ? 1 : 0);
+    gl.Uniform4f(gl.GetUniformLocation(m_copyProgram, "from"), sx0, sy0, sx1, sy1);
+    gl.Uniform4f(gl.GetUniformLocation(m_copyProgram, "to"), std::round(dx0), std::round(dy0), std::round(dx1), std::round(dy1));
+    gl.DrawArrays(GL_TRIANGLES, 0, 3);
+    gl.BindTexture(GL_TEXTURE_2D, 0);
+    gl.BindVertexArray(0);
+    gl.UseProgram(0);
 }
 
 } // namespace port

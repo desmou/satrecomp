@@ -2,6 +2,7 @@
 // Copyright (C) 2026 Tommy McLeroy. Part of recomp-common: https://github.com/tmcleroy/recomp-common
 // The in-game menu (menu.h).
 #include "menu.h"
+#include "menu_buttons.h"
 #include "menu_look.h"
 
 #include "i18n.h"
@@ -20,7 +21,7 @@ using namespace text;
 
 namespace {
     // (after MenuRow's kinds, which the first page's rows keep)
-    enum { kRowSave, kRowLoad, kRowSlot, kRowSpeed, kRowAction, kRowQuit, kRowResume, kRowCommand, kRowPage, kRowFeature, kRowBack, kRowMute, kRowFavourites, kRowReset, kRowResetOptions, kRowNo, kRowYes, kRowRestart, kRowShutdown };
+    enum { kRowSave, kRowLoad, kRowSlot, kRowSpeed, kRowAction, kRowQuit, kRowResume, kRowCommand, kRowPage, kRowFeature, kRowBack, kRowMute, kRowFavourites, kRowReset, kRowResetOptions, kRowResetPage, kRowNo, kRowYes, kRowRestart, kRowShutdown };
     constexpr unsigned kArrows = kMenuUp | kMenuDown | kMenuLeft | kMenuRight;
     enum { kValuePlain, kValueDim, kValueOn }; // (how a row's value is shown: Menu::Describe)
 } // namespace
@@ -69,6 +70,14 @@ bool Menu::Favourites(size_t feature) const {
 
 void Menu::Configure(MenuConfig config) {
     m_config = std::move(config);
+    // (the right face button confirms, as the player chose on the launcher's Controllers page: the hint line's names
+    // of the two swapped, "Enter or A" and "Backspace or B" becoming "Enter or B" and "Backspace or A")
+    if (MenuConfirmEastFromEnvironment() && !m_config.confirmName.empty() && !m_config.backName.empty() &&
+        m_config.confirmName.back() == 'A' && m_config.backName.back() == 'B') {
+        m_config.confirmName.back() = 'B';
+        m_config.backName.back() = 'A';
+    }
+    m_slotInfo.clear();
     m_speed = std::clamp(m_speed < 0 ? m_config.normalSpeed : m_speed, 0, std::max(static_cast<int>(m_config.speeds.size()) - 1, 0));
     m_slot = std::min(m_slot, SlotCount());
     if (m_open) {
@@ -142,20 +151,65 @@ void Menu::Enter(const std::string &page) {
 
 // A page's rows: its own Speed and Mute rows, its commands, the pages under it and its features (tabbed: the pages under
 // it last, but for those that are a tab's own)
+bool Menu::FeatureUnderPage(size_t feature, const std::string &page) const {
+    if (feature >= m_config.features.size()) {
+        return false;
+    }
+    std::string cat = m_config.features[feature].category;
+    for (int depth = 0; depth < 8 && !cat.empty(); depth++) {
+        if (cat == page) {
+            return true;
+        }
+        cat = Parent(cat);
+    }
+    return false;
+}
+
+bool Menu::PageHasFeatures(const std::string &page) const {
+    for (size_t i = 0; i < m_config.features.size(); i++) {
+        if (FeatureUnderPage(i, page)) {
+            return true;
+        }
+    }
+    return false;
+}
+
+int Menu::PageChanges(const std::string &page) const {
+    int changes = 0;
+    for (size_t i = 0; i < m_config.features.size(); i++) {
+        if (FeatureUnderPage(i, page) && Changed(i)) {
+            changes++;
+        }
+    }
+    return changes;
+}
+
 void Menu::PageRows(const std::string &name, bool tabbed) {
+    const auto commandRows = [&] {
+        for (size_t i = 0; i < m_config.commands.size(); i++) {
+            if (name == m_config.commands[i].category) {
+                m_rows.push_back({kRowCommand, i, ""});
+            }
+        }
+    };
+    const bool commandsFirst = std::any_of(m_config.pages.begin(), m_config.pages.end(),
+                                           [&name](const MenuPage &page) { return page.name == name && page.commandsFirst; });
+    if (commandsFirst) {
+        commandRows();
+    }
     for (const MenuPage &page : m_config.pages) {
         for (const MenuRow::Kind kind : page.name == name ? page.rows : std::vector<MenuRow::Kind>()) {
             if (kind == MenuRow::Speed && !m_config.speeds.empty()) {
                 m_rows.push_back({kRowSpeed, 0, ""});
             } else if (kind == MenuRow::Mute && m_config.muted && m_config.setMuted) {
                 m_rows.push_back({kRowMute, 0, ""});
+            } else if (kind == MenuRow::ResetPage && m_config.setValue && PageHasFeatures(name)) {
+                m_rows.push_back({kRowResetPage, 0, name});
             }
         }
     }
-    for (size_t i = 0; i < m_config.commands.size(); i++) {
-        if (name == m_config.commands[i].category) {
-            m_rows.push_back({kRowCommand, i, ""});
-        }
+    if (!commandsFirst) {
+        commandRows();
     }
     const auto pages = [&] {
         for (const MenuPage &under : m_config.pages) {
@@ -239,6 +293,11 @@ void Menu::Fill() {
                 case MenuRow::Resume: add({kRowResume, index, ""}); break;
                 case MenuRow::Reset: add({kRowReset, index, ""}); break;
                 case MenuRow::ResetOptions: add({kRowResetOptions, index, ""}); break;
+            case MenuRow::ResetPage:
+                if (m_config.setValue && PageHasFeatures(row.title)) {
+                    add({kRowResetPage, index, row.title});
+                }
+                break;
                 case MenuRow::Restart:
                     if (PowerFile()) {
                         add({kRowRestart, index, ""});
@@ -319,6 +378,9 @@ std::string Menu::Step(size_t feature, int direction) {
         const int choices = static_cast<int>(f.choices.size());
         const int now = std::clamp(value, 0, choices - 1);
         to = now;
+        if (f.slider) { // (a slider: Left to the later choices, Right back to the first, no further than the ends)
+            to = std::clamp(now + (direction < 0 ? 1 : -1), 0, choices - 1);
+        } else
         do { // (around, to the next one offered)
             to = ((to + (direction < 0 ? -1 : 1)) % choices + choices) % choices;
         } while (to != now && to != 0 && m_config.offered && !m_config.offered(feature, to));
@@ -330,7 +392,32 @@ std::string Menu::Step(size_t feature, int direction) {
     return std::string(Tr(f.title)) + ": " + said;
 }
 
+const MenuSlotInfo &Menu::SlotInfo(int slot) const {
+    auto found = m_slotInfo.find(slot);
+    if (found == m_slotInfo.end()) {
+        found = m_slotInfo.emplace(slot, m_config.slotInfo ? m_config.slotInfo(slot) : MenuSlotInfo{}).first;
+    }
+    return found->second;
+}
+
+std::string Menu::SlotLine(int slot) const {
+    const std::string head = i18n::TrFormat("Slot {}", {std::to_string(slot)});
+    if (!m_config.slotInfo) {
+        return head;
+    }
+    const MenuSlotInfo &info = SlotInfo(slot);
+    if (!info.used) {
+        return head + ": " + Tr("empty");
+    }
+    std::string said = info.where;
+    if (!info.when.empty()) {
+        said += (said.empty() ? "" : ", ") + info.when;
+    }
+    return said.empty() ? head : head + ": " + said;
+}
+
 void Menu::Open() {
+    m_slotInfo.clear(); // (asked again: a state may have been saved with a key since)
     m_note.clear();
     m_listen = -1;
     m_slotEdit = false;
@@ -431,7 +518,11 @@ Menu::Chosen Menu::RowButtons(unsigned pressed) {
             const int now = std::clamp(value, 0, choices - 1);
             auto offered = [&](int choice) { return choice == 0 || choice == now || !m_config.offered || m_config.offered(row.index, choice); };
             int to = now;
-            if (press) {
+            if (feature.slider) {
+                // (a slider: Right toward its right end, the first choice, Left toward the last; stopping at the ends, and
+                // Confirm leaves it as it is)
+                to = press ? now : std::clamp(now - step, 0, choices - 1);
+            } else if (press) {
                 // (around, to the next one offered: off at the latest)
                 do {
                     to = (to + 1) % choices;
@@ -485,6 +576,21 @@ Menu::Chosen Menu::RowButtons(unsigned pressed) {
         m_confirmFrom = m_selected;
         m_selected = 0; // (No)
         Fill();
+        break;
+    case kRowResetPage:
+        if (m_config.setValue) {
+            for (size_t i = 0; i < m_config.features.size(); i++) {
+                if (FeatureUnderPage(i, row.page)) {
+                    m_config.setValue(i, FeatureDefault(i));
+                }
+            }
+        }
+        if (const MenuPage *p = PageOf(row.page)) {
+            if (std::find(p->rows.begin(), p->rows.end(), MenuRow::Speed) != p->rows.end()) {
+                SetSpeed(m_config.normalSpeed);
+            }
+        }
+        m_note = Tr("Reset to defaults.");
         break;
     case kRowNo: EndConfirm(); break;
     case kRowYes:
@@ -571,6 +677,16 @@ void Menu::Describe(const Row &row, std::string &title, std::string &value, int 
         rowDescription = Tr(m_first[row.index].description.empty() ? "Puts every option back as it first was, and the speed to full."
                                                                     : m_first[row.index].description.c_str());
         break;
+    case kRowResetPage: {
+        title = Tr("Reset all");
+        const int changes = PageChanges(row.page);
+        if (changes > 0) {
+            value = i18n::TrFormat("{} changed", {std::to_string(changes)});
+            valueColor = kValueOn;
+        }
+        rowDescription = Tr("Puts every option on this page back to its default.");
+        break;
+    }
     case kRowNo:
         title = Tr("No");
         rowDescription = Tr("Keeps every option as it is.");
@@ -666,6 +782,10 @@ void Menu::Describe(const Row &row, std::string &title, std::string &value, int 
         break;
     }
     default: break;
+    }
+    if ((row.kind == kRowSave || row.kind == kRowLoad || row.kind == kRowSlot) && m_config.slotInfo) {
+        // (what the slot holds, first: a player knows it without loading it)
+        rowDescription = SlotLine(m_slot) + ". " + rowDescription;
     }
 }
 
@@ -971,6 +1091,11 @@ void Menu::FillTabbed() {
             case MenuRow::Quit: add({kRowQuit, index, ""}); break;
             case MenuRow::Reset: add({kRowReset, index, ""}); break;
             case MenuRow::ResetOptions: add({kRowResetOptions, index, ""}); break;
+            case MenuRow::ResetPage:
+                if (m_config.setValue && PageHasFeatures(row.title)) {
+                    add({kRowResetPage, index, row.title});
+                }
+                break;
             case MenuRow::Restart: add({kRowRestart, index, ""}); break;
             case MenuRow::Shutdown: add({kRowShutdown, index, ""}); break;
             case MenuRow::Page: add({kRowPage, index, row.title}); break;
@@ -1026,12 +1151,12 @@ void Menu::ShowTab(int tab) {
 namespace {
     // An icon drawn at size x size, each pixel the average of those of the icon's it covers (a big icon drawn small
     // stays smooth), over what is there by its alpha
-    void DrawIcon(const Canvas &canvas, const MenuIcon &icon, float x, float y, float size) {
-        // (inside size x size, its own shape kept, in the middle)
-        const float scale = size / std::max(icon.width, icon.height);
+    // (a picture inside boxW x boxH, its own shape kept, in the middle; the icon's way of drawing, for a slot's picture too)
+    void DrawPicture(const Canvas &canvas, const MenuIcon &icon, float x, float y, float boxW, float boxH) {
+        const float scale = std::min(boxW / icon.width, boxH / icon.height);
         const int nw = std::max(1, static_cast<int>(std::round(icon.width * scale))), nh = std::max(1, static_cast<int>(std::round(icon.height * scale)));
-        x += std::round((size - nw) / 2);
-        y += std::round((size - nh) / 2);
+        x += std::round((boxW - nw) / 2);
+        y += std::round((boxH - nh) / 2);
         for (int py = 0; py < nh; py++) {
             const int ty = static_cast<int>(y) + py;
             if (ty < 0 || ty >= canvas.height) {
@@ -1068,6 +1193,9 @@ namespace {
                 under = 0xFF000000u | (ub << 16) | (ug << 8) | ur;
             }
         }
+    }
+    void DrawIcon(const Canvas &canvas, const MenuIcon &icon, float x, float y, float size) {
+        DrawPicture(canvas, icon, x, y, size, size);
     }
 } // namespace
 
@@ -1213,7 +1341,7 @@ Menu::Chosen Menu::ButtonsTabbed(unsigned pressed) {
 }
 
 namespace {
-    enum { kHitBar, kHitTab, kHitTabPrev, kHitTabNext, kHitRow, kHitPrev, kHitNext, kHitChoice, kHitList, kHitSlotPrev, kHitSlotNext };
+    enum { kHitBar, kHitTab, kHitTabPrev, kHitTabNext, kHitRow, kHitPrev, kHitNext, kHitChoice, kHitList, kHitSlotPrev, kHitSlotNext, kHitSlider };
 } // namespace
 
 Menu::Chosen Menu::MouseTabbed(MenuMouse what, float x, float y) {
@@ -1295,6 +1423,26 @@ Menu::Chosen Menu::MouseTabbed(MenuMouse what, float x, float y) {
         }
         m_note.clear();
         return over->what == kHitRow ? RowButtons(kMenuConfirm) : RowButtons(over->what == kHitPrev ? kMenuLeft : kMenuRight);
+    case kHitSlider: {
+        // A slider's track: the row chosen, and a click puts the knob there (its right end the first choice)
+        if (over->index >= static_cast<int>(m_rows.size())) {
+            return {};
+        }
+        m_zone = kZoneRows;
+        m_selected = over->index;
+        const Row &row = m_rows[static_cast<size_t>(m_selected)];
+        if (!click || row.kind != kRowFeature || !m_config.setValue) {
+            return {};
+        }
+        m_note.clear();
+        const int last = static_cast<int>(m_config.features[row.index].choices.size()) - 1;
+        if (last < 0) {
+            return {};
+        }
+        const float along = over->w > 0 ? std::clamp((x - over->x) / over->w, 0.0f, 1.0f) : 1.0f;
+        m_config.setValue(row.index, std::clamp(static_cast<int>(std::lround((1.0f - along) * static_cast<float>(last))), 0, last));
+        return {};
+    }
     case kHitChoice: {
         if (!click || m_rows.empty()) {
             return {};
@@ -1603,6 +1751,7 @@ void Menu::DrawTabbed(uint32_t *pixels, int width, int height) const {
     const float listX = px + (crt ? 4 * u : 14 * u), listWidth = pw - paneWidth - (crt ? 8 * u : 28 * u);
     std::string title, value, description;
     int valueKind = kValuePlain; // (the pane shows the choices themselves)
+    const MenuSlotInfo *slotShown = nullptr; // (Save state, Load state or Slot chosen: the slot's picture in the pane)
     const Row *chosen = m_rows.empty() ? nullptr : &m_rows[static_cast<size_t>(std::clamp(m_selected, 0, static_cast<int>(m_rows.size()) - 1))];
     if (m_zone == kZoneBar && !m_bar.empty()) {
         // (the command row's item: what it does)
@@ -1612,6 +1761,13 @@ void Menu::DrawTabbed(uint32_t *pixels, int width, int height) const {
             description = m_slotEdit ? Tr("Left/Right: the slot before or the next. Any other button: done.")
                                      : i18n::TrFormat("The slot Save state and Load state use. {}, then Left/Right: another.",
                                                       {Tr(m_config.confirmName)});
+        }
+        if ((item.kind == kRowSlot || item.kind == kRowSave || item.kind == kRowLoad) && m_config.slotInfo) {
+            // (what the slot holds, first: a player knows it without loading it)
+            slotShown = &SlotInfo(m_slot);
+            if (item.kind == kRowSlot) {
+                description = SlotLine(m_slot) + ". " + description; // (Describe's said it, but that was replaced)
+            }
         } else if (item.kind == kRowBack) {
             description = m_page.empty() ? Tr("Back to the game.")
                                          : i18n::TrFormat("To the {} page (Left does the same).",
@@ -1626,6 +1782,16 @@ void Menu::DrawTabbed(uint32_t *pixels, int width, int height) const {
         Describe(*chosen, title, value, valueKind, description);
     }
     const std::string note = Tr(m_note);
+    // Track how long the current row/value has stayed focused so ellipsed text and long descriptions pause before
+    // scrolling and reset cleanly whenever the selection or value changes
+    const std::string scrollKey = std::to_string(m_zone) + "|" + std::to_string(m_tab) + "|" + m_page + "|" + std::to_string(m_selected) + "|" +
+                                  title + "|" + value + "|" + (note.empty() ? description : note);
+    const auto scrollNow = std::chrono::steady_clock::now();
+    if (scrollKey != m_scrollKey) {
+        m_scrollKey = scrollKey;
+        m_scrollFrom = scrollNow;
+    }
+    const double scrollElapsed = std::chrono::duration<double>(scrollNow - m_scrollFrom).count();
     // (under the rows, the description's lines: three in the window look, two or three in the CRT look)
     const int belowLines = side ? 0 : crt ? (ph / u > 200 ? 3 : 2) : 3;
     const float belowHeight = belowLines ? belowLines * text::kLineHeight * look.small + (crt ? 6 * u : 16 * u) : 0;
@@ -1739,25 +1905,28 @@ void Menu::DrawTabbed(uint32_t *pixels, int width, int height) const {
                 valueLeft = tX;
             }
             m_hits.push_back({kHitNext, i, valueLeft - 6 * u, y, right - valueLeft + 12 * u, h});
-        } else if (choice || row.kind == kRowPage) {
-            std::string said = rowValue;
+        } else if (choice || row.kind == kRowPage || row.kind == kRowResetPage) {
+            std::string fullSaid = rowValue;
             if (row.kind == kRowPage) {
                 // (a page's count: its features changed from their defaults)
-                int changes = 0;
-                for (size_t f = 0; f < m_config.features.size(); f++) {
-                    const std::string &category = m_config.features[f].category;
-                    changes += (category == row.page || Parent(category) == row.page) && Changed(f);
-                }
-                said = changes ? i18n::TrFormat("{} changed", {std::to_string(changes)}) : "";
+                const int changes = PageChanges(row.page);
+                fullSaid = changes ? i18n::TrFormat("{} changed", {std::to_string(changes)}) : "";
             }
-            said = words(said);
+            fullSaid = words(fullSaid);
             const float arrowWidth = type.Width(">", look.dot);
             const float boxWidth = crt ? 0 : 150 * u;
             const float room = std::max(listWidth * 0.55f, 40 * u);
-            said = type.Fit(said, look.dot, room - 2 * arrowWidth - (crt ? 8 * u : 24 * u));
+            const float maxValW = room - 2 * arrowWidth - (crt ? 8 * u : 24 * u);
+            const std::string said = type.Fit(fullSaid, look.dot, maxValW);
             const float vw = type.Width(said, look.dot);
             Color valueInk = focused && crt ? look.onAccent : (changed || kind == kValueOn) ? look.value : look.textColor;
-            if (row.kind == kRowPage) {
+            if (row.kind == kRowResetPage) {
+                if (!fullSaid.empty()) {
+                    const float rw = type.Width(said, look.small);
+                    type.Draw(right - rw, ty, look.small, focused && crt ? look.onAccent : look.value, said);
+                    valueLeft = right - rw - 8 * u;
+                }
+            } else if (row.kind == kRowPage) {
                 type.Draw(right - arrowWidth, ty, look.dot, focused && crt ? look.onAccent : look.dim, ">");
                 type.Draw(right - arrowWidth - (crt ? 6 : 12) * u - vw, ty, look.small, focused && crt ? look.onAccent : look.dim, said);
                 valueLeft = right - arrowWidth - 12 * u - vw;
@@ -1772,20 +1941,47 @@ void Menu::DrawTabbed(uint32_t *pixels, int width, int height) const {
                     }
                 }
                 const bool arrows = (!crt || focused) && !fixed;
-                const float inner = std::max(vw, boxWidth);
-                // (the CRT look's arrows only on the row chosen: the others' values at the edge, as a switch's are)
-                const float nextX = right - arrowWidth, valueX = arrows ? nextX - (crt ? 4 * u : 10 * u) - inner : right - inner;
-                const float prevX = valueX - (crt ? 4 * u : 10 * u) - arrowWidth;
-                type.Draw(valueX + (inner - vw) / 2, ty, look.dot, valueInk, said);
-                if (arrows) {
-                    const Color arrowInk = focused ? (crt ? look.onAccent : look.accent) : look.dim;
-                    type.Draw(prevX, ty, look.dot, arrowInk, "<");
-                    type.Draw(nextX, ty, look.dot, arrowInk, ">");
-                }
-                valueLeft = prevX;
-                if (!fixed) {
-                    m_hits.push_back({kHitPrev, i, prevX - 6 * u, y, arrowWidth + 10 * u, h});
-                    m_hits.push_back({kHitNext, i, nextX - 4 * u, y, arrowWidth + 10 * u, h});
+                const MenuFeature *slid = isFeature && !crt && !fixed && m_config.features[row.index].slider && !m_config.features[row.index].choices.empty() && m_config.value
+                                              ? &m_config.features[row.index] : nullptr;
+                if (slid) {
+                    // A slider: the track, filled up to the knob, with the value before it
+                    const int count = static_cast<int>(slid->choices.size());
+                    const int now = std::clamp(m_config.value(row.index), 0, count - 1);
+                    const float fill = count > 1 ? 1.0f - static_cast<float>(now) / static_cast<float>(count - 1) : 1.0f;
+                    const float trackW = boxWidth, trackH = 4 * u, knob = 16 * u;
+                    const float trackX = right - trackW - knob / 2, midY = std::round(y + h / 2);
+                    FillRound(canvas, trackX, midY - trackH / 2, trackW, trackH, trackH / 2, Color{42, 49, 64, 255});
+                    if (fill > 0.0f) {
+                        FillRound(canvas, trackX, midY - trackH / 2, trackW * fill, trackH, trackH / 2, look.accent);
+                    }
+                    const float knobX = trackX + trackW * fill - knob / 2;
+                    FillRound(canvas, knobX, midY - knob / 2, knob, knob, knob / 2, focused ? look.onAccent : look.textColor);
+                    const float sayX = trackX - knob / 2 - 10 * u - vw;
+                    type.Draw(sayX, ty, look.dot, valueInk, said);
+                    valueLeft = sayX;
+                    // (the track itself: a click there puts the knob where it is)
+                    m_hits.push_back({kHitSlider, i, trackX, y, trackW, h});
+                } else {
+                    const bool overflows = type.Width(fullSaid, look.dot) > maxValW;
+                    const float inner = overflows ? std::max(maxValW, boxWidth) : std::max(vw, boxWidth);
+                    // (the CRT look's arrows only on the row chosen: the others' values at the edge, as a switch's are)
+                    const float nextX = right - arrowWidth, valueX = arrows ? nextX - (crt ? 4 * u : 10 * u) - inner : right - inner;
+                    const float prevX = valueX - (crt ? 4 * u : 10 * u) - arrowWidth;
+                    if (focused && overflows) {
+                        type.DrawMarquee(valueX, ty, inner, look.dot, valueInk, fullSaid, scrollElapsed);
+                    } else {
+                        type.Draw(valueX + (inner - vw) / 2, ty, look.dot, valueInk, said);
+                    }
+                    if (arrows) {
+                        const Color arrowInk = focused ? (crt ? look.onAccent : look.accent) : look.dim;
+                        type.Draw(prevX, ty, look.dot, arrowInk, "<");
+                        type.Draw(nextX, ty, look.dot, arrowInk, ">");
+                    }
+                    valueLeft = prevX;
+                    if (!fixed) {
+                        m_hits.push_back({kHitPrev, i, prevX - 6 * u, y, arrowWidth + 10 * u, h});
+                        m_hits.push_back({kHitNext, i, nextX - 4 * u, y, arrowWidth + 10 * u, h});
+                    }
                 }
             }
         }
@@ -1806,7 +2002,12 @@ void Menu::DrawTabbed(uint32_t *pixels, int width, int height) const {
                 valueLeft = kx;
             }
         }
-        type.Draw(tx, ty, look.dot, ink, type.Fit(rowTitle, look.dot, valueLeft - tx - 8 * u));
+        const float titleRoom = valueLeft - tx - 8 * u;
+        if (focused && type.Width(rowTitle, look.dot) > titleRoom) {
+            type.DrawMarquee(tx, ty, titleRoom, look.dot, ink, rowTitle, scrollElapsed);
+        } else {
+            type.Draw(tx, ty, look.dot, ink, type.Fit(rowTitle, look.dot, titleRoom));
+        }
         y += h;
     }
     // (rows above or below those shown: a bar at the side, as long as the part shown)
@@ -1834,12 +2035,12 @@ void Menu::DrawTabbed(uint32_t *pixels, int width, int height) const {
             }
             yy += 8 * u;
         }
-        for (const std::string &line : type.Wrap(said, look.small, inner)) {
-            if (yy + text::kLineHeight * look.small > bottom - 12 * u) {
-                break;
-            }
-            type.Draw(ix, yy, look.small, saidInk, line);
-            yy += text::kLineHeight * look.small + 2 * u;
+        if (slotShown && slotShown->picture.width > 0 && slotShown->picture.height > 0 &&
+            slotShown->picture.pixels.size() >= static_cast<size_t>(slotShown->picture.width) * slotShown->picture.height) {
+            // (the screen when it was saved, as wide as the pane and at most two-fifths of its height)
+            const float boxH = std::min(inner * slotShown->picture.height / slotShown->picture.width, (bottom - sy) * 0.4f);
+            DrawPicture(canvas, slotShown->picture, ix, yy, inner, boxH);
+            yy += boxH + 12 * u;
         }
         // (a choice's names, the one chosen marked, the default said; those about the chosen one where they are many)
         std::vector<std::string> names;
@@ -1854,16 +2055,42 @@ void Menu::DrawTabbed(uint32_t *pixels, int width, int height) const {
             now = m_speed;
             byDefault = m_config.normalSpeed;
         }
-        if (!names.empty()) {
-            yy += 14 * u;
-            const float lineHeight = 32 * u;
-            const int fit = std::max(1, static_cast<int>((bottom - 16 * u - yy) / lineHeight));
-            std::vector<int> offered;
-            for (int c = 0; c < static_cast<int>(names.size()); c++) {
-                if (c == 0 || c == now || chosen->kind != kRowFeature || !m_config.offered || m_config.offered(chosen->index, c)) {
-                    offered.push_back(c);
-                }
+        std::vector<int> offered;
+        for (int c = 0; c < static_cast<int>(names.size()); c++) {
+            if (c == 0 || c == now || chosen->kind != kRowFeature || !m_config.offered || m_config.offered(chosen->index, c)) {
+                offered.push_back(c);
             }
+        }
+        // Reserve room at the bottom of the pane for the choices (so a long description scrolls cleanly above them
+        // instead of pushing the choices over the footer)
+        const float lineHeight = 32 * u;
+        const float descStep = text::kLineHeight * look.small + 2 * u;
+        const std::vector<std::string> descLines = type.Wrap(said, look.small, inner);
+        const float descFullH = descLines.empty() ? 0.0f : static_cast<float>(descLines.size() - 1) * descStep + text::kLineHeight * look.small;
+        const float paneAvail = std::max(0.0f, bottom - 12 * u - yy);
+        float descBoxH = paneAvail;
+        if (!offered.empty()) {
+            const int wantChoices = std::min<int>(static_cast<int>(offered.size()), 4);
+            const float minChoicesH = std::min(static_cast<float>(wantChoices) * lineHeight, paneAvail * 0.45f);
+            const float maxDescH = std::max(0.0f, paneAvail - minChoicesH - 14 * u);
+            descBoxH = std::min(descFullH, maxDescH);
+        }
+        if (type.DrawScrolledLines(ix, yy, inner, descBoxH, look.small, descStep, saidInk, descLines, scrollElapsed)) {
+            // (subtle scroll track along the right edge of the description when it overflows)
+            const float barX = sx + paneWidth - 10 * u, barW = 3 * u;
+            canvas.Fill(barX, yy, barW, descBoxH, {255, 255, 255, 20});
+            const float thumbH = std::max(12 * u, descBoxH * (descBoxH / std::max(descFullH, 1.0f)));
+            const float speed = std::max(14.0f, 10.0f * look.small);
+            const float overflow = descFullH - descBoxH;
+            const double travel = overflow / speed, cycle = 2.0 + travel + 1.5;
+            const double t = scrollElapsed > 0 ? std::fmod(scrollElapsed, cycle) : 0.0;
+            const float frac = t <= 2.0 ? 0.0f : t < 2.0 + travel ? static_cast<float>((t - 2.0) / travel) : 1.0f;
+            canvas.Fill(barX, yy + frac * (descBoxH - thumbH), barW, thumbH, look.dim);
+        }
+        yy += descBoxH;
+        if (!offered.empty()) {
+            yy += 14 * u;
+            const int fit = std::max(1, static_cast<int>((bottom - 12 * u - yy) / lineHeight));
             const int at = static_cast<int>(std::find(offered.begin(), offered.end(), now) - offered.begin());
             const int count2 = static_cast<int>(offered.size());
             const int first = std::clamp(at - fit / 2, 0, std::max(count2 - fit, 0));
@@ -1877,7 +2104,12 @@ void Menu::DrawTabbed(uint32_t *pixels, int width, int height) const {
                 const float my = middle(yy, lineHeight - 4 * u, look.small);
                 const std::string tag = c == byDefault ? std::string(Tr("default")) : "";
                 const float tagWidth = tag.empty() ? 0 : type.Width(tag, look.small) + 8 * u;
-                type.Draw(ix, my, look.small, is ? Color{255, 255, 255, 255} : Color{184, 194, 210, 255}, type.Fit(name, look.small, inner - tagWidth));
+                const Color choiceInk = is ? Color{255, 255, 255, 255} : Color{184, 194, 210, 255};
+                if (is && type.Width(name, look.small) > inner - tagWidth) {
+                    type.DrawMarquee(ix, my, inner - tagWidth, look.small, choiceInk, name, scrollElapsed);
+                } else {
+                    type.Draw(ix, my, look.small, choiceInk, type.Fit(name, look.small, inner - tagWidth));
+                }
                 if (!tag.empty()) {
                     type.Draw(ix + inner - tagWidth + 8 * u, my, look.small, look.dim, tag);
                 }
@@ -1886,6 +2118,21 @@ void Menu::DrawTabbed(uint32_t *pixels, int width, int height) const {
         }
     } else if (belowLines) {
         const float by = bottom - belowHeight;
+        if (slotShown && slotShown->picture.width > 0 && slotShown->picture.height > 0 &&
+            slotShown->picture.pixels.size() >= static_cast<size_t>(slotShown->picture.width) * slotShown->picture.height) {
+            // (no pane beside the rows: the slot's picture above the description, at the right, over the rows' room;
+            // the rows are not what is chosen then)
+            const float room = by - top, gap = crt ? 2 * u : 10 * u;
+            float ph2 = std::round(room * 0.4f), pw2 = std::round(ph2 * slotShown->picture.width / slotShown->picture.height);
+            if (pw2 > pw * 0.6f) {
+                pw2 = std::round(pw * 0.6f);
+                ph2 = std::round(pw2 * slotShown->picture.height / slotShown->picture.width);
+            }
+            const float qx = px + pw - pw2 - gap - (crt ? 4 * u : 14 * u), qy = by - ph2 - gap;
+            const float edge = std::max(1.0f, std::round(2 * u));
+            canvas.Fill(qx - edge, qy - edge, pw2 + 2 * edge, ph2 + 2 * edge, look.line);
+            DrawPicture(canvas, slotShown->picture, qx, qy, pw2, ph2);
+        }
         canvas.Fill(px + 4 * u, by, pw - 8 * u, crt ? 2 * u : std::max(1.0f, std::round(u)), look.line);
         const std::vector<std::string> lines = type.Wrap(words(said), look.small, pw - (crt ? 16 : 40) * u);
         for (size_t l = 0; l < lines.size() && l < static_cast<size_t>(belowLines); l++) {

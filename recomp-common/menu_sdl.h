@@ -3,7 +3,7 @@
 // The in-game menu's controls, the same in every port on SDL 3: what opens and closes it, its buttons on the
 // keyboard and gamepads, and the mouse.
 //
-//   Open and close (from any page): Esc, F1, a phone's Back, Tab (unless the game has it); a gamepad's Guide, its
+//   Open and close (from any page): Esc (but in a game started from Big Picture: EscQuits), F1, a phone's Back, Tab (unless the game has it); a gamepad's Guide, its
 //     left stick's click, or Start and Back (Select) together. Which of the gamepad's is the player's choice
 //     (menu_buttons.h: the launcher's Menu button); Start and Back together always are.
 //   In the menu: the arrows, the d-pad and the left stick choose (held: on and on, with MenuRepeat); Enter, Space
@@ -38,6 +38,17 @@ constexpr const char *kHotkeyName = "H or Y";
 // A key that opens and closes the menu (tabFree: the game has not been given Tab)
 inline bool MenuKey(SDL_Scancode key, bool tabFree = true) {
     return key == SDL_SCANCODE_ESCAPE || key == SDL_SCANCODE_F1 || key == SDL_SCANCODE_AC_BACK || (tabFree && key == SDL_SCANCODE_TAB);
+}
+
+// Started from the launcher's Big Picture (RECOMP_ESC_QUITS=1): Esc quits the game, back to Big Picture, while the menu
+// is closed (open, Esc still closes it; F1, Tab, Guide and the player's Menu button still open it). A port asks this
+// before MenuKey.
+inline bool EscQuits(SDL_Scancode key) {
+    static const bool on = [] {
+        const char *value = SDL_getenv("RECOMP_ESC_QUITS");
+        return value && value[0] == '1';
+    }();
+    return on && key == SDL_SCANCODE_ESCAPE;
 }
 
 // A gamepad button that opens and closes the menu by itself (one the game has not been given), as `buttons` has them:
@@ -75,6 +86,10 @@ struct MenuChord {
 inline unsigned MenuHeld(const bool *keys, SDL_Gamepad *const *pads, int count) {
     // (the shoulder buttons change tab unless the player switched them off: RECOMP_MENU_TABS, menu_buttons.h)
     static const bool shoulderTabs = MenuTabButtonsFromEnvironment();
+    // (and which face button confirms: the bottom, or the right as on Nintendo's: RECOMP_MENU_CONFIRM)
+    static const bool confirmEast = MenuConfirmEastFromEnvironment();
+    const SDL_GamepadButton confirmButton = confirmEast ? SDL_GAMEPAD_BUTTON_EAST : SDL_GAMEPAD_BUTTON_SOUTH;
+    const SDL_GamepadButton backButton = confirmEast ? SDL_GAMEPAD_BUTTON_SOUTH : SDL_GAMEPAD_BUTTON_EAST;
     unsigned held = 0;
     if (keys) {
         held |= keys[SDL_SCANCODE_UP] ? kMenuUp : 0;
@@ -102,8 +117,8 @@ inline unsigned MenuHeld(const bool *keys, SDL_Gamepad *const *pads, int count) 
         held |= SDL_GetGamepadButton(pad, SDL_GAMEPAD_BUTTON_DPAD_DOWN) || y > kTilt ? kMenuDown : 0;
         held |= SDL_GetGamepadButton(pad, SDL_GAMEPAD_BUTTON_DPAD_LEFT) || x < -kTilt ? kMenuLeft : 0;
         held |= SDL_GetGamepadButton(pad, SDL_GAMEPAD_BUTTON_DPAD_RIGHT) || x > kTilt ? kMenuRight : 0;
-        held |= SDL_GetGamepadButton(pad, SDL_GAMEPAD_BUTTON_SOUTH) ? kMenuConfirm : 0;
-        held |= SDL_GetGamepadButton(pad, SDL_GAMEPAD_BUTTON_EAST) ? kMenuBack : 0;
+        held |= SDL_GetGamepadButton(pad, confirmButton) ? kMenuConfirm : 0;
+        held |= SDL_GetGamepadButton(pad, backButton) ? kMenuBack : 0;
         held |= shoulderTabs && SDL_GetGamepadButton(pad, SDL_GAMEPAD_BUTTON_LEFT_SHOULDER) ? kMenuTabPrev : 0;
         held |= shoulderTabs && SDL_GetGamepadButton(pad, SDL_GAMEPAD_BUTTON_RIGHT_SHOULDER) ? kMenuTabNext : 0;
         held |= SDL_GetGamepadButton(pad, SDL_GAMEPAD_BUTTON_WEST) ? kMenuDefault : 0;

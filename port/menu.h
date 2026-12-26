@@ -19,14 +19,26 @@
 #include <string>
 #include <vector>
 
+namespace satrecomp {
+struct Feature;
+}
+
 namespace port {
 
 class Menu {
 public:
-    enum class Action { None, Save, Load, SetResetPoint, GoToResetPoint, ResetGame, ResetOptions, ExportPictures, ShowPictures, EditTouch, CrtPicture, Quit };
+    enum class Action { None, Save, Load, SetResetPoint, GoToResetPoint, ResetGame, ResetOptions, ExportPictures, ShowPictures, EditTouch, CrtPicture, ButtonSetup, Quit };
 
     // withStates: show the save state rows and the reset point's
     void Open(bool withStates);
+    // During an online match: the match's own menu, drawn over the game, which goes on for both players (the frontend
+    // draws it on the readout: hud.h, SetHudPanel). Its command row has Mute and Leave match (Action::Quit) and its one
+    // tab this player's own settings (NetShared: the picture's look, the touch controls, the online readout, the
+    // soundtrack); nothing that changes the game is in it.
+    void OpenMatch();
+    bool MatchOpen() const {
+        return m_match && m_menu.IsOpen();
+    }
     void Close() {
         m_menu.Close();
     }
@@ -76,6 +88,14 @@ public:
     // why one plays the game. HotkeyPress: in the game, a hotkey's event steps its option; what it is now ("": none).
     bool HotkeyListen(const SDL_Event &event, const std::function<std::string(recomp::Hotkey)> &taken);
     std::string HotkeyPress(const SDL_Event &event);
+    // Where a slot's state is kept (set before the menu is first opened): the menu then says what each slot holds
+    // (recomp-common/state_slots.h)
+    std::function<std::string(int slot)> statePath;
+    // What a slot holds, in a line ("Slot 3: ... "), and a save to be asked again (as the menu's own Save does)
+    std::string SlotLine(int slot);
+    void ForgetSlots() {
+        m_menu.ForgetSlots();
+    }
     // Where the hotkeys are kept (the settings.ini; none: not kept)
     std::string settingsPath;
     // A line to tell the player (why not, say), until the next press
@@ -98,12 +118,14 @@ public:
 private:
     // Tells the shared menu what this one has: its rows, the features, the speeds
     void Configure(bool withStates);
+    bool Fixed(const satrecomp::Feature &feature) const;
     // (the speeds alone, so that - and = work before the menu is first opened)
     void ConfigureSpeeds();
 
     void LoadHotkeys();
 
     recomp::Menu m_menu;
+    bool m_match = false; // (m_menu is the match's menu: OpenMatch)
     bool m_configured = false;
     bool m_withStates = true;
     recomp::Hotkeys m_hotkeys;

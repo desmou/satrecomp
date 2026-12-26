@@ -83,6 +83,9 @@ private:
     void Keep();
     // (the overlay: its texture, and the program that blends it over the window)
     uint32_t m_overlay = 0, m_overlayProgram = 0, m_overlayArray = 0;
+    // (Copy's program: a blit to the window, drawn)
+    uint32_t m_copyProgram = 0, m_copyArray = 0;
+    void Copy(uint32_t texture, int w, int h, float sx0, float sy0, float sx1, float sy1, float dx0, float dy0, float dx1, float dy1, bool linear);
     int m_overlayWidth = 0, m_overlayHeight = 0;
     void DrawOverlay(int windowWidth, int windowHeight);
 };
