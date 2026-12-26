@@ -677,7 +677,7 @@ inline void ButtonSetup::Draw(uint32_t *pixels, int width, int height, uint64_t 
             }
         }
         if (over && !crt) {
-            Ring(canvas, x, itemY, w, itemH, ring, filled ? text::Color{255, 255, 255, 255} : look.accent);
+            Ring(canvas, x, itemY, w, itemH, ring, filled ? look.strong : look.accent);
         }
         type.Draw(std::round(x + itemPad), std::round(itemY + (itemH - 7 * dot) / 2), dot, ink, label);
         m_hits.push_back({x, itemY, w, itemH, kind, -1});

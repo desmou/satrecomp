@@ -580,6 +580,16 @@ private:
         uint64_t looked = 0;  // (when the log was last read: SDL_GetTicks)
     };
     FolderMake folder_make_;
+    // Files being added to a Sound card's folder on Android (FolderChoice::add_button), under mutex_: the row, whether
+    // the picker is open or the files are being copied, and how many the last time added (-1: none yet)
+    struct FolderAdd {
+        size_t which = 0;
+        int choice = -1;
+        bool adding = false;
+        int added = -1;
+    };
+    FolderAdd folder_add_;
+    void add_folder_files(size_t which, int choice);
     void choose_make_file(size_t which, int choice);
     void folder_make_start(size_t which, int choice, const std::string& file);
     void folder_make_step();
