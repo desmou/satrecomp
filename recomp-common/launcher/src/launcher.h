@@ -94,6 +94,12 @@ struct FolderChoice {
     const char *make_folder = nullptr;   // "Neo Geo CD soundtrack"
     SDL_DialogFileFilter make_filter = {"File", "*"};
     const char *make_detail = nullptr;   // what it makes it from (the row's words while no folder is chosen, after `detail`)
+    // Optional, Android only: in place of Choose… (which needs the port's activity to have pickFolder, and its game to
+    // read a tree), a button that copies the files the player picks into `add_folder` in the game's folder, as Add ROM
+    // sets… does into the launcher's. `add_folder` is where the game looks with no folder chosen. nullptr: Choose….
+    const char *add_button = nullptr; // "Add music…"
+    const char *add_folder = nullptr; // "soundtrack"
+    const char *add_detail = nullptr; // the row's words there, in place of `detail` (nullptr: `detail`)
 };
 
 // Online play: two players, each on their own machine, one hosting and the other joining it. The game page gets an

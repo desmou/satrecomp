@@ -39,6 +39,12 @@ SDL_Process* start_with_output(const std::filesystem::path& program, const std::
     SDL_SetNumberProperty(props, SDL_PROP_PROCESS_CREATE_STDIN_NUMBER, SDL_PROCESS_STDIO_NULL);
     SDL_SetNumberProperty(props, SDL_PROP_PROCESS_CREATE_STDOUT_NUMBER, SDL_PROCESS_STDIO_APP);
     SDL_SetNumberProperty(props, SDL_PROP_PROCESS_CREATE_STDERR_NUMBER, SDL_PROCESS_STDIO_NULL);
+#ifdef _WIN32
+    // (no console window: a game's program is a console one, and without this Windows opens a console for it that takes
+    // the launcher's place in front. Big Picture then ends the live picture, comes back in front, starts it again, and
+    // so on. On Windows alone: elsewhere SDL would make it a daemon, whose end is not waited for)
+    SDL_SetBooleanProperty(props, SDL_PROP_PROCESS_CREATE_BACKGROUND_BOOLEAN, true);
+#endif
 #ifdef SDL_PROP_PROCESS_CREATE_WORKING_DIRECTORY_STRING
     const std::string where = utf8(folder);
     if (!where.empty()) {
